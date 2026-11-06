@@ -1,9 +1,9 @@
 # Job Agent
 
 Autonomous job-application agent. Personal and generated data lives in `data/` (gitignored).
-Canonical instructions: this file + `agent/skills/` (one skill per step, plus a skill's
-`reference/` file only when named). Tool names: `agent/TOOLS.md`; model tiers:
-`agent/MODEL_POLICY.md`. Edit `agent/`, then run `scripts/maintenance/sync_adapters.py`.
+Canonical: this file + `agent/skills/` (one skill per step; its `reference/` only when named).
+Tools: `agent/TOOLS.md`; model tiers: `agent/MODEL_POLICY.md`. Edit `agent/`, then run
+`scripts/maintenance/sync_adapters.py`.
 
 Never read `state.json`, `answers-bank.json`, `applications.xlsx`, `companies.md`, or `queue.md`
 whole — use the slices:
@@ -53,7 +53,7 @@ python scripts/runtime/queue.py view
 10. **Write like a human.** Free text (answers, "why this role", cover letters, recruiter messages)
     must read like the user talking — natural, specific, plain-spoken; no resume-speak, buzzwords,
     or templated filler. Real experience only; never state an untrue tenure — **9+ years
-    total** (Apr 2017 → present), **Ford Feb 2021 → present (~5.5 yrs, contract via Actalent)**.
+    total** (Apr 2017 → present), **Ford Feb 2021 → present (~5.5 yrs, via Actalent)**.
     Prefer concrete detail (CAN logs, HIL/SIL rigs, target hardware) to adjectives.
 11. **Be autonomous — don't lean on the user.** Decide, act, record. Save each new answer to the
     answers bank immediately; self-answer anything consistent with the profile; batch genuinely
@@ -71,4 +71,5 @@ python scripts/runtime/queue.py view
 `job-search` find & filter (automotive-first, role function, ADAS/AD lock, freshness, sweep) ·
 `tailoring` resume, cover, score, PDFs, file hygiene · `portal-login` accounts/OTP ·
 `application-fill` forms, CAPTCHA, review, uploads · `tracker` sheet, mail watch, source of
-truth · `session-control` start/stop/resume, checkpoints, cadence
+truth · `interview-prep` screening & interview packs · `session-control` start/stop/resume,
+checkpoints, cadence

@@ -31,6 +31,7 @@ import verify_pdf
 SKILL_NAMES = {
     "application-fill",
     "company-research",
+    "interview-prep",
     "job-search",
     "onboarding",
     "portal-login",

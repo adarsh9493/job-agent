@@ -142,3 +142,19 @@ payload: **56,947 bytes** (~14.2k tokens) across `AGENTS.md` + 8 `SKILL.md` file
 - Tests: **84/84 pass**; all `validate_all.py` gates green. Context before -> after: session start
   **6,873 -> 6,878 B**, skill text **29,864 -> 30,059 B**, worst phase **10,480 -> 10,557 B**;
   `AGENTS.md` is **5,108 B** (budget 5,120 B), with no file over budget.
+
+### Interview-prep skill (2026-11-06)
+
+- Added `interview-prep` (user directive 2026-11-06): when the user says they have an interview,
+  screening, phone screen, or recruiter call, build a per-job study pack as a PDF in that job's
+  folder — introduction script, 30-second version, facts at hand, delivery notes, prepared answers,
+  technical drill-down, STAR stories, questions to ask. Structure lives in
+  `reference/pack-template.md`; the pack reads only the job folder and master resume, never invents
+  facts, and records `Interview` plus the file path in the tracker. First use: the Lucid
+  ADAS/AD Simulation Engineer – Tools screening (2 pages, `..._Screening_Introduction.pdf`).
+- Fitted `AGENTS.md` back under budget without dropping a rule: tightened the canonical-source
+  paragraph and shortened the tenure parenthetical to `via Actalent` (**5,113 B**, budget 5,120 B).
+- Fixed a date-rotted test: `test_briefing_reports_a_held_lock` hardcoded a 2026-10-31 lease, so the
+  12-hour lease looked expired and the assertion failed from 2026-11-01 onward. The fixture now
+  stamps the current time. Tests: **84/84 pass**; session start **7,154 B**, worst phase
+  **10,562 B**, no file over budget.
