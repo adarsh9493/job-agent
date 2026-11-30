@@ -102,7 +102,7 @@ Gmail MCP is required only for narrow portal verification/OTP/confirmation/rejec
 
 Double-click `start-ui.cmd` from Windows Explorer. It starts the local server in the background and opens `http://127.0.0.1:8765/` automatically. There is one launcher file by design.
 
-The control panel shows run mode and lock state, session counters, next company, working queue, tracker snapshot, document readiness, per-job choices, and fixture-only validation buttons. It does not store credentials and it does not replace the OpenCode session — the orchestrator still performs the supervised work.
+The dashboard shows run mode and lock state, a setup-readiness meter, session counters, next company, working queue, tracker snapshot, document readiness, per-job choices, and fixture-only validation buttons. Tabs keep Overview, Jobs, Checks, and Rules separate. It does not store credentials and it does not replace the OpenCode session — the orchestrator still performs the supervised work.
 
 On macOS, start the same server manually with `python3 scripts/ui/server.py`; no second launcher file is included. If the port is occupied, stop the conflicting local process or set `JOB_AGENT_UI_PORT` before launch. Do not bind to `0.0.0.0`.
 

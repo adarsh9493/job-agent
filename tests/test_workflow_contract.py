@@ -141,6 +141,14 @@ class LayoutTests(unittest.TestCase):
         ):
             self.assertIn(section, html)
 
+    def test_ui_has_dashboard_tabs_and_kpis(self):
+        html = read(ROOT / "web" / "index.html")
+        for token in (
+            'data-view="overview"', 'data-view="jobs"', 'data-view="checks"',
+            'data-view="rules"', 'id="kpis"', 'id="readyBar"',
+        ):
+            self.assertIn(token, html)
+
     def test_canonical_skills_have_matching_names(self):
         skills = {
             path.name: path / "SKILL.md"

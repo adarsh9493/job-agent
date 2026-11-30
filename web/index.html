@@ -3,277 +3,334 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Job Agent · Control Panel</title>
+<title>Job Agent · Dashboard</title>
 <style>
-  :root {
-    --bg: #f4f7fb;
-    --card: #ffffff;
-    --ink: #0f172a;
-    --muted: #64748b;
-    --line: #e2e8f0;
-    --blue: #2563eb;
-    --green: #15803d;
-    --amber: #b45309;
-    --red: #b91c1c;
-    --shadow: 0 8px 24px rgba(15, 23, 42, .06);
-    --radius: 14px;
+  :root{
+    --bg:#f5f7fb; --card:#fff; --ink:#0f172a; --muted:#64748b; --line:#e6ebf2;
+    --indigo:#4f46e5; --blue:#2563eb; --cyan:#0891b2; --green:#16a34a;
+    --amber:#d97706; --red:#dc2626; --violet:#9333ea;
+    --shadow:0 10px 30px rgba(15,23,42,.07); --radius:16px;
   }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--ink);
-    font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  button{font:inherit}
+  [hidden]{display:none !important}
+
+  .shell{display:flex;min-height:100vh}
+  .sidebar{
+    width:232px;flex:0 0 232px;padding:22px 16px;color:#e2e8f0;
+    background:linear-gradient(170deg,#0f172a,#1e1b4b 52%,#312e81);
+    display:flex;flex-direction:column;gap:22px;position:sticky;top:0;height:100vh;
   }
-  .app { max-width: 1180px; margin: 0 auto; padding: 20px; }
-  .topbar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 16px;
-    padding: 22px 24px;
-    border-radius: var(--radius);
-    color: #fff;
-    background: linear-gradient(135deg, #0f172a, #1e3a8a 58%, #2563eb);
-    box-shadow: var(--shadow);
+  .brand{display:flex;align-items:center;gap:11px}
+  .logo{
+    width:42px;height:42px;border-radius:13px;display:grid;place-items:center;
+    background:linear-gradient(135deg,#6366f1,#22d3ee);color:#fff;font-weight:800;font-size:16px;
+    box-shadow:0 8px 20px rgba(99,102,241,.45);
   }
-  .brand { font-size: 22px; font-weight: 700; letter-spacing: -.3px; }
-  .brand small { display: block; font-size: 12px; font-weight: 500; color: #bfdbfe; letter-spacing: 0; }
-  .topbar p { margin: 6px 0 0; color: #dbeafe; font-size: 12px; }
-  .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 11px;
-    border-radius: 999px;
-    background: rgba(255,255,255,.14);
-    border: 1px solid rgba(255,255,255,.24);
-    font-size: 12px;
-    font-weight: 600;
-    white-space: nowrap;
+  .brand b{display:block;font-size:16px;color:#fff;letter-spacing:-.2px}
+  .brand small{display:block;font-size:11px;color:#a5b4fc}
+  .nav{display:flex;flex-direction:column;gap:6px}
+  .nav-item{
+    display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border:0;border-radius:11px;
+    background:transparent;color:#cbd5e1;text-align:left;cursor:pointer;font-weight:600;font-size:13px;
   }
-  .badge.good { background: #dcfce7; border-color: #86efac; color: #14532d; }
-  .badge.warn { background: #fef3c7; border-color: #fcd34d; color: #78350f; }
-  .badge.bad { background: #fee2e2; border-color: #fca5a5; color: #7f1d1d; }
-  .card {
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    box-shadow: var(--shadow);
-    padding: 18px;
+  .nav-item:hover{background:rgba(255,255,255,.08);color:#fff}
+  .nav-item.active{background:rgba(255,255,255,.15);color:#fff;box-shadow:inset 3px 0 0 #818cf8}
+  .nav-item .ico{font-size:16px;width:20px;text-align:center}
+  .side-box{margin-top:auto;border:1px solid rgba(255,255,255,.12);border-radius:13px;padding:12px;background:rgba(255,255,255,.05)}
+  .side-box .t{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#a5b4fc}
+  .side-box .v{font-size:13px;font-weight:700;color:#fff;margin-top:4px;word-break:break-word}
+  .side-safe{font-size:11px;color:#a5b4fc;margin-top:8px}
+
+  .workspace{flex:1;min-width:0;padding:22px 26px 40px}
+  .topbar{display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:18px}
+  .eyebrow{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.11em;color:var(--indigo)}
+  h1{margin:3px 0 2px;font-size:25px;letter-spacing:-.5px}
+  .subtitle{margin:0;color:var(--muted);font-size:12px}
+  .top-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .pill{
+    display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;
+    background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;font-size:11px;font-weight:800;white-space:nowrap;
   }
-  h2 { font-size: 15px; margin: 0 0 4px; }
-  h3 { font-size: 13px; margin: 16px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
-  p.hint, .muted { color: var(--muted); font-size: 12px; margin: 0; }
-  .controls {
-    margin-top: 16px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 18px;
-    flex-wrap: wrap;
+  .pill.good{background:#dcfce7;border-color:#86efac;color:#14532d}
+  .pill.warn{background:#fef3c7;border-color:#fcd34d;color:#78350f}
+  .pill.bad{background:#fee2e2;border-color:#fca5a5;color:#7f1d1d}
+  .btn{
+    border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:10px;
+    padding:8px 13px;font-weight:700;cursor:pointer;box-shadow:0 2px 6px rgba(15,23,42,.04);
   }
-  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  button {
-    font: inherit;
-    font-weight: 600;
-    padding: 8px 14px;
-    border-radius: 9px;
-    border: 1px solid var(--line);
-    background: #fff;
-    color: var(--ink);
-    cursor: pointer;
-    transition: transform .08s ease, box-shadow .12s ease, background .12s ease;
+  .btn:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 6px 16px rgba(15,23,42,.10)}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .btn.primary{background:linear-gradient(135deg,var(--indigo),var(--blue));border-color:transparent;color:#fff}
+  .btn.danger{background:linear-gradient(135deg,#ef4444,#b91c1c);border-color:transparent;color:#fff}
+  .btn.ghost{background:#f8fafc}
+  .btn.small{padding:5px 10px;font-size:12px}
+  .btn.active{background:#eef2ff;border-color:#a5b4fc;color:#3730a3}
+  .toggle{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:11px;font-weight:600}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px}
+  .card h2{font-size:15px;margin:0 0 4px}
+  .card h3{font-size:11px;margin:16px 0 7px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+  .hint,.muted{color:var(--muted);font-size:12px;margin:0}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+  .hero{
+    display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap;
+    background:linear-gradient(135deg,#eef2ff,#ecfeff 62%,#f0fdf4);
+    border-color:#c7d2fe;padding:22px 24px;position:relative;overflow:hidden;
   }
-  button:hover:not(:disabled) { box-shadow: 0 3px 10px rgba(15,23,42,.10); transform: translateY(-1px); }
-  button:disabled { opacity: .45; cursor: not-allowed; }
-  button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
-  button.danger { background: var(--red); border-color: var(--red); color: #fff; }
-  button.small { padding: 5px 10px; font-size: 12px; }
-  button.active { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
-  label.toggle { display: inline-flex; gap: 7px; align-items: center; color: var(--muted); font-size: 12px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; margin-top: 16px; }
-  .kv { display: grid; grid-template-columns: minmax(110px, 40%) 1fr; gap: 7px 10px; margin-top: 12px; font-size: 13px; }
-  .kv dt { color: var(--muted); }
-  .kv dd { margin: 0; font-weight: 600; word-break: break-word; }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 10px; margin-top: 12px; }
-  .stat { border: 1px solid var(--line); border-radius: 11px; padding: 10px; text-align: center; }
-  .stat b { display: block; font-size: 20px; line-height: 1.2; }
-  .stat span { color: var(--muted); font-size: 11px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-  .chip { padding: 3px 9px; border-radius: 999px; background: #f1f5f9; border: 1px solid var(--line); font-size: 11px; }
-  .chip.good { background: #dcfce7; border-color: #86efac; color: #14532d; }
-  .chip.warn { background: #fef3c7; border-color: #fcd34d; color: #78350f; }
-  .chip.bad { background: #fee2e2; border-color: #fca5a5; color: #7f1d1d; }
-  .list { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; }
-  .list li { padding: 6px 0; border-bottom: 1px solid var(--line); }
-  .list li:last-child { border-bottom: 0; }
-  .jobs { margin-top: 16px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
-  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
-  .job-key { color: var(--muted); font-size: 11px; }
-  pre {
-    margin: 10px 0 0;
-    max-height: 210px;
-    overflow: auto;
-    white-space: pre-wrap;
-    word-break: break-word;
-    background: #f8fafc;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 10px;
-    font-size: 11px;
+  .hero:after{content:"";position:absolute;right:-40px;top:-60px;width:190px;height:190px;border-radius:50%;background:rgba(99,102,241,.10)}
+  .hero h2{font-size:21px;margin:3px 0 5px;letter-spacing:-.3px}
+  .hero p{position:relative;z-index:1;max-width:560px;color:#475569;font-size:13px;margin:0}
+  .hero-actions{position:relative;z-index:1;display:flex;gap:9px;flex-wrap:wrap}
+  .hero-meta{position:relative;z-index:1;display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:13px;margin:14px 0}
+  .kpi{
+    background:#fff;border:1px solid var(--line);border-radius:15px;padding:14px;box-shadow:var(--shadow);
+    display:flex;gap:11px;align-items:flex-start;
   }
-  .alert {
-    margin-top: 16px;
-    padding: 12px 14px;
-    border-radius: 10px;
-    background: #fef3c7;
-    border: 1px solid #fcd34d;
-    color: #78350f;
-    font-weight: 600;
+  .kpi .ico{
+    width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-size:17px;color:#fff;flex:0 0 38px;
   }
-  .alert.bad { background: #fee2e2; border-color: #fca5a5; color: #7f1d1d; }
-  .rules { margin-top: 16px; }
-  .rules ul { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: 12px; columns: 2; }
-  .footer { margin: 14px 0 0; color: var(--muted); font-size: 11px; text-align: center; }
-  .toast {
-    position: fixed;
-    right: 20px;
-    bottom: 20px;
-    max-width: 360px;
-    padding: 11px 14px;
-    border-radius: 10px;
-    background: #0f172a;
-    color: #fff;
-    box-shadow: 0 10px 30px rgba(15,23,42,.25);
-    font-size: 12px;
-    opacity: 0;
-    transform: translateY(8px);
-    pointer-events: none;
-    transition: opacity .18s ease, transform .18s ease;
-    z-index: 10;
+  .kpi .label{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:800}
+  .kpi .value{font-size:17px;font-weight:800;margin-top:2px;word-break:break-word}
+  .tone-indigo .ico{background:linear-gradient(135deg,#6366f1,#4338ca)}
+  .tone-blue .ico{background:linear-gradient(135deg,#38bdf8,#2563eb)}
+  .tone-cyan .ico{background:linear-gradient(135deg,#22d3ee,#0891b2)}
+  .tone-green .ico{background:linear-gradient(135deg,#4ade80,#16a34a)}
+  .tone-amber .ico{background:linear-gradient(135deg,#fbbf24,#d97706)}
+  .tone-red .ico{background:linear-gradient(135deg,#fb7185,#e11d48)}
+  .tone-violet .ico{background:linear-gradient(135deg,#c084fc,#9333ea)}
+
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:14px}
+  .kv{display:grid;grid-template-columns:minmax(116px,42%) 1fr;gap:7px 10px;margin:12px 0;font-size:13px}
+  .kv dt{color:var(--muted)}
+  .kv dd{margin:0;font-weight:700;word-break:break-word}
+  .readiness{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+  .bar{height:9px;border-radius:999px;background:#e2e8f0;overflow:hidden}
+  .bar span{display:block;height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,#22d3ee,#6366f1);transition:width .25s ease}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:9px;margin-top:11px}
+  .stat{border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center;background:#f8fafc}
+  .stat b{display:block;font-size:19px;line-height:1.2}
+  .stat span{font-size:10px;color:var(--muted);font-weight:800;text-transform:uppercase}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .chip{padding:3px 9px;border-radius:999px;background:#f1f5f9;border:1px solid var(--line);font-size:11px;font-weight:700}
+  .chip.good{background:#dcfce7;border-color:#86efac;color:#14532d}
+  .chip.warn{background:#fef3c7;border-color:#fcd34d;color:#78350f}
+  .chip.bad{background:#fee2e2;border-color:#fca5a5;color:#7f1d1d}
+  .list{margin:8px 0 0;padding:0;list-style:none;font-size:13px}
+  .list li{padding:7px 0;border-bottom:1px solid var(--line)}
+  .list li:last-child{border-bottom:0}
+
+  .job-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:12px}
+  .job-card{border:1px solid var(--line);border-radius:13px;padding:13px;background:#f8fafc}
+  .job-card .title{font-weight:800;font-size:13px}
+  .job-card .key{font-size:11px;color:var(--muted);word-break:break-word}
+  table{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}
+  th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+
+  .alert{margin-bottom:14px;padding:12px 14px;border-radius:12px;background:#fef3c7;border:1px solid #fcd34d;color:#78350f;font-weight:700}
+  .alert.bad{background:#fee2e2;border-color:#fca5a5;color:#7f1d1d}
+  pre{max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:#0f172a;color:#e2e8f0;border-radius:12px;padding:12px;font-size:11px;margin-top:12px}
+  .rules-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:12px}
+  .rule{border:1px solid var(--line);border-radius:13px;padding:13px;background:#f8fafc}
+  .rule b{display:block;font-size:13px;margin-bottom:4px}
+  .rule span{font-size:12px;color:var(--muted)}
+  .check-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:12px}
+  .check{border:1px solid var(--line);border-radius:13px;padding:14px;background:linear-gradient(135deg,#f8fafc,#eef2ff)}
+  .check b{display:block;font-size:13px}
+  .check p{font-size:12px;color:var(--muted);margin:4px 0 10px}
+
+  .footer{margin-top:20px;text-align:center;color:var(--muted);font-size:11px}
+  .toast{
+    position:fixed;right:22px;bottom:22px;max-width:360px;padding:11px 14px;border-radius:11px;
+    background:#0f172a;color:#fff;box-shadow:0 14px 34px rgba(15,23,42,.28);font-size:12px;
+    opacity:0;transform:translateY(8px);pointer-events:none;transition:.18s ease;z-index:20;
   }
-  .toast.show { opacity: 1; transform: translateY(0); }
-  [hidden] { display: none !important; }
-  @media (max-width: 640px) {
-    .app { padding: 12px; }
-    .topbar { flex-direction: column; align-items: flex-start; }
-    .controls { align-items: flex-start; }
-    .rules ul { columns: 1; }
-    table { font-size: 12px; }
+  .toast.show{opacity:1;transform:translateY(0)}
+
+  @media(max-width:900px){
+    .shell{display:block}
+    .sidebar{width:100%;height:auto;position:static;flex-direction:row;align-items:center;gap:12px;padding:12px;overflow:auto}
+    .sidebar .nav{flex-direction:row}
+    .side-box,.side-safe{display:none}
+    .workspace{padding:16px}
+  }
+  @media(max-width:620px){
+    .nav-item span:last-child{display:none}
+    .nav-item{padding:10px}
+    .topbar{align-items:flex-start}
+    .hero{padding:18px}
+    .kv{grid-template-columns:1fr}
   }
 </style>
 </head>
 <body>
-<div class="app">
-  <header class="topbar">
-    <div>
-      <div class="brand">Job Agent <small>Control Panel</small></div>
-      <p>Localhost only · no credentials in this page · work happens only between Start and Stop</p>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">JA</div>
+      <div><b>Job Agent</b><small>Control center</small></div>
     </div>
-    <div class="header-actions">
-      <span id="modeBadge" class="badge">Loading…</span>
-      <span id="lockBadge" class="badge">lock unknown</span>
-      <button id="refresh" class="small" type="button">Refresh</button>
+    <nav class="nav">
+      <button class="nav-item active" data-view="overview" type="button"><span class="ico">▦</span><span>Overview</span></button>
+      <button class="nav-item" data-view="jobs" type="button"><span class="ico">▤</span><span>Jobs</span></button>
+      <button class="nav-item" data-view="checks" type="button"><span class="ico">✓</span><span>Checks</span></button>
+      <button class="nav-item" data-view="rules" type="button"><span class="ico">ⓘ</span><span>Rules</span></button>
+    </nav>
+    <div class="side-box">
+      <div class="t">Local only</div>
+      <div class="v" id="sideMode">Loading…</div>
+      <div class="side-safe">127.0.0.1 · no credentials stored</div>
     </div>
-  </header>
+  </aside>
 
-  <div id="alert" class="alert" hidden></div>
+  <div class="workspace">
+    <header class="topbar">
+      <div>
+        <div class="eyebrow" id="greeting">Local control</div>
+        <h1 id="pageTitle">Overview</h1>
+        <p class="subtitle">Supervised run control, live status, and prepared-job decisions in one place.</p>
+      </div>
+      <div class="top-actions">
+        <span id="modeBadge" class="pill">Loading…</span>
+        <span id="lockBadge" class="pill">lock unknown</span>
+        <label class="toggle"><input id="auto" type="checkbox" checked> Auto-refresh</label>
+        <button id="refresh" class="btn ghost small" type="button">Refresh</button>
+      </div>
+    </header>
 
-  <section class="card controls">
-    <div>
-      <h2>Run control</h2>
-      <p class="hint">Start opens a supervised run. Stop saves state and releases the run lock.</p>
-    </div>
-    <div class="row">
-      <button id="start" class="primary" type="button">Start run</button>
-      <button id="stop" class="danger" type="button">Stop run</button>
-      <label class="toggle"><input id="auto" type="checkbox" checked> Auto-refresh every 15s</label>
-    </div>
-  </section>
+    <div id="alert" class="alert" hidden></div>
 
-  <main class="grid">
-    <section class="card">
-      <h2>Session status</h2>
-      <p class="hint">What the agent will do next.</p>
-      <dl class="kv">
-        <dt>Mode</dt><dd id="sMode">—</dd>
-        <dt>Last change</dt><dd id="sSince">—</dd>
-        <dt>Next company</dt><dd id="sNext">—</dd>
-        <dt>Cursor</dt><dd id="sCursor">—</dd>
-        <dt>Current job</dt><dd id="sCurrent">—</dd>
-        <dt>Readiness</dt><dd id="sReady">—</dd>
-        <dt>Legal blockers</dt><dd id="sLegal">—</dd>
-        <dt>Updated</dt><dd id="sUpdated">—</dd>
-      </dl>
+    <section id="view-overview" class="view">
+      <div class="card hero">
+        <div>
+          <span class="eyebrow">Supervised run</span>
+          <h2>Ready when you are</h2>
+          <p>Start opens a supervised run. Stop saves state and releases the lock. Set each job to manual or agent before starting.</p>
+          <div class="hero-meta">
+            <span id="heroNext" class="chip">Next: —</span>
+            <span id="heroSince" class="chip">No run yet</span>
+          </div>
+        </div>
+        <div class="hero-actions">
+          <button id="start" class="btn primary" type="button">Start run</button>
+          <button id="stop" class="btn danger" type="button">Stop run</button>
+          <button class="btn ghost" data-view="jobs" type="button">Review jobs</button>
+        </div>
+      </div>
+
+      <div id="kpis" class="kpis"></div>
+
+      <div class="grid">
+        <section class="card">
+          <h2>Session status</h2>
+          <p class="hint">What the agent will do next.</p>
+          <dl class="kv">
+            <dt>Mode</dt><dd id="sMode">—</dd>
+            <dt>Last change</dt><dd id="sSince">—</dd>
+            <dt>Next company</dt><dd id="sNext">—</dd>
+            <dt>Cursor</dt><dd id="sCursor">—</dd>
+            <dt>Current job</dt><dd id="sCurrent">—</dd>
+            <dt>Readiness</dt><dd id="sReady">—</dd>
+            <dt>Legal blockers</dt><dd id="sLegal">—</dd>
+            <dt>Updated</dt><dd id="sUpdated">—</dd>
+          </dl>
+          <div class="readiness">
+            <div class="bar"><span id="readyBar"></span></div>
+            <p id="readyText" class="hint" style="margin-top:6px">Checking setup…</p>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Session counters</h2>
+          <p class="hint">Saved checkpoint counters for this session.</p>
+          <div id="stats" class="stats"></div>
+          <h3>Needs attention</h3>
+          <div id="attention" class="chips"><span class="muted">Nothing flagged.</span></div>
+          <h3>Interview blocks</h3>
+          <div id="blocks" class="chips"><span class="muted">None.</span></div>
+        </section>
+      </div>
+
+      <div class="grid">
+        <section class="card">
+          <h2>Working queue</h2>
+          <p class="hint">Roles queued in saved state.</p>
+          <div id="queueCount" class="chip">0 queued</div>
+          <ul id="queue" class="list"><li class="muted">Loading…</li></ul>
+        </section>
+
+        <section class="card">
+          <h2>Tracker snapshot</h2>
+          <p class="hint">Read-only view of the application workbook.</p>
+          <div id="trackerTotal" class="chip">0 applications</div>
+          <div id="statusChips" class="chips"></div>
+          <h3>Recent responses</h3>
+          <ul id="responses" class="list"><li class="muted">Loading…</li></ul>
+          <h3>Follow-ups due</h3>
+          <ul id="followups" class="list"><li class="muted">Loading…</li></ul>
+        </section>
+      </div>
+
+      <section class="card">
+        <h2>Prepared jobs</h2>
+        <p class="hint">Quick preview of the first three prepared roles.</p>
+        <div id="jobsPreview" class="job-cards"><div class="muted">Loading…</div></div>
+      </section>
     </section>
 
-    <section class="card">
-      <h2>Session counters</h2>
-      <p class="hint">Saved checkpoint counters for this session.</p>
-      <div id="stats" class="stats"></div>
-      <h3>Needs attention</h3>
-      <div id="attention" class="chips"><span class="muted">Nothing flagged.</span></div>
-      <h3>Interview blocks</h3>
-      <div id="blocks" class="chips"><span class="muted">None.</span></div>
+    <section id="view-jobs" class="view" hidden>
+      <section class="card">
+        <h2>Prepared jobs</h2>
+        <p class="hint">Choose how each prepared role should be handled. Choices are saved through the data agent.</p>
+        <table>
+          <thead><tr><th>Job</th><th>Documents</th><th>Per-job choice</th></tr></thead>
+          <tbody id="jobs"><tr><td colspan="3" class="muted">Loading…</td></tr></tbody>
+        </table>
+      </section>
     </section>
 
-    <section class="card">
-      <h2>Working queue</h2>
-      <p class="hint">Roles queued in saved state.</p>
-      <div id="queueCount" class="chip">0 queued</div>
-      <ul id="queue" class="list"><li class="muted">Loading…</li></ul>
+    <section id="view-checks" class="view" hidden>
+      <section class="card">
+        <h2>Safety checks</h2>
+        <p class="hint">Fixture-only checks. They never touch live applications or submit anything.</p>
+        <div class="check-grid">
+          <div class="check">
+            <b>Validation gates</b>
+            <p>Tests, OpenCode config, context budgets, and deterministic dry run.</p>
+            <button id="validate" class="btn primary small" type="button">Run validation gates</button>
+          </div>
+          <div class="check">
+            <b>Dry run</b>
+            <p>Fixture scan, scope filter, dedupe, and stubbed submit.</p>
+            <button id="dryrun" class="btn small" type="button">Run dry run</button>
+          </div>
+        </div>
+        <pre id="checkOutput">No check run yet.</pre>
+      </section>
     </section>
 
-    <section class="card">
-      <h2>Tracker snapshot</h2>
-      <p class="hint">Read-only view of the application workbook.</p>
-      <div id="trackerTotal" class="chip">0 applications</div>
-      <div id="statusChips" class="chips"></div>
-      <h3>Recent responses</h3>
-      <ul id="responses" class="list"><li class="muted">Loading…</li></ul>
-      <h3>Follow-ups due</h3>
-      <ul id="followups" class="list"><li class="muted">Loading…</li></ul>
+    <section id="view-rules" class="view" hidden>
+      <section class="card">
+        <h2>Ground rules</h2>
+        <p class="hint">The binding contract is AGENTS.md. These are the daily reminders.</p>
+        <div class="rules-grid">
+          <div class="rule"><b>Company portals only</b><span>No LinkedIn, Indeed, or Glassdoor.</span></div>
+          <div class="rule"><b>Scanner-only discovery</b><span>One visible page, reused sequentially.</span></div>
+          <div class="rule"><b>Explicit per-job choice</b><span>Apply manually or Agent applies.</span></div>
+          <div class="rule"><b>Legal gates fail closed</b><span>Unknown eligibility pauses that role.</span></div>
+          <div class="rule"><b>Start / Stop only</b><span>No unattended running.</span></div>
+          <div class="rule"><b>No secrets here</b><span>No passwords or tokens in UI or repo config.</span></div>
+        </div>
+      </section>
     </section>
-  </main>
 
-  <section class="card jobs">
-    <h2>Prepared jobs</h2>
-    <p class="hint">Choose how each prepared role should be handled. Choices are saved through the data agent.</p>
-    <table>
-      <thead>
-        <tr><th>Job</th><th>Documents</th><th>Per-job choice</th></tr>
-      </thead>
-      <tbody id="jobs"><tr><td colspan="3" class="muted">Loading…</td></tr></tbody>
-    </table>
-  </section>
-
-  <section class="card jobs">
-    <h2>Safety checks</h2>
-    <p class="hint">Fixture-only checks. They never touch live applications or submit anything.</p>
-    <div class="row" style="margin-top:12px">
-      <button id="validate" class="small" type="button">Run validation gates</button>
-      <button id="dryrun" class="small" type="button">Run dry run</button>
-    </div>
-    <pre id="checkOutput">No check run yet.</pre>
-  </section>
-
-  <section class="card rules">
-    <h2>Ground rules</h2>
-    <ul>
-      <li>Company portals only; no LinkedIn, Indeed, or Glassdoor.</li>
-      <li>Discovery is scanner-only; one visible browser page, reused sequentially.</li>
-      <li>Every prepared job gets <b>Apply manually</b> or <b>Agent applies</b>.</li>
-      <li>Legal and eligibility gates fail closed.</li>
-      <li>Work only between Start and Stop; no unattended running.</li>
-      <li>No passwords, tokens, or personal data are shown in this UI.</li>
-    </ul>
-  </section>
-
-  <p class="footer">Job Agent control panel · reachable only from this machine</p>
+    <p class="footer">Job Agent dashboard · reachable only from this machine</p>
+  </div>
 </div>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -282,71 +339,101 @@
 const $ = (id) => document.getElementById(id);
 let toastTimer = null;
 
-async function api(path, options) {
+async function api(path, options){
   const response = await fetch(path, options);
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+  if(!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
   return payload;
 }
-
-function el(tag, className, text) {
+function el(tag, className, text){
   const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined && text !== null) node.textContent = String(text);
+  if(className) node.className = className;
+  if(text !== undefined && text !== null) node.textContent = String(text);
   return node;
 }
-
-function clear(node) {
-  while (node.firstChild) node.removeChild(node.firstChild);
-}
-
-function display(value, fallback = "—") {
-  if (value === undefined || value === null || value === "") return fallback;
-  if (typeof value === "object") return JSON.stringify(value);
+function clear(node){ while(node.firstChild) node.removeChild(node.firstChild); }
+function display(value, fallback="—"){
+  if(value === undefined || value === null || value === "") return fallback;
+  if(typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
-
-function dateText(value) {
-  if (!value) return "—";
+function dateText(value){
+  if(!value) return "—";
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleString();
 }
-
-function badge(node, text, kind) {
+function pill(node, text, kind){
   node.textContent = text;
-  node.className = `badge${kind ? " " + kind : ""}`;
+  node.className = `pill${kind ? " " + kind : ""}`;
+}
+function setText(id, value){ $(id).textContent = value; }
+
+function showView(name){
+  document.querySelectorAll(".view").forEach(view => { view.hidden = view.id !== `view-${name}`; });
+  document.querySelectorAll(".nav-item").forEach(button => {
+    button.classList.toggle("active", button.dataset.view === name);
+  });
+  setText("pageTitle", name.charAt(0).toUpperCase() + name.slice(1));
+}
+document.querySelectorAll("[data-view]").forEach(button => {
+  button.onclick = () => showView(button.dataset.view);
+});
+
+function kpi(icon, label, value, tone){
+  const card = el("div", `kpi tone-${tone}`);
+  card.appendChild(el("div", "ico", icon));
+  const body = el("div");
+  body.appendChild(el("div", "label", label));
+  body.appendChild(el("div", "value", value));
+  card.appendChild(body);
+  return card;
+}
+function renderKpis(brief, tracker, queue){
+  const box = $("kpis");
+  clear(box);
+  const locked = String(brief.lock || "").startsWith("held");
+  box.appendChild(kpi("▶", "Mode", display(brief.mode), "indigo"));
+  box.appendChild(kpi("🔒", "Lock", display(brief.lock, "free"), locked ? "red" : "green"));
+  box.appendChild(kpi("→", "Next company", display(brief.next), "blue"));
+  box.appendChild(kpi("▤", "Queued", (queue.queue || []).length, "cyan"));
+  box.appendChild(kpi("✓", "Applications", display((tracker.summary || {}).total, 0), "violet"));
+  box.appendChild(kpi("⚖", "Legal blockers", display(brief.legal_blockers, 0), (brief.legal_blockers || 0) > 0 ? "amber" : "green"));
 }
 
-function renderState(data) {
+function renderState(data){
   const brief = data.brief || {};
   const mode = brief.mode || "unknown";
   const locked = String(brief.lock || "").startsWith("held");
-  badge($("modeBadge"), mode, mode === "running" ? "good" : mode === "stopped" ? "" : "warn");
-  badge($("lockBadge"), brief.lock || "lock unknown", locked ? "bad" : "good");
-
-  $("sMode").textContent = mode;
-  $("sSince").textContent = dateText(brief.since);
-  $("sNext").textContent = display(brief.next);
-  $("sCursor").textContent = display(brief.cursor);
-  $("sCurrent").textContent = brief.current && Object.keys(brief.current).length
-    ? display(brief.current) : "No active job";
+  pill($("modeBadge"), mode, mode === "running" ? "good" : mode === "stopped" ? "" : "warn");
+  pill($("lockBadge"), brief.lock || "lock unknown", locked ? "bad" : "good");
+  setText("sideMode", `${mode} · ${brief.lock || "unknown"}`);
+  setText("greeting", mode === "running" ? "Run active" : "Local control");
+  setText("sMode", mode);
+  setText("sSince", dateText(brief.since));
+  setText("sNext", display(brief.next));
+  setText("sCursor", display(brief.cursor));
+  setText("sCurrent", brief.current && Object.keys(brief.current).length ? display(brief.current) : "No active job");
   const ready = [];
-  if (brief.onboarding) ready.push("profile confirmed");
-  if (brief.companies) ready.push("companies approved");
-  $("sReady").textContent = ready.length ? ready.join(" · ") : "Setup not confirmed";
-  $("sLegal").textContent = display(brief.legal_blockers, "0");
-  $("sUpdated").textContent = new Date().toLocaleTimeString();
+  if(brief.onboarding) ready.push("profile confirmed");
+  if(brief.companies) ready.push("companies approved");
+  setText("sReady", ready.length ? ready.join(" · ") : "Setup not confirmed");
+  setText("sLegal", display(brief.legal_blockers, "0"));
+  setText("sUpdated", new Date().toLocaleTimeString());
+  setText("heroNext", `Next: ${display(brief.next)}`);
+  setText("heroSince", brief.since ? `Since ${dateText(brief.since)}` : "No run yet");
 
   $("start").disabled = mode === "running" || locked;
   $("stop").disabled = mode !== "running";
 
+  const checks = [Boolean(brief.onboarding), Boolean(brief.companies), !locked, !(brief.legal_blockers > 0)];
+  const pct = Math.round(checks.filter(Boolean).length / checks.length * 100);
+  $("readyBar").style.width = `${pct}%`;
+  setText("readyText", `${pct}% ready · ${checks.filter(Boolean).length} of ${checks.length} checks clear`);
+
   const stats = $("stats");
   clear(stats);
   const counters = brief.session || {};
-  for (const [key, label] of [
-    ["applied", "Applied"], ["submitted", "Submitted"], ["skipped", "Skipped"],
-    ["failed", "Failed"], ["manual_needed", "Manual needed"]
-  ]) {
+  for(const [key,label] of [["applied","Applied"],["submitted","Submitted"],["skipped","Skipped"],["failed","Failed"],["manual_needed","Manual"]]){
     const tile = el("div", "stat");
     tile.appendChild(el("b", "", counters[key] || 0));
     tile.appendChild(el("span", "", label));
@@ -355,144 +442,134 @@ function renderState(data) {
 
   const attention = $("attention");
   clear(attention);
-  if (brief.needs_user) {
-    attention.appendChild(el("span", "chip warn", display(brief.needs_user)));
-  } else {
-    attention.appendChild(el("span", "muted", "Nothing flagged."));
-  }
+  if(brief.needs_user) attention.appendChild(el("span", "chip warn", display(brief.needs_user)));
+  else attention.appendChild(el("span", "muted", "Nothing flagged."));
 
   const blocks = $("blocks");
   clear(blocks);
   const blocked = brief.blocked || [];
-  if (blocked.length) {
-    for (const item of blocked) blocks.appendChild(el("span", "chip warn", display(item)));
-  } else {
-    blocks.appendChild(el("span", "muted", "None."));
-  }
+  if(blocked.length) blocked.forEach(item => blocks.appendChild(el("span", "chip warn", display(item))));
+  else blocks.appendChild(el("span", "muted", "None."));
 
   const alert = $("alert");
-  let message = "";
-  let severe = false;
-  if (locked) {
-    message = "A run lock is held. Wait for the active run to finish before starting another.";
-    severe = true;
-  } else if ((brief.legal_blockers || 0) > 0) {
-    message = "Legal blockers are recorded. Those roles stay paused; other work can continue.";
-    severe = true;
-  } else if (brief.needs_user) {
-    message = `User action needed: ${display(brief.needs_user)}`;
-  } else if (mode === "missing") {
-    message = "Fresh setup detected. Confirm profile and approved companies before starting.";
-  }
+  let message = "", severe = false;
+  if(locked){ message = "A run lock is held. Wait for the active run to finish before starting another."; severe = true; }
+  else if((brief.legal_blockers || 0) > 0){ message = "Legal blockers are recorded. Those roles stay paused; other work can continue."; severe = true; }
+  else if(brief.needs_user){ message = `User action needed: ${display(brief.needs_user)}`; }
+  else if(mode === "missing"){ message = "Fresh setup detected. Confirm profile and approved companies before starting."; }
   alert.hidden = !message;
   alert.className = severe ? "alert bad" : "alert";
   alert.textContent = message;
 }
 
-function renderQueue(data) {
+function renderQueue(data){
   const queue = data.queue || [];
-  $("queueCount").textContent = `${queue.length} queued`;
+  setText("queueCount", `${queue.length} queued`);
   const list = $("queue");
   clear(list);
-  if (!queue.length) {
-    list.appendChild(el("li", "muted", "No queued roles."));
-    return;
-  }
-  for (const item of queue.slice(0, 8)) {
-    const line = `${display(item.company, "?")} — ${display(item.title, "?")} [${display(item.status, "queued")}]`;
-    list.appendChild(el("li", "", line));
-  }
-  if (queue.length > 8) list.appendChild(el("li", "muted", `+ ${queue.length - 8} more`));
+  if(!queue.length){ list.appendChild(el("li", "muted", "No queued roles.")); return; }
+  queue.slice(0,8).forEach(item => {
+    list.appendChild(el("li", "", `${display(item.company,"?")} — ${display(item.title,"?")} [${display(item.status,"queued")}]`));
+  });
+  if(queue.length > 8) list.appendChild(el("li", "muted", `+ ${queue.length - 8} more`));
 }
 
-function renderTracker(data) {
+function renderTracker(data){
   const summary = data.summary || {};
-  $("trackerTotal").textContent = `${display(summary.total, 0)} applications`;
+  setText("trackerTotal", `${display(summary.total,0)} applications`);
   const chips = $("statusChips");
   clear(chips);
   const counts = summary.by_status || {};
-  const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  if (!entries.length) {
-    chips.appendChild(el("span", "muted", "No tracker rows yet."));
-  }
-  for (const [status, count] of entries) {
-    const kind = /Interview|Offer|Submitted|Applied/i.test(status) ? "good"
-      : /Rejected|Failed|Manual/i.test(status) ? "bad" : "";
+  const entries = Object.entries(counts).sort((a,b) => b[1] - a[1]).slice(0,8);
+  if(!entries.length) chips.appendChild(el("span", "muted", "No tracker rows yet."));
+  entries.forEach(([status,count]) => {
+    const kind = /Interview|Offer|Submitted|Applied/i.test(status) ? "good" : /Rejected|Failed|Manual/i.test(status) ? "bad" : "";
     chips.appendChild(el("span", `chip ${kind}`.trim(), `${status}: ${count}`));
-  }
+  });
 
   const responses = $("responses");
   clear(responses);
   const responseRows = summary.responses || [];
-  if (!responseRows.length) responses.appendChild(el("li", "muted", "No responses yet."));
-  for (const row of responseRows) {
-    responses.appendChild(el("li", "", `${display(row.company)} — ${display(row.status)} ${display(row.date, "")}`.trim()));
-  }
+  if(!responseRows.length) responses.appendChild(el("li", "muted", "No responses yet."));
+  responseRows.forEach(row => responses.appendChild(el("li", "", `${display(row.company)} — ${display(row.status)} ${display(row.date,"")}`.trim())));
 
   const followups = $("followups");
   clear(followups);
   const due = summary.followups_due || [];
-  if (!due.length) followups.appendChild(el("li", "muted", "None due."));
-  for (const row of due) {
-    followups.appendChild(el("li", "", `${display(row.company)} — applied ${display(row.applied)}`));
-  }
+  if(!due.length) followups.appendChild(el("li", "muted", "None due."));
+  due.forEach(row => followups.appendChild(el("li", "", `${display(row.company)} — applied ${display(row.applied)}`)));
 }
 
-function renderJobs(data) {
+function choiceCell(job){
+  const cell = el("td");
+  for(const [value,label] of [["manual","Apply manually"],["agent","Agent applies"]]){
+    const button = el("button", `btn small${job.choice === value ? " active" : ""}`, label);
+    button.type = "button";
+    button.disabled = job.choice === value;
+    button.onclick = async () => {
+      try{
+        await api(`/api/jobs/${encodeURIComponent(job.key)}`, {
+          method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({choice:value})
+        });
+        toast(`${display(job.company)}: ${label}`);
+        await refresh();
+      }catch(error){ toast(`Could not save choice: ${error.message}`); }
+    };
+    cell.appendChild(button);
+    cell.appendChild(document.createTextNode(" "));
+  }
+  return cell;
+}
+function jobStatus(job){
+  const status = job.ready ? "good" : job.has_jd ? "warn" : "bad";
+  const text = job.ready ? "Ready" : job.has_jd ? "Missing cover letter" : "JD missing";
+  return el("span", `chip ${status}`.trim(), text);
+}
+function renderJobs(data){
+  const jobs = data.jobs || [];
   const body = $("jobs");
   clear(body);
-  const jobs = data.jobs || [];
-  if (!jobs.length) {
-    const row = el("tr");
+  if(!jobs.length){
     const cell = el("td", "muted", "No prepared jobs yet. Tailor a role first.");
     cell.colSpan = 3;
-    row.appendChild(cell);
-    body.appendChild(row);
-    return;
+    const row = el("tr"); row.appendChild(cell); body.appendChild(row);
   }
-
-  for (const job of jobs) {
+  jobs.forEach(job => {
     const row = el("tr");
-    const nameCell = el("td");
-    nameCell.appendChild(el("div", "", display(job.company)));
-    nameCell.appendChild(el("div", "job-key", display(job.key)));
-    row.appendChild(nameCell);
-
-    const docCell = el("td");
-    const status = job.ready ? "good" : job.has_jd ? "warn" : "bad";
-    const statusText = job.ready ? "Ready" : job.has_jd ? "Missing cover letter" : "JD missing";
-    docCell.appendChild(el("span", `chip ${status}`.trim(), statusText));
-    docCell.appendChild(el("div", "job-key", display(job.resume, "no resume PDF")));
-    docCell.appendChild(el("div", "job-key", display(job.cover, "no cover letter PDF")));
-    row.appendChild(docCell);
-
-    const choiceCell = el("td");
-    for (const [value, label] of [["manual", "Apply manually"], ["agent", "Agent applies"]]) {
-      const button = el("button", `small${job.choice === value ? " active" : ""}`, label);
-      button.type = "button";
-      button.disabled = job.choice === value;
-      button.onclick = async () => {
-        try {
-          await api(`/api/jobs/${encodeURIComponent(job.key)}`, {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({choice: value})
-          });
-          toast(`${display(job.company)}: ${label}`);
-          await refresh();
-        } catch (error) {
-          toast(`Could not save choice: ${error.message}`);
-        }
-      };
-      choiceCell.appendChild(button);
-      choiceCell.appendChild(document.createTextNode(" "));
-    }
-    row.appendChild(choiceCell);
+    const name = el("td");
+    name.appendChild(el("div", "", display(job.company)));
+    name.appendChild(el("div", "muted", display(job.key)));
+    row.appendChild(name);
+    const docs = el("td");
+    docs.appendChild(jobStatus(job));
+    docs.appendChild(el("div", "muted", display(job.resume, "no resume PDF")));
+    docs.appendChild(el("div", "muted", display(job.cover, "no cover letter PDF")));
+    row.appendChild(docs);
+    row.appendChild(choiceCell(job));
     body.appendChild(row);
-  }
+  });
+
+  const preview = $("jobsPreview");
+  clear(preview);
+  if(!jobs.length){ preview.appendChild(el("div", "muted", "No prepared jobs yet.")); return; }
+  jobs.slice(0,3).forEach(job => {
+    const card = el("div", "job-card");
+    card.appendChild(el("div", "title", display(job.company)));
+    card.appendChild(el("div", "key", display(job.key)));
+    const chips = el("div", "chips");
+    chips.appendChild(jobStatus(job));
+    if(job.choice) chips.appendChild(el("span", "chip good", job.choice));
+    card.appendChild(chips);
+    card.appendChild(el("div", "key", display(job.resume, "no resume PDF")));
+    card.appendChild(el("div", "key", display(job.cover, "no cover letter PDF")));
+    const actions = choiceCell(job);
+    actions.className = "row";
+    card.appendChild(actions);
+    preview.appendChild(card);
+  });
 }
 
-function toast(message) {
+function toast(message){
   const node = $("toast");
   node.textContent = message;
   node.classList.add("show");
@@ -500,57 +577,45 @@ function toast(message) {
   toastTimer = setTimeout(() => node.classList.remove("show"), 3200);
 }
 
-async function refresh() {
-  try {
-    const [state, jobs, tracker, queue] = await Promise.all([
+async function refresh(){
+  try{
+    const [state,jobs,tracker,queue] = await Promise.all([
       api("/api/state"), api("/api/jobs"), api("/api/tracker"), api("/api/queue")
     ]);
     renderState(state);
     renderJobs(jobs);
     renderTracker(tracker);
     renderQueue(queue);
-  } catch (error) {
-    toast(`Refresh failed: ${error.message}`);
-  }
+    renderKpis(state.brief || {}, tracker, queue);
+  }catch(error){ toast(`Refresh failed: ${error.message}`); }
 }
 
-async function changeMode(path, label) {
-  const start = $("start");
-  const stop = $("stop");
+async function changeMode(path,label){
+  const start = $("start"), stop = $("stop");
   start.disabled = stop.disabled = true;
-  try {
-    const result = await api(path, {
-      method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"
-    });
-    toast(result.ok ? `${label}: done` : `${label}: ${display(result.error, "failed")}`);
-  } catch (error) {
-    toast(`${label} failed: ${error.message}`);
-  } finally {
-    await refresh();
-  }
+  try{
+    const result = await api(path, {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+    toast(result.ok ? `${label}: done` : `${label}: ${display(result.error,"failed")}`);
+  }catch(error){ toast(`${label} failed: ${error.message}`); }
+  await refresh();
 }
-
-async function runCheck(path, label) {
+async function runCheck(path,label){
   const output = $("checkOutput");
   output.textContent = `Running ${label}…`;
-  try {
-    const result = await api(path, {
-      method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"
-    });
-    output.textContent = result.output || display(result.error, "No output.");
+  try{
+    const result = await api(path, {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+    output.textContent = result.output || display(result.error,"No output.");
     toast(result.ok ? `${label}: passed` : `${label}: failed`);
-  } catch (error) {
-    output.textContent = error.message;
-    toast(`${label} failed: ${error.message}`);
-  }
+  }catch(error){ output.textContent = error.message; toast(`${label} failed: ${error.message}`); }
 }
 
-$("start").onclick = () => changeMode("/api/start", "Start");
-$("stop").onclick = () => changeMode("/api/stop", "Stop");
+$("start").onclick = () => changeMode("/api/start","Start");
+$("stop").onclick = () => changeMode("/api/stop","Stop");
 $("refresh").onclick = refresh;
-$("validate").onclick = () => runCheck("/api/validate", "Validation");
-$("dryrun").onclick = () => runCheck("/api/dry-run", "Dry run");
-setInterval(() => { if ($("auto").checked) refresh(); }, 15000);
+$("validate").onclick = () => runCheck("/api/validate","Validation");
+$("dryrun").onclick = () => runCheck("/api/dry-run","Dry run");
+setInterval(() => { if($("auto").checked) refresh(); }, 15000);
+showView("overview");
 refresh();
 </script>
 </body>
