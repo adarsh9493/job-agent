@@ -232,6 +232,18 @@ class TrackerSliceTests(unittest.TestCase):
             self.assertEqual(reasons["Applied Co"], "pending")
             self.assertEqual(reasons["Closed Co"], "closed")
 
+    def test_active_interview_can_keep_an_empty_applied_date_with_evidence(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = self.workbook(Path(temp_dir) / "applications.xlsx")
+            tracker.add("Lead Co", "Interview (role not confirmed)", path=path,
+                        date="", status="Interview",
+                        notes="User-confirmed active 2026-11-30")
+
+            active = tracker.summary(path=path)["interviews_active"]
+            self.assertEqual(len(active), 1)
+            self.assertEqual(active[0]["date"], "")
+            self.assertIn("User-confirmed", active[0]["notes"])
+
     def test_init_creates_the_required_tracker_and_is_non_overwriting(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "applications.xlsx"

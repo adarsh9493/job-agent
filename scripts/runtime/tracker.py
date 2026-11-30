@@ -234,7 +234,7 @@ def add(company: str, title: str, path=TRACKER_PATH, **fields) -> dict:
     sheet = workbook["Applications"]
     row_index = sheet.max_row + 1
     values = {
-        "Date Applied": fields.get("date") or today(),
+        "Date Applied": fields.get("date") if fields.get("date") is not None else today(),
         "Company": company,
         "Job Title": title,
         "Job ID": fields.get("job_id"),
@@ -314,6 +314,7 @@ def summary(path=TRACKER_PATH) -> dict:
                 "title": row.get("Job Title"),
                 "status": status,
                 "date": str(applied or ""),
+                "notes": notes[:160],
             })
 
         cue = _lead_cue(text)

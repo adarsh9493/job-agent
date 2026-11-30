@@ -621,7 +621,8 @@ function renderInterviewList(target, rows, limit, kind="active"){
     item.appendChild(el("div", "date", pending
       ? (applied ? `Application logged ${dateText(applied)}` : "No application logged")
       : (applied ? `Applied ${dateText(applied)}` : "Applied date not saved")));
-    if(pending && row.evidence) item.appendChild(el("div", "evidence", `Evidence: ${row.evidence}`));
+    const evidence = pending ? row.evidence : row.notes;
+    if(evidence) item.appendChild(el("div", "evidence", `Evidence: ${evidence}`));
     box.appendChild(item);
   });
   const hidden = rows.length - shown.length;
