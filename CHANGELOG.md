@@ -21,6 +21,7 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 - **Added** localhost-only `127.0.0.1` web UI with Start/Stop, prepared jobs, and per-job buttons. One-command launchers: `start-ui.cmd` (Windows), `start-ui.sh` (macOS).
 - **Gmail MCP:** dropped the failed Google remote OAuth path (no user Google OAuth client was available) and kept `gmail` out of repo config. The user-level `mcp-mail-server` uses IMAP/SMTP with an app password stored only in private config/secrets; SETUP documents setup, narrow checks, and troubleshooting.
 - **Documentation roles:** `agent-block-diagram.md` is the single visual architecture source; README links to it, SETUP/PREREQUISITES keep only setup-specific details, and `AGENTS.md` remains the binding contract.
+- **Removed unreferenced files:** `agent/TOOLS.md`, `agent/MODEL_POLICY.md`, `scripts/maintenance/MAINTAIN.md`, and the one-off `scripts/maintenance/split_tailoring.py`. Two-pass reference/import audit found no runtime, config, test, or skill references; `AGENTS.md`, skills, and OpenCode agent files remain the active contract.
 
 ### Tailoring and artifacts
 

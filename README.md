@@ -37,7 +37,7 @@ PREREQUISITES.md          Runtime and tool requirements
 CHANGELOG.md              Migration notes and test state
 opencode.jsonc            OpenCode config and MCP servers
 .opencode/agent/          Sub-agent definitions (*.md)
-agent/                    Skills and tool/model policy
+agent/                    Canonical skills and instructions
 scripts/
   runtime/                State, tracker, queue, guard, presubmit, checkpoint, mail, archive
   scan/                   fresh_scan.py, fetch_jd.py
