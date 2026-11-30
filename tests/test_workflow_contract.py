@@ -374,6 +374,14 @@ class CheckpointTests(unittest.TestCase):
             with self.assertRaisesRegex(FileExistsError, "already exists"):
                 checkpoint.initialize_state(path)
 
+    def test_search_focus_is_validated(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state = checkpoint.initialize_state(Path(temp_dir) / "state.json")
+            state["search_focus"] = "ivi"
+            self.assertEqual(checkpoint.validate_state(state), [])
+            state["search_focus"] = "everything"
+            self.assertIn("search_focus", " ".join(checkpoint.validate_state(state)))
+
 
 class ScannerTests(unittest.TestCase):
     def test_keeps_senior_individual_contributors_and_rejects_managers(self):
@@ -387,6 +395,18 @@ class ScannerTests(unittest.TestCase):
     def test_keeps_verification_titled_roles(self):
         self.assertIsNone(fresh_scan.in_scope("Senior/Staff Systems Engineer, Autonomy Verification"))
         self.assertIsNone(fresh_scan.in_scope("Verification Engineer, ADAS"))
+
+    def test_role_focus_narrows_the_in_scope_pool(self):
+        self.assertIsNone(fresh_scan.in_scope("Infotainment Software Verification Engineer", "ivi"))
+        self.assertIsNone(fresh_scan.in_scope("Senior HIL Core Engineer", "hil"))
+        self.assertIsNone(fresh_scan.in_scope("Autonomous Vehicle Test Engineer", "autonomy"))
+        self.assertEqual(
+            fresh_scan.in_scope("Senior HIL Core Engineer", "ivi"), "focus:ivi"
+        )
+        self.assertEqual(
+            fresh_scan.in_scope("ADAS Validation Engineer", "autonomy"), "focus:autonomy"
+        )
+        self.assertEqual(fresh_scan.in_scope("ADAS Validation Engineer", "bad"), "invalid-focus")
 
     def test_requires_one_company_outside_probe_mode(self):
         result = subprocess.run(
@@ -612,16 +632,64 @@ class UiTests(unittest.TestCase):
             (folder / "ACME_123_Resume.pdf").write_bytes(b"%PDF")
             (folder / "ACME_123_CoverLetter.pdf").write_bytes(b"%PDF")
 
-            with patch.object(ui_server, "ROOT", root):
+            with patch.object(ui_server, "ROOT", root), \
+                 patch.object(ui_server, "tracker_summary", return_value={"summary": {}}):
                 rows = ui_server.jobs()
 
             self.assertEqual(len(rows), 1)
             self.assertTrue(rows[0]["ready"])
             self.assertEqual(rows[0]["cover"], "ACME_123_CoverLetter.pdf")
+            self.assertEqual(rows[0]["watch_reason"], "prepared")
+
+    def test_jobs_hide_closed_roles_and_cap_the_list(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            current = root / "data" / "applications" / "current"
+            for index in range(15):
+                folder = current / f"ACME_{index}"
+                folder.mkdir(parents=True)
+                (folder / "Job.md").write_text("# ADAS Validation Engineer", encoding="utf-8")
+            tracker = {"job_status": [
+                {"company": "ACME", "job_id": "0", "status": "Rejected",
+                 "reason": "closed", "title": "ADAS Validation Engineer"},
+                {"company": "ACME", "job_id": "1", "status": "Interview",
+                 "reason": "positive", "title": "ADAS Validation Engineer"},
+            ]}
+            with patch.object(ui_server, "ROOT", root), \
+                 patch.object(ui_server, "tracker_summary", return_value={"summary": tracker}):
+                rows = ui_server.jobs()
+
+            self.assertEqual(len(rows), ui_server.JOB_LIMIT)
+            self.assertNotIn("ACME_0", [row["key"] for row in rows])
+            self.assertEqual(rows[0]["key"], "ACME_1")
+            self.assertEqual(rows[0]["watch_reason"], "positive")
+
+    def test_search_focus_is_saved_through_the_checkpoint(self):
+        calls = []
+
+        def fake_run(*args):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0, "ok", "")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "data" / "state").mkdir(parents=True)
+            with patch.object(ui_server, "ROOT", root), \
+                 patch.object(ui_server, "run", side_effect=fake_run):
+                result = ui_server.set_focus("ivi")
+                invalid = ui_server.set_focus("everything")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["focus"], "ivi")
+        self.assertFalse(invalid["ok"])
+        self.assertTrue(any(args[:3] == ("scripts/runtime/checkpoint.py", "save", "--file")
+                            for args in calls))
+
 
     def test_ui_has_status_tracker_queue_and_check_endpoints(self):
         source = read(ROOT / "scripts" / "ui" / "server.py")
-        for path in ("/api/state", "/api/tracker", "/api/queue", "/api/validate", "/api/dry-run"):
+        for path in ("/api/state", "/api/tracker", "/api/queue", "/api/focus",
+                     "/api/validate", "/api/dry-run"):
             self.assertIn(path, source)
 
     def test_start_initializes_checkpoint_and_cursor_before_running(self):
@@ -706,6 +774,9 @@ class UiTests(unittest.TestCase):
             'id="runBanner"', 'elapsed.id = "runElapsed"', 'id="runMeta"',
             'id="trackerTiles"', 'id="statusBars"', 'id="statusGroups"',
             'data-view="tracker"', 'id="modelValue"', 'id="modelStatus"',
+            'id="interviewCount"', 'id="interviewsOverview"', 'id="interviewsFull"',
+            'id="pendingInterviewCount"', 'id="pendingInterviewsOverview"',
+            'id="pendingInterviewsFull"', 'id="focusSelect"', 'id="jobsCount"',
         ):
             self.assertIn(token, html)
 

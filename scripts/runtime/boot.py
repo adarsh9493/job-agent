@@ -74,6 +74,7 @@ def build(state_payload: dict | None = None) -> dict:
         "queue": (hot.get("queue") or [])[:2],
         "queue_len": hot.get("queue_len"),
         "cursor": hot.get("cursor"),
+        "focus": hot.get("focus") or "all",
         "next": next_company(state_payload),
         "blocked": hot.get("interview_blocked") or [],
         "needs_user": hot.get("needs_user"),

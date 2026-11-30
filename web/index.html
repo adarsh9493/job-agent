@@ -198,6 +198,24 @@
   .model-steps{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:12px}
   .model-steps li{margin-bottom:5px}
   .model-steps code{background:#f1f5f9;padding:1px 5px;border-radius:4px;font-size:11px}
+  .interview-list{display:grid;gap:8px;margin-top:10px}
+  .interview-item{border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:10px;padding:9px 11px;background:#f8fafc}
+  .interview-item .head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .interview-item .company{font-weight:800;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .interview-item .status{font-size:10px;font-weight:800;text-transform:uppercase;color:#1e40af;background:#dbeafe;border-radius:999px;padding:3px 8px;white-space:nowrap}
+  .interview-item .role{color:var(--muted);font-size:12px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .interview-item .date{color:var(--muted);font-size:11px;margin-top:4px}
+  .interview-item .evidence{color:#92400e;font-size:11px;margin-top:4px;overflow-wrap:anywhere}
+  .interview-item.pending{border-left-color:#f59e0b;background:#fffbeb}
+  .interview-item.pending .status{color:#92400e;background:#fef3c7}
+  .focus-pick{display:flex;flex-direction:column;gap:3px;font-size:10px;font-weight:800;text-transform:uppercase;color:var(--muted)}
+  .focus-pick select{border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:#fff;color:var(--ink);font:inherit;font-size:12px;font-weight:700;text-transform:none;cursor:pointer}
+  .focus-pick select:focus{outline:2px solid #c7d2fe;border-color:var(--indigo)}
+  .watch-chip{font-size:10px;font-weight:800;text-transform:uppercase;border-radius:999px;padding:3px 8px;display:inline-block;margin-top:4px}
+  .watch-chip.positive{color:#065f46;background:#d1fae5}
+  .watch-chip.action{color:#92400e;background:#fef3c7}
+  .watch-chip.pending{color:#1e40af;background:#dbeafe}
+  .watch-chip.prepared{color:#5b21b6;background:#ede9fe}
 
   @media(max-width:900px){
     .shell{display:block}
@@ -276,6 +294,17 @@
           </div>
         </div>
         <div class="hero-actions">
+          <label class="focus-pick" for="focusSelect">
+            <span>Search focus</span>
+            <select id="focusSelect">
+              <option value="all">All in-scope roles</option>
+              <option value="ivi">IVI validation</option>
+              <option value="test">Test &amp; validation</option>
+              <option value="adas">ADAS</option>
+              <option value="autonomy">Autonomous driving</option>
+              <option value="hil">HIL / SIL / MIL</option>
+            </select>
+          </label>
           <button id="start" class="btn primary" type="button">Start run</button>
           <button id="stop" class="btn danger" type="button">Stop run</button>
           <button class="btn ghost" data-view="jobs" type="button">Review jobs</button>
@@ -283,6 +312,19 @@
       </div>
 
       <div id="kpis" class="kpis"></div>
+
+      <section class="card">
+        <h2>Interviews in progress <span id="interviewCount" class="chip">0</span></h2>
+        <p class="hint">Tracker rows with a confirmed interview status. Ended and rejected interviews are excluded.</p>
+        <div id="interviewsOverview" class="interview-list"><div class="muted">Loading…</div></div>
+        <button class="btn-link" data-view="tracker" type="button">See every interview in the Tracker tab →</button>
+      </section>
+
+      <section class="card">
+        <h2>Pending calls &amp; leads <span id="pendingInterviewCount" class="chip">0</span></h2>
+        <p class="hint">Recruiter calls or scheduling mentions saved in tracker status/notes. These are not confirmed interviews.</p>
+        <div id="pendingInterviewsOverview" class="interview-list"><div class="muted">Loading…</div></div>
+      </section>
 
       <div class="grid">
         <section class="card">
@@ -292,6 +334,7 @@
             <dt>Mode</dt><dd id="sMode">—</dd>
             <dt>Last change</dt><dd id="sSince">—</dd>
             <dt>Next company</dt><dd id="sNext">—</dd>
+            <dt>Search focus</dt><dd id="sFocus">—</dd>
             <dt>Cursor</dt><dd id="sCursor">—</dd>
             <dt>Current job</dt><dd id="sCurrent">—</dd>
             <dt>Readiness</dt><dd id="sReady">—</dd>
@@ -370,6 +413,10 @@
         <h2>Tracker breakdown</h2>
         <p class="hint">Grouped counts first, then every saved status. Only the rows that need a decision are listed.</p>
         <div id="trackerTilesFull" class="tracker-tiles"></div>
+        <h3>Interviews in progress</h3>
+        <div id="interviewsFull" class="interview-list"><div class="muted">Loading…</div></div>
+        <h3>Pending calls &amp; leads</h3>
+        <div id="pendingInterviewsFull" class="interview-list"><div class="muted">Loading…</div></div>
         <div class="section-split">
           <div>
             <h3>Status groups</h3>
@@ -395,8 +442,8 @@
 
     <section id="view-jobs" class="view" hidden>
       <section class="card">
-        <h2>Prepared jobs</h2>
-        <p class="hint">Choose how each prepared role should be handled. Choices are saved through the data agent.</p>
+        <h2>Prepared jobs <span id="jobsCount" class="chip">0 shown</span></h2>
+        <p class="hint">Only jobs that need a decision, have a pending response, or have a positive response are shown. Closed roles stay in the tracker.</p>
         <table>
           <thead><tr><th>Job</th><th>Documents</th><th>Per-job choice</th></tr></thead>
           <tbody id="jobs"><tr><td colspan="3" class="muted">Loading…</td></tr></tbody>
@@ -447,6 +494,10 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
+const FOCUS_LABELS = {
+  all:"All in-scope roles", ivi:"IVI validation", test:"Test & validation",
+  adas:"ADAS", autonomy:"Autonomous driving", hil:"HIL / SIL / MIL"
+};
 let toastTimer = null;
 
 async function api(path, options){
@@ -500,6 +551,8 @@ function trackerTiles(summary, target){
   const tiles = [
     ["Total", display(summary.total, 0), ""],
     ["Active", grouped.active, "good"],
+    ["Interviews", (summary.interviews_active || []).length, "good"],
+    ["Leads", (summary.interviews_pending || []).length, "warn"],
     ["Responses", grouped.closed, "bad"],
     ["Needs action", grouped.action + (summary.followups_due || []).length, "warn"],
   ];
@@ -545,6 +598,34 @@ function renderStatusBars(target, counts, limit){
   });
   const hidden = Object.keys(counts).length - rows.length;
   if(hidden > 0) box.appendChild(el("div", "hint", `+ ${hidden} more status values in the Tracker tab.`));
+}
+function renderInterviewList(target, rows, limit, kind="active"){
+  const box = $(target);
+  clear(box);
+  const pending = kind === "pending";
+  if(!rows.length){
+    box.appendChild(el("div", "muted", pending ? "No pending calls or leads." : "No interviews in progress."));
+    return;
+  }
+  const shown = rows.slice(0, limit || rows.length);
+  shown.forEach(row => {
+    const item = el("div", `interview-item${pending ? " pending" : ""}`.trim());
+    const head = el("div", "head");
+    head.appendChild(el("div", "company", display(row.company, "Unknown company")));
+    head.appendChild(el("div", "status", pending
+      ? (row.not_applied ? "Not applied" : "Awaiting confirmation")
+      : display(row.status, "Interview")));
+    item.appendChild(head);
+    item.appendChild(el("div", "role", display(row.title, "Role not saved")));
+    const applied = display(row.date, "");
+    item.appendChild(el("div", "date", pending
+      ? (applied ? `Application logged ${dateText(applied)}` : "No application logged")
+      : (applied ? `Applied ${dateText(applied)}` : "Applied date not saved")));
+    if(pending && row.evidence) item.appendChild(el("div", "evidence", `Evidence: ${row.evidence}`));
+    box.appendChild(item);
+  });
+  const hidden = rows.length - shown.length;
+  if(hidden > 0) box.appendChild(el("div", "hint", `+ ${hidden} more saved in the tracker.`));
 }
 function detailRows(target, rows, formatter, emptyText){
   const box = $(target);
@@ -634,6 +715,7 @@ function renderKpis(brief, tracker, queue){
   box.appendChild(kpi("→", "Next company", display(brief.next), "blue"));
   box.appendChild(kpi("▤", "Queued", (queue.queue || []).length, "cyan"));
   box.appendChild(kpi("✓", "Applications", display((tracker.summary || {}).total, 0), "violet"));
+  box.appendChild(kpi("🎤", "Interviews", ((tracker.summary || {}).interviews_active || []).length, "blue"));
   box.appendChild(kpi("⚖", "Legal blockers", display(brief.legal_blockers, 0), (brief.legal_blockers || 0) > 0 ? "amber" : "green"));
 }
 
@@ -647,6 +729,9 @@ function renderState(data){
   setText("sMode", mode);
   setText("sSince", dateText(brief.since));
   setText("sNext", display(brief.next));
+  const focus = brief.focus || "all";
+  if($("focusSelect")) $("focusSelect").value = focus;
+  setText("sFocus", FOCUS_LABELS[focus] || focus);
   setText("sCursor", display(brief.cursor));
   setText("sCurrent", brief.current && Object.keys(brief.current).length ? display(brief.current) : "No active job");
   const ready = [];
@@ -725,8 +810,16 @@ function renderQueue(data){
 function renderTracker(data){
   const summary = data.summary || {};
   const counts = summary.by_status || {};
+  const interviews = summary.interviews_active || [];
+  const pending = summary.interviews_pending || [];
   trackerTiles(summary, "trackerTiles");
   const grouped = trackerTiles(summary, "trackerTilesFull");
+  setText("interviewCount", `${interviews.length} active`);
+  setText("pendingInterviewCount", `${pending.length} leads`);
+  renderInterviewList("interviewsOverview", interviews, 3);
+  renderInterviewList("interviewsFull", interviews, 0);
+  renderInterviewList("pendingInterviewsOverview", pending, 3, "pending");
+  renderInterviewList("pendingInterviewsFull", pending, 0, "pending");
   renderStatusBars("statusBars", counts, 5);
   renderStatusBars("statusAll", counts, 0);
 
@@ -776,6 +869,14 @@ function choiceCell(job){
   }
   return cell;
 }
+function watchChip(job){
+  const labels = {positive:"Positive response", action:"Needs action",
+                  pending:"Pending response", prepared:"Prepared"};
+  const reason = job.watch_reason || "prepared";
+  const text = job.status && reason !== "prepared"
+    ? `${display(job.status)}` : display(labels[reason], reason);
+  return el("span", `watch-chip ${reason}`.trim(), text);
+}
 function jobStatus(job){
   const status = job.ready ? "good" : job.has_jd ? "warn" : "bad";
   const text = job.ready ? "Ready" : job.has_jd ? "Missing cover letter" : "JD missing";
@@ -785,6 +886,7 @@ function renderJobs(data){
   const jobs = data.jobs || [];
   const body = $("jobs");
   clear(body);
+  setText("jobsCount", `${jobs.length} shown`);
   if(!jobs.length){
     const cell = el("td", "muted", "No prepared jobs yet. Tailor a role first.");
     cell.colSpan = 3;
@@ -794,7 +896,8 @@ function renderJobs(data){
     const row = el("tr");
     const name = el("td");
     name.appendChild(el("div", "", display(job.company)));
-    name.appendChild(el("div", "muted", display(job.key)));
+    name.appendChild(el("div", "muted", display(job.title || job.key)));
+    name.appendChild(watchChip(job));
     row.appendChild(name);
     const docs = el("td");
     docs.appendChild(jobStatus(job));
@@ -814,6 +917,7 @@ function renderJobs(data){
     card.appendChild(el("div", "key", display(job.key)));
     const chips = el("div", "chips");
     chips.appendChild(jobStatus(job));
+    chips.appendChild(watchChip(job));
     if(job.choice) chips.appendChild(el("span", "chip good", job.choice));
     card.appendChild(chips);
     card.appendChild(el("div", "key", display(job.resume, "no resume PDF")));
@@ -875,6 +979,14 @@ async function runCheck(path,label){
 
 $("start").onclick = () => changeMode("/api/start","Start");
 $("stop").onclick = () => changeMode("/api/stop","Stop");
+$("focusSelect").onchange = async (event) => {
+  const focus = event.target.value;
+  try{
+    const result = await api("/api/focus", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({focus})});
+    toast(result.ok ? `Search focus: ${FOCUS_LABELS[focus] || focus}` : `Search focus failed: ${display(result.error,"unknown error")}`, !result.ok);
+  }catch(error){ toast(`Search focus failed: ${error.message}`, true); }
+  await refresh();
+};
 $("refresh").onclick = refresh;
 $("validate").onclick = () => runCheck("/api/validate","Validation");
 $("dryrun").onclick = () => runCheck("/api/dry-run","Dry run");

@@ -36,6 +36,36 @@ STATUS_COLORS = {
     "Manual Application Submission Needed": ("FFEB9C", "9C6500", False),
 }
 RESPONSES = ("Interview", "Offer", "Rejected")
+INTERVIEW_CLOSED = (
+    "ended", "complete", "finished", "rejected", "declined", "withdrawn",
+    "cancelled", "canceled", "not a fit", "no match",
+)
+INTERVIEW_LEAD_CUES = (
+    "recruiter call", "phone screen", "availability", "may schedule",
+    "scheduled", "booked", "interview invite", "interview request",
+    "call request", "call from", "call confirmed", "reached out",
+)
+INTERVIEW_UNCONFIRMED_CUES = (
+    "availability", "may schedule", "invite", "request", "to schedule", "awaiting",
+)
+INTERVIEW_CONFIRMED_CUES = ("scheduled", "booked", "confirmed", "reminder")
+NOT_APPLIED_CUES = (
+    "referr", "not applied", "no application", "outbound", "inbound",
+    "unsolicited", "cold call",
+)
+SUBMITTED_STATUSES = ("applied", "submitted", "offer", "skipped", "rejected")
+ATTENTION_CLOSED = (
+    "rejected", "declined", "withdrawn", "cancelled", "canceled", "not a fit",
+    "no match", "skipped", "failed", "not moving", "no response",
+    "not interested", "closed", "ended",
+)
+POSITIVE_RESPONSE_CUES = ("interview", "offer") + INTERVIEW_LEAD_CUES
+ACTION_RESPONSE_CUES = (
+    "manual", "ready for", "follow", "needs", "action", "awaiting",
+)
+PENDING_RESPONSE_CUES = (
+    "applied", "submitted", "review", "received", "ack", "screen", "in progress",
+)
 
 
 def _workbook(path=TRACKER_PATH):
@@ -140,6 +170,37 @@ def _as_date(value):
     return None
 
 
+def _has_cue(text: str, cues) -> bool:
+    lowered = text.lower()
+    return any(cue in lowered for cue in cues)
+
+
+def _lead_cue(text: str) -> str:
+    lowered = text.lower()
+    return next((cue for cue in INTERVIEW_LEAD_CUES if cue in lowered), "")
+
+
+def _evidence(text: str, cue: str) -> str:
+    for line in text.splitlines():
+        if cue in line.lower():
+            return line.strip()[:160]
+    return cue
+
+
+def _attention_reason(row: dict, applied) -> str:
+    status = str(row.get("Status") or "").strip()
+    text = f"{status}\n{row.get('Notes') or ''}"
+    if _has_cue(text, ATTENTION_CLOSED):
+        return "closed"
+    if _has_cue(text, POSITIVE_RESPONSE_CUES):
+        return "positive"
+    if _has_cue(text, ACTION_RESPONSE_CUES):
+        return "action"
+    if _has_cue(text, PENDING_RESPONSE_CUES) or applied:
+        return "pending"
+    return "other"
+
+
 def _matches(row: dict, company: str, job_id=None, url=None, title=None) -> bool:
     if norm(company) not in norm(row.get("Company")):
         return False
@@ -224,8 +285,12 @@ def summary(path=TRACKER_PATH) -> dict:
     counts: dict[str, int] = {}
     responses = []
     followups = []
+    interviews_active = []
+    interviews_pending = []
+    job_status = []
     for row in rows:
         status = str(row.get("Status") or "").strip()
+        notes = str(row.get("Notes") or "").strip()
         counts[status or "blank"] = counts.get(status or "blank", 0) + 1
         applied = _as_date(row.get("Date Applied"))
         if status in RESPONSES:
@@ -233,9 +298,61 @@ def summary(path=TRACKER_PATH) -> dict:
                               "date": str(applied or "")})
         if status == "Applied" and applied and applied + timedelta(days=7) <= date.today():
             followups.append({"company": row.get("Company"), "applied": str(applied)})
+
+        status_lower = status.lower()
+        text = f"{status}\n{notes}"
+        closed = _has_cue(text, INTERVIEW_CLOSED)
+        confirmed = _has_cue(status_lower, INTERVIEW_CONFIRMED_CUES)
+        unconfirmed = _has_cue(status_lower, INTERVIEW_UNCONFIRMED_CUES)
+        active = (
+            "interview" in status_lower and not closed
+            and not (unconfirmed and not confirmed)
+        )
+        if active:
+            interviews_active.append({
+                "company": row.get("Company"),
+                "title": row.get("Job Title"),
+                "status": status,
+                "date": str(applied or ""),
+            })
+
+        cue = _lead_cue(text)
+        if cue and not active and not _has_cue(text, ATTENTION_CLOSED):
+            applied_flag = (
+                bool(applied) or _has_cue(status_lower, SUBMITTED_STATUSES)
+                or "application received" in status_lower
+            )
+            not_applied = not applied_flag or _has_cue(text, NOT_APPLIED_CUES)
+            interviews_pending.append({
+                "company": row.get("Company"),
+                "title": row.get("Job Title"),
+                "status": status or "Recruiter lead",
+                "date": str(applied or ""),
+                "evidence": _evidence(text, cue),
+                "applied": applied_flag,
+                "not_applied": not_applied,
+            })
+
+        job_status.append({
+            "company": row.get("Company"),
+            "title": row.get("Job Title"),
+            "job_id": str(row.get("Job ID") or ""),
+            "status": status,
+            "date": str(applied or ""),
+            "reason": _attention_reason(row, applied),
+        })
+
     return {"total": len(rows), "by_status": counts,
             "responses": sorted(responses, key=lambda r: r["date"], reverse=True)[:5],
-            "followups_due": followups[:10]}
+            "followups_due": followups[:10],
+            "interviews_active": sorted(
+                interviews_active, key=lambda r: r["date"], reverse=True
+            )[:10],
+            "interviews_pending": sorted(
+                interviews_pending, key=lambda r: (r["not_applied"], r["date"]),
+                reverse=True,
+            )[:10],
+            "job_status": job_status[:200]}
 
 
 def main(argv: list[str] | None = None) -> int:

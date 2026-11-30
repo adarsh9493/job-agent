@@ -26,6 +26,7 @@ SESSION_COUNTERS = (
     "submitted",
 )
 APPLY_CHOICES = ("manual", "agent")
+SEARCH_FOCI = ("all", "ivi", "test", "adas", "autonomy", "hil")
 
 
 def _is_nonnegative_integer(value):
@@ -90,6 +91,10 @@ def validate_state(state, expected_mode=None):
                 errors.append("an empty cursor requires search_cursor.index to be zero")
             elif mode == "running" and not company:
                 errors.append("a running checkpoint requires an initialized company cursor")
+
+    focus = state.get("search_focus")
+    if focus is not None and focus not in SEARCH_FOCI:
+        errors.append(f"search_focus must be one of {', '.join(SEARCH_FOCI)}")
 
     if not _is_nonnegative_integer(state.get("applications_this_session")):
         errors.append("applications_this_session must be a non-negative integer")

@@ -15,6 +15,9 @@ from urllib.parse import unquote, urlparse
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "web" / "index.html"
 PYTHON = sys.executable
+SEARCH_FOCI = ("all", "ivi", "test", "adas", "autonomy", "hil")
+JOB_LIMIT = 12
+WATCH_ORDER = {"positive": 0, "action": 1, "pending": 2, "prepared": 3}
 
 
 def run(*args: str) -> subprocess.CompletedProcess:
@@ -85,8 +88,76 @@ def apply_choices() -> dict:
         return {}
 
 
+def search_focus() -> str:
+    result = run("scripts/runtime/state.py", "get", "search_focus")
+    if result.returncode != 0:
+        return "all"
+    try:
+        value = json.loads(result.stdout.strip() or '""')
+    except ValueError:
+        value = ""
+    return value if value in SEARCH_FOCI else "all"
+
+
+def set_focus(focus: str) -> dict:
+    if focus not in SEARCH_FOCI:
+        return {"ok": False, "error": "invalid search focus"}
+    state_dir = ROOT / "data" / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    if not (state_dir / "state.json").exists():
+        init = run("scripts/runtime/checkpoint.py", "init")
+        if init.returncode != 0:
+            return {"ok": False, "error": _output(init) or "checkpoint init failed"}
+    payload = {"search_focus": focus}
+    handle, name = tempfile.mkstemp(prefix="focus-", suffix=".json", dir=str(state_dir))
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream)
+        result = run("scripts/runtime/checkpoint.py", "save", "--file", name)
+        return {"ok": result.returncode == 0,
+                "output": (result.stdout + result.stderr).strip(), "focus": focus}
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def _norm(value) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").lower())
+
+
+def _job_title(folder: Path) -> str:
+    jd = folder / "Job.md"
+    if not jd.exists():
+        legacy = folder / "job-description.md"
+        jd = legacy if legacy.exists() else jd
+    try:
+        for line in jd.read_text(encoding="utf-8", errors="replace").splitlines()[:40]:
+            if line.startswith("# "):
+                return line[2:].strip()
+    except OSError:
+        pass
+    return ""
+
+
+def _status_lookup(summary: dict) -> dict:
+    lookup = {}
+    for row in summary.get("job_status") or []:
+        company = _norm(row.get("company"))
+        if not company:
+            continue
+        job_id = str(row.get("job_id") or "").strip()
+        title = _norm(row.get("title"))
+        if job_id:
+            lookup[(company, job_id)] = row
+        if title:
+            lookup[(company, title)] = row
+    return lookup
+
+
 def jobs() -> list[dict]:
+    """Prepared jobs that still need attention, capped so the UI stays readable."""
     choices = apply_choices()
+    tracker = tracker_summary().get("summary") or {}
+    lookup = _status_lookup(tracker)
     current = ROOT / "data" / "applications" / "current"
     rows = []
     if not current.is_dir():
@@ -100,16 +171,29 @@ def jobs() -> list[dict]:
         covers = sorted(folder.glob("*_CoverLetter.pdf"))
         resume = pdfs[0].name if pdfs else None
         cover = covers[0].name if covers else None
+        company = folder.name.split("_")[0]
+        title = _job_title(folder)
+        job_id = folder.name.split("_", 1)[1] if "_" in folder.name else ""
+        match = lookup.get((_norm(company), job_id)) or lookup.get(
+            (_norm(company), _norm(title)))
+        reason = str((match or {}).get("reason") or "prepared")
+        if reason not in WATCH_ORDER:
+            continue
         rows.append({
             "key": folder.name,
-            "company": folder.name.split("_")[0],
+            "company": company,
+            "title": title,
+            "status": (match or {}).get("status") or "",
+            "watch_reason": reason,
             "has_jd": jd.exists(),
             "resume": resume,
             "cover": cover,
             "ready": bool(jd.exists() and resume and cover),
             "choice": choices.get(folder.name),
         })
-    return rows
+    rows.sort(key=lambda row: (WATCH_ORDER.get(row["watch_reason"], 9),
+                               _norm(row["company"]), _norm(row["key"])))
+    return rows[:JOB_LIMIT]
 
 
 def _output(result: subprocess.CompletedProcess) -> str:
@@ -304,6 +388,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith("/api/jobs/"):
             key = unquote(path.removeprefix("/api/jobs/")).strip("/")
             self._json(set_choice(key, str(payload.get("choice", ""))))
+        elif path == "/api/focus":
+            self._json(set_focus(str(payload.get("focus", ""))))
         elif path == "/api/validate":
             self._json(maintenance("validate"))
         elif path == "/api/dry-run":
