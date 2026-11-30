@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,11 +21,57 @@ def run(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run([PYTHON, *args], cwd=ROOT, capture_output=True, text=True, check=False)
 
 
+def last_checkpoint() -> str:
+    path = ROOT / "data" / "state" / "state.json"
+    try:
+        state = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return ""
+    return str(state.get("last_updated") or "")
+
+
+def _jsonc_model(path: Path) -> str:
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return ""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"(?m)^\s*//.*$", "", text)
+    match = re.search(r'"model"\s*:\s*"([^"]+)"', text)
+    return match.group(1).strip() if match else ""
+
+
+def configured_model() -> dict:
+    """Report the configured default model without exposing any credentials."""
+    candidates = [
+        ("user global", Path.home() / ".config" / "opencode" / "opencode.json"),
+        ("user global", Path.home() / ".config" / "opencode" / "opencode.jsonc"),
+        ("project", ROOT / "opencode.json"),
+        ("project", ROOT / "opencode.jsonc"),
+        ("project (.opencode)", ROOT / ".opencode" / "opencode.json"),
+        ("project (.opencode)", ROOT / ".opencode" / "opencode.jsonc"),
+    ]
+    model, source = "", ""
+    for label, path in candidates:
+        value = _jsonc_model(path)
+        if value:
+            model, source = value, label
+    valid = bool(model) and "/" in model and not re.search(
+        r"your[-_]|example|placeholder|existing", model, flags=re.I
+    )
+    return {"model": model, "source": source, "valid": valid}
+
+
 def boot() -> dict:
     result = run("scripts/runtime/boot.py")
     if result.returncode != 0:
         return {"ok": False, "error": result.stderr.strip() or "boot failed"}
-    return {"ok": True, "brief": json.loads(result.stdout.strip() or "{}")}
+    return {
+        "ok": True,
+        "brief": json.loads(result.stdout.strip() or "{}"),
+        "last_checkpoint": last_checkpoint(),
+        "model": configured_model(),
+    }
 
 
 def apply_choices() -> dict:

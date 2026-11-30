@@ -686,6 +686,29 @@ class UiTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertIn(("scripts/runtime/checkpoint.py", "release"), calls)
 
+    def test_state_payload_reports_configured_model_without_secrets(self):
+        source = read(ROOT / "scripts" / "ui" / "server.py")
+        self.assertIn("def configured_model", source)
+        self.assertIn('"model": configured_model()', source)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = Path(temp_dir) / "opencode.jsonc"
+            config.write_text('{"$schema":"x","model":"opencode-go/kimi-k3"}', encoding="utf-8")
+            self.assertEqual(
+                ui_server._jsonc_model(config), "opencode-go/kimi-k3"
+            )
+            config.write_text('{\n// "model": "should-be-ignored"\n"mcp": {}\n}', encoding="utf-8")
+            self.assertEqual(ui_server._jsonc_model(config), "")
+
+    def test_ui_has_live_run_tracker_and_model_details(self):
+        html = read(ROOT / "web" / "index.html")
+        for token in (
+            'id="runBanner"', 'elapsed.id = "runElapsed"', 'id="runMeta"',
+            'id="trackerTiles"', 'id="statusBars"', 'id="statusGroups"',
+            'data-view="tracker"', 'id="modelValue"', 'id="modelStatus"',
+        ):
+            self.assertIn(token, html)
+
 
 if __name__ == "__main__":
     unittest.main()
