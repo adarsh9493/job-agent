@@ -106,6 +106,8 @@ The dashboard shows run mode and lock state, a setup-readiness meter, session co
 
 On macOS, start the same server manually with `python3 scripts/ui/server.py`; no second launcher file is included. If the port is occupied, stop the conflicting local process or set `JOB_AGENT_UI_PORT` before launch. Do not bind to `0.0.0.0`.
 
+**Start / Stop behavior:** Start opens a supervised run; it does not launch an autonomous worker. The OpenCode session reads the briefing and performs the work while the run is active. On first use, Start creates the checkpoint and seeds the sweep cursor from the approved company list. Stop saves state and releases the run lock. If Start fails, the dashboard shows the exact runtime error in a red toast; fix that cause and retry. After editing `scripts/ui/server.py`, close the running local server and double-click `start-ui.cmd` again so the new code is loaded, then hard-refresh the browser.
+
 ## 6. First-run checks
 
 1. Confirm OpenCode discovers `AGENTS.md`, `opencode.jsonc`, and `.opencode/agent/*.md`.

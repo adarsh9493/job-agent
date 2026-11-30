@@ -624,6 +624,68 @@ class UiTests(unittest.TestCase):
         for path in ("/api/state", "/api/tracker", "/api/queue", "/api/validate", "/api/dry-run"):
             self.assertIn(path, source)
 
+    def test_start_initializes_checkpoint_and_cursor_before_running(self):
+        calls = []
+
+        def fake_run(*args):
+            calls.append(args)
+            if args[0].endswith("sweep.py"):
+                return subprocess.CompletedProcess(args, 0, '{"next":"Aurora","index":4}', "")
+            return subprocess.CompletedProcess(args, 0, "ok", "")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(ui_server, "ROOT", Path(temp_dir)), \
+                 patch.object(ui_server, "run", side_effect=fake_run), \
+                 patch.object(ui_server, "boot", return_value={"brief": {}}):
+                result = ui_server.set_mode("running")
+
+        self.assertTrue(result["ok"])
+        init = ("scripts/runtime/checkpoint.py", "init")
+        setting = ("scripts/runtime/checkpoint.py", "set-mode", "running")
+        self.assertIn(init, calls)
+        self.assertIn(("scripts/runtime/state.py", "set", "search_cursor.company", "Aurora"), calls)
+        self.assertIn(("scripts/runtime/state.py", "set", "search_cursor.index", "4"), calls)
+        self.assertIn(("scripts/runtime/state.py", "set", "sweep.cursor", "Aurora"), calls)
+        self.assertIn(setting, calls)
+        self.assertLess(calls.index(init), calls.index(setting))
+        self.assertLess(calls.index(("scripts/runtime/state.py", "set", "sweep.cursor", "Aurora")),
+                        calls.index(setting))
+
+    def test_mode_failure_surfaces_error_and_releases_lock(self):
+        calls = []
+
+        def fake_run(*args):
+            calls.append(args)
+            if args[0].endswith("sweep.py"):
+                return subprocess.CompletedProcess(args, 0, '{"next":"Aurora","index":4}', "")
+            if args[-1] == "running":
+                return subprocess.CompletedProcess(args, 1, "", "ERROR: checkpoint invalid")
+            return subprocess.CompletedProcess(args, 0, "ok", "")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(ui_server, "ROOT", Path(temp_dir)), \
+                 patch.object(ui_server, "run", side_effect=fake_run), \
+                 patch.object(ui_server, "boot", return_value={"brief": {}}):
+                result = ui_server.set_mode("running")
+
+        self.assertFalse(result["ok"])
+        self.assertIn("checkpoint invalid", result["error"])
+        self.assertIn(("scripts/runtime/checkpoint.py", "release"), calls)
+
+    def test_stop_releases_lock_even_when_already_stopped(self):
+        calls = []
+
+        def fake_run(*args):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0, "Checkpoint valid", "")
+
+        with patch.object(ui_server, "run", side_effect=fake_run), \
+             patch.object(ui_server, "boot", return_value={"brief": {}}):
+            result = ui_server.set_mode("stopped")
+
+        self.assertTrue(result["ok"])
+        self.assertIn(("scripts/runtime/checkpoint.py", "release"), calls)
+
 
 if __name__ == "__main__":
     unittest.main()

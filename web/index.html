@@ -151,6 +151,7 @@
     opacity:0;transform:translateY(8px);pointer-events:none;transition:.18s ease;z-index:20;
   }
   .toast.show{opacity:1;transform:translateY(0)}
+  .toast.bad{background:linear-gradient(135deg,#b91c1c,#7f1d1d);white-space:pre-wrap}
 
   @media(max-width:900px){
     .shell{display:block}
@@ -513,7 +514,7 @@ function choiceCell(job){
         });
         toast(`${display(job.company)}: ${label}`);
         await refresh();
-      }catch(error){ toast(`Could not save choice: ${error.message}`); }
+      }catch(error){ toast(`Could not save choice: ${error.message}`, true); }
     };
     cell.appendChild(button);
     cell.appendChild(document.createTextNode(" "));
@@ -569,12 +570,13 @@ function renderJobs(data){
   });
 }
 
-function toast(message){
+function toast(message, isError=false){
   const node = $("toast");
   node.textContent = message;
+  node.classList.toggle("bad", isError);
   node.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => node.classList.remove("show"), 3200);
+  toastTimer = setTimeout(() => node.classList.remove("show"), isError ? 9000 : 3200);
 }
 
 async function refresh(){
@@ -587,7 +589,7 @@ async function refresh(){
     renderTracker(tracker);
     renderQueue(queue);
     renderKpis(state.brief || {}, tracker, queue);
-  }catch(error){ toast(`Refresh failed: ${error.message}`); }
+  }catch(error){ toast(`Refresh failed: ${error.message}`, true); }
 }
 
 async function changeMode(path,label){
@@ -595,8 +597,8 @@ async function changeMode(path,label){
   start.disabled = stop.disabled = true;
   try{
     const result = await api(path, {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
-    toast(result.ok ? `${label}: done` : `${label}: ${display(result.error,"failed")}`);
-  }catch(error){ toast(`${label} failed: ${error.message}`); }
+    toast(result.ok ? `${label}: done` : `${label} failed: ${display(result.error,"unknown error")}`, !result.ok);
+  }catch(error){ toast(`${label} failed: ${error.message}`, true); }
   await refresh();
 }
 async function runCheck(path,label){
@@ -605,8 +607,8 @@ async function runCheck(path,label){
   try{
     const result = await api(path, {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
     output.textContent = result.output || display(result.error,"No output.");
-    toast(result.ok ? `${label}: passed` : `${label}: failed`);
-  }catch(error){ output.textContent = error.message; toast(`${label} failed: ${error.message}`); }
+    toast(result.ok ? `${label}: passed` : `${label}: failed`, !result.ok);
+  }catch(error){ output.textContent = error.message; toast(`${label} failed: ${error.message}`, true); }
 }
 
 $("start").onclick = () => changeMode("/api/start","Start");

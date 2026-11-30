@@ -65,19 +65,98 @@ def jobs() -> list[dict]:
     return rows
 
 
+def _output(result: subprocess.CompletedProcess) -> str:
+    return (result.stdout + result.stderr).strip()
+
+
+def _release_lock() -> None:
+    run("scripts/runtime/checkpoint.py", "release")
+
+
+def _has_saved_cursor(state_path: Path) -> bool:
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return False
+    company = str((state.get("search_cursor") or {}).get("company") or "").strip()
+    sweep_cursor = str((state.get("sweep") or {}).get("cursor") or "").strip()
+    return bool(company and sweep_cursor)
+
+
+def initial_cursor() -> tuple[str, int]:
+    """Read the first non-blocked approved company from the scanner plan."""
+    result = run("scripts/runtime/sweep.py", "--next")
+    if result.returncode != 0:
+        return "", 0
+    try:
+        payload = json.loads(result.stdout.strip() or "{}")
+    except ValueError:
+        return "", 0
+    company = str(payload.get("next") or "").strip()
+    index = payload.get("index")
+    return company, index if isinstance(index, int) and index >= 0 else 0
+
+
+def prepare_checkpoint() -> tuple[bool, str]:
+    """Follow the documented start contract before a run may be opened."""
+    state_path = ROOT / "data" / "state" / "state.json"
+    created = False
+    if not state_path.exists():
+        result = run("scripts/runtime/checkpoint.py", "init")
+        if result.returncode != 0:
+            return False, _output(result) or "checkpoint init failed"
+        created = True
+
+    # Seed both cursor fields before validation: a half-initialized cursor is
+    # itself a validation error, so repair must come first.
+    if not _has_saved_cursor(state_path):
+        company, index = initial_cursor()
+        if not company:
+            return False, "no approved company is available to initialize the sweep cursor"
+        for path, value in (
+            ("search_cursor.company", company),
+            ("search_cursor.index", str(index)),
+            ("sweep.cursor", company),
+        ):
+            result = run("scripts/runtime/state.py", "set", path, value)
+            if result.returncode != 0:
+                return False, _output(result) or f"could not initialize {path}"
+
+    if not created:
+        result = run("scripts/runtime/migrate_state.py", "--apply")
+        if result.returncode != 0:
+            return False, _output(result) or "state migration failed"
+    result = run("scripts/runtime/checkpoint.py", "validate")
+    if result.returncode != 0:
+        return False, _output(result) or "checkpoint validation failed"
+    return True, ""
+
+
 def set_mode(mode: str) -> dict:
     if mode not in {"running", "stopped"}:
         return {"ok": False, "error": "invalid mode"}
     if mode == "running":
-        init = run("scripts/runtime/tracker.py", "init")
-        if init.returncode != 0:
-            return {"ok": False, "error": init.stdout.strip() or init.stderr.strip() or "tracker init failed"}
+        ok, error = prepare_checkpoint()
+        if not ok:
+            return {"ok": False, "error": error, "brief": boot().get("brief", {})}
+        result = run("scripts/runtime/tracker.py", "init")
+        if result.returncode != 0:
+            return {"ok": False, "error": _output(result) or "tracker init failed",
+                    "brief": boot().get("brief", {})}
     result = run("scripts/runtime/checkpoint.py", "set-mode", mode)
-    return {
-        "ok": result.returncode == 0,
-        "output": (result.stdout + result.stderr).strip(),
-        "brief": boot().get("brief", {}),
-    }
+    output = _output(result)
+    if result.returncode != 0:
+        if mode == "running":
+            _release_lock()
+        return {"ok": False, "error": output or f"could not set mode {mode}",
+                "output": output, "brief": boot().get("brief", {})}
+    if mode == "stopped":
+        _release_lock()
+        check = run("scripts/runtime/checkpoint.py", "validate", "--expected-mode", "stopped")
+        if check.returncode != 0:
+            return {"ok": False, "error": _output(check) or "checkpoint validation failed",
+                    "output": output, "brief": boot().get("brief", {})}
+    return {"ok": True, "output": output, "brief": boot().get("brief", {})}
 
 
 def set_choice(key: str, choice: str) -> dict:
