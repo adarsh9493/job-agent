@@ -19,6 +19,7 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 - **Kept/reinforced** native OpenCode files: `opencode.jsonc`, `.opencode/agent/*.md`, `AGENTS.md`.
 - **MCP servers:** repo declares `context7`, `filesystem`, `github`, `playwright`, `sequential-thinking`; runtime also uses a private user-level `gmail` server. Playwright only for apply path; Gmail only for narrow job verification/OTP/confirmation/rejection mail. No credentials in config/UI.
 - **Added** localhost-only `127.0.0.1` web UI with Start/Stop, prepared jobs, and per-job buttons. One-command launchers: `start-ui.cmd` (Windows), `start-ui.sh` (macOS).
+- **Single-click UI:** consolidated the launchers into one Windows double-click file, `start-ui.cmd`, which starts the server hidden and opens the local URL. The UI now shows session status and lock state, counters, next company, working queue, tracker snapshot, document readiness, per-job choices, and fixture-only validation/dry-run buttons. macOS starts the same server manually with `python3 scripts/ui/server.py`.
 - **Gmail MCP:** dropped the failed Google remote OAuth path (no user Google OAuth client was available) and kept `gmail` out of repo config. The user-level `mcp-mail-server` uses IMAP/SMTP with an app password stored only in private config/secrets; SETUP documents setup, narrow checks, and troubleshooting.
 - **Documentation roles:** `agent-block-diagram.md` is the single visual architecture source; README links to it, SETUP/PREREQUISITES keep only setup-specific details, and `AGENTS.md` remains the binding contract.
 - **Removed unreferenced files:** `agent/TOOLS.md`, `agent/MODEL_POLICY.md`, `scripts/maintenance/MAINTAIN.md`, and the one-off `scripts/maintenance/split_tailoring.py`. Two-pass reference/import audit found no runtime, config, test, or skill references; `AGENTS.md`, skills, and OpenCode agent files remain the active contract.
@@ -46,7 +47,7 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 | `.opencode/agent/*.md` | **Add/keep** | Native sub-agent definitions; OpenCode-only. |
 | `opencode.jsonc` | **Keep/rewrite** | Native MCP/config; no credentials. |
 | `scripts/`, `tests/` | **Keep/update by dedicated changes** | This doc pass does not touch them; overhaul stabilizes baseline failures and updates budgets/contracts. |
-| `web/`, `start-ui.cmd`, `start-ui.sh` | **Add** | Localhost-only UI and launchers. |
+| `web/`, `start-ui.cmd` | **Add** | Localhost-only UI and one double-click launcher. |
 | `scripts/scan/fetch_jd.py` | **Add** | Targeted JD fetch for a specific scanner candidate only. |
 | `README.md`, `SETUP.md`, `PREREQUISITES.md`, `agent-block-diagram.md` | **Rewrite** | Document new architecture, UI, MCP scope, and live-data status; architecture diagram is a GitHub-rendered Mermaid flowchart in Markdown. `data/PROJECT_STRUCTURE.txt` is legacy local data, not tracked, and is superseded by the diagram. |
 | `.github/`, `.claude/`, `.vscode/`, `.mcp.json`, `CLAUDE.md`, adapter sync generator | **Delete/remove from branch** | OpenCode-only branch; no Claude/Copilot/VS Code adapters or sync generator. |

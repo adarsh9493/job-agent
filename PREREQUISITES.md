@@ -36,7 +36,7 @@ Repo `opencode.jsonc` declares: `context7`, `filesystem`, `github`, `playwright`
 - **Visible browser:** one page only, reused sequentially, for a specific application candidate.
 - **Shell/files:** run repo helper scripts and read/write allowed paths.
 - **Mail:** narrow sender-domain + recent-date queries only for job mail.
-- **Local UI:** localhost-only `127.0.0.1` binding; Start/Stop and per-job controls; no credentials.
+- **Local UI:** localhost-only `127.0.0.1` binding; Start/Stop, per-job choices, status/tracker/queue views, and fixture-only checks; no credentials. Windows uses the single double-click launcher `start-ui.cmd`.
 
 ## Setup check
 

@@ -11,6 +11,7 @@ All personal and generated data lives in `data/` and is **gitignored**. A clone 
 - [SETUP.md](SETUP.md) — install, configure Gmail/mail access, and launch the UI.
 - [PREREQUISITES.md](PREREQUISITES.md) — runtime and tool requirements.
 - [CHANGELOG.md](CHANGELOG.md) — migration history and validation baseline.
+- `start-ui.cmd` — double-click to open the local control panel at `127.0.0.1:8765`.
 
 ## Runtime summary
 
@@ -44,8 +45,7 @@ scripts/
   tailoring/              Document generation, rendering, verification, scoring
   maintenance/            Validation and maintenance helpers
 web/index.html            UI page served at 127.0.0.1:8765 by scripts/ui/server.py
-start-ui.cmd              Windows launcher: starts the UI and opens the local URL
-start-ui.sh               macOS launcher: starts the UI and opens the local URL
+start-ui.cmd              Double-click launcher: starts the hidden server and opens the UI
 templates/                ATS-friendly document templates
 tests/                    Contract/unit tests and fixtures
 data/                     Local personal/generated data (gitignored, source of truth)

@@ -28,6 +28,7 @@ import file_ops
 import gen
 import mail_read
 import match_score
+import server as ui_server
 import sweep
 import tracker
 import verify_pdf
@@ -67,7 +68,6 @@ ALLOWED_ROOT_FILES = {
     "opencode.jsonc",
     "requirements.txt",
     "start-ui.cmd",
-    "start-ui.sh",
 }
 ALLOWED_ROOT_DIRS = {
     ".git",
@@ -124,6 +124,22 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("```mermaid", diagram)
         self.assertIn("flowchart TD", diagram)
         self.assertFalse((ROOT / "agent-block-diagram.html").exists())
+
+    def test_single_click_launcher_is_the_only_launcher(self):
+        launcher = read(ROOT / "start-ui.cmd")
+        self.assertFalse((ROOT / "start-ui.sh").exists())
+        self.assertIn("Start-Process", launcher)
+        self.assertIn("-WindowStyle Hidden", launcher)
+        self.assertIn("127.0.0.1", launcher)
+        self.assertIn("scripts/ui/server.py", launcher)
+
+    def test_ui_has_detailed_control_sections(self):
+        html = read(ROOT / "web" / "index.html")
+        for section in (
+            "Session status", "Session counters", "Working queue",
+            "Tracker snapshot", "Prepared jobs", "Safety checks",
+        ):
+            self.assertIn(section, html)
 
     def test_canonical_skills_have_matching_names(self):
         skills = {
@@ -576,6 +592,29 @@ class ArchiveTests(unittest.TestCase):
             self.assertIn(("Queued", "left", ""), results)
             self.assertTrue((history / "Applied").is_dir())
             self.assertTrue(queued.is_dir())
+
+
+class UiTests(unittest.TestCase):
+    def test_jobs_include_cover_and_ready_state(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            folder = root / "data" / "applications" / "current" / "ACME_123"
+            folder.mkdir(parents=True)
+            (folder / "Job.md").write_text("role", encoding="utf-8")
+            (folder / "ACME_123_Resume.pdf").write_bytes(b"%PDF")
+            (folder / "ACME_123_CoverLetter.pdf").write_bytes(b"%PDF")
+
+            with patch.object(ui_server, "ROOT", root):
+                rows = ui_server.jobs()
+
+            self.assertEqual(len(rows), 1)
+            self.assertTrue(rows[0]["ready"])
+            self.assertEqual(rows[0]["cover"], "ACME_123_CoverLetter.pdf")
+
+    def test_ui_has_status_tracker_queue_and_check_endpoints(self):
+        source = read(ROOT / "scripts" / "ui" / "server.py")
+        for path in ("/api/state", "/api/tracker", "/api/queue", "/api/validate", "/api/dry-run"):
+            self.assertIn(path, source)
 
 
 if __name__ == "__main__":

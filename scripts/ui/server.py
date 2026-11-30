@@ -50,11 +50,16 @@ def jobs() -> list[dict]:
             legacy = folder / "job-description.md"
             jd = legacy if legacy.exists() else jd
         pdfs = sorted(folder.glob("*_Resume.pdf"))
+        covers = sorted(folder.glob("*_CoverLetter.pdf"))
+        resume = pdfs[0].name if pdfs else None
+        cover = covers[0].name if covers else None
         rows.append({
             "key": folder.name,
             "company": folder.name.split("_")[0],
             "has_jd": jd.exists(),
-            "resume": pdfs[0].name if pdfs else None,
+            "resume": resume,
+            "cover": cover,
+            "ready": bool(jd.exists() and resume and cover),
             "choice": choices.get(folder.name),
         })
     return rows
@@ -91,6 +96,41 @@ def set_choice(key: str, choice: str) -> dict:
         Path(name).unlink(missing_ok=True)
 
 
+def tracker_summary() -> dict:
+    result = run("scripts/runtime/tracker.py", "summary")
+    if result.returncode != 0:
+        return {"ok": False, "summary": {"total": 0, "by_status": {},
+                                         "responses": [], "followups_due": []}}
+    try:
+        payload = json.loads(result.stdout.strip() or "{}")
+    except ValueError:
+        payload = {}
+    return {"ok": True, "summary": payload}
+
+
+def queue_rows() -> dict:
+    result = run("scripts/runtime/state.py", "get", "queue")
+    if result.returncode != 0:
+        return {"ok": True, "queue": []}
+    try:
+        value = json.loads(result.stdout.strip() or "[]")
+    except ValueError:
+        value = []
+    return {"ok": True, "queue": value if isinstance(value, list) else []}
+
+
+def maintenance(kind: str) -> dict:
+    if kind == "validate":
+        command = ("scripts/maintenance/validate_all.py", "--verbose")
+    elif kind == "dry-run":
+        command = ("scripts/maintenance/dry_run.py", "--verbose")
+    else:
+        return {"ok": False, "output": "unknown check"}
+    result = run(*command)
+    output = (result.stdout + result.stderr).strip()
+    return {"ok": result.returncode == 0, "output": output[-4000:]}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
@@ -115,6 +155,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(boot())
         elif path == "/api/jobs":
             self._json({"ok": True, "jobs": jobs()})
+        elif path == "/api/tracker":
+            self._json(tracker_summary())
+        elif path == "/api/queue":
+            self._json(queue_rows())
         else:
             self._json({"ok": False, "error": "not found"}, 404)
 
@@ -134,6 +178,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith("/api/jobs/"):
             key = unquote(path.removeprefix("/api/jobs/")).strip("/")
             self._json(set_choice(key, str(payload.get("choice", ""))))
+        elif path == "/api/validate":
+            self._json(maintenance("validate"))
+        elif path == "/api/dry-run":
+            self._json(maintenance("dry-run"))
         else:
             self._json({"ok": False, "error": "not found"}, 404)
 
