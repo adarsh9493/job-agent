@@ -5,7 +5,7 @@
     python scripts/maintenance/context_report.py --verbose
 
 Output is one line of JSON. Budgets (enforced by tests):
-    AGENTS.md <= 5120 bytes, every SKILL.md <= 5120 bytes, boot payload <= 2048 bytes.
+    AGENTS.md <= 5120 bytes, every SKILL.md <= 5120 bytes, each OpenCode agent <= 4096 bytes, boot <= 2048 bytes.
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ SKILLS = ROOT / "agent" / "skills"
 
 BUDGET_AGENTS = 5120
 BUDGET_SKILL = 5120
+BUDGET_AGENT_FILE = 4096
 BUDGET_BOOT = 2048
 
 
@@ -60,6 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     skills = {p.parent.name: size(p) for p in sorted(SKILLS.rglob("SKILL.md"))}
+    agent_files = {p.stem: size(p) for p in sorted((ROOT / ".opencode" / "agent").glob("*.md"))}
     agents = size(AGENTS)
     boot = boot_bytes()
 
@@ -67,18 +69,21 @@ def main(argv: list[str] | None = None) -> int:
         "agents_md": agents,
         "skill_index": skill_index_bytes(),
         "skills": sum(skills.values()),
+        "opencode_agents": sum(agent_files.values()),
         "boot": boot,
         "session_start": agents + skill_index_bytes() + boot,
-        "worst_phase": agents + max(skills.values(), default=0) + boot,
+        "worst_phase": agents + max([*skills.values(), *agent_files.values(), 0]) + boot,
         "tokens_session_start": round((agents + skill_index_bytes() + boot) / 4),
         "over_budget": sorted(
             [name for name, n in skills.items() if n > BUDGET_SKILL]
+            + [name for name, n in agent_files.items() if n > BUDGET_AGENT_FILE]
             + (["AGENTS.md"] if agents > BUDGET_AGENTS else [])
             + (["boot"] if boot > BUDGET_BOOT else [])
         ),
     }
     if args.verbose:
         report["per_skill"] = dict(sorted(skills.items(), key=lambda kv: -kv[1]))
+        report["per_opencode_agent"] = dict(sorted(agent_files.items(), key=lambda kv: -kv[1]))
     print(json.dumps(report, separators=(",", ":")))
     return 0
 

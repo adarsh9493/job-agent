@@ -25,6 +25,7 @@ SESSION_COUNTERS = (
     "skipped",
     "submitted",
 )
+APPLY_CHOICES = ("manual", "agent")
 
 
 def _is_nonnegative_integer(value):
@@ -53,6 +54,14 @@ def validate_state(state, expected_mode=None):
         errors.append("queue must be a list")
     if not isinstance(state.get("current"), dict):
         errors.append("current must be an object")
+
+    choices = state.get("apply_choices", {})
+    if not isinstance(choices, dict):
+        errors.append("apply_choices must be an object")
+    else:
+        for job_key, choice in choices.items():
+            if not isinstance(job_key, str) or choice not in APPLY_CHOICES:
+                errors.append(f"apply_choices.{job_key} must be 'manual' or 'agent'")
 
     cursor = state.get("search_cursor")
     if not isinstance(cursor, dict):
@@ -366,6 +375,7 @@ def initialize_state(path):
         "applications_this_session": 0,
         "current": {},
         "queue": [],
+        "apply_choices": {},
         "search_cursor": {"tier": "approved", "index": 0, "company": ""},
         "sweep": {"cursor": ""},
         "session_stats": {key: 0 for key in SESSION_COUNTERS},

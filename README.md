@@ -1,107 +1,106 @@
 # Job Agent
 
-An autonomous job-application workflow designed for any harness that provides the required browser,
-shell, file, and mail capabilities. Generated adapters exist for VS Code/Copilot, Claude Code, and
-OpenCode; see [agent/TOOLS.md](agent/TOOLS.md). This repository documents and validates a Windows
-setup, but every new harness still needs its capabilities checked before a run.
+OpenCode-only orchestrator for finding and preparing automotive ADAS/AD validation job applications on Windows and macOS. This branch (`overhaul/opencode-orchestrator`) documents the orchestrator + sub-agent architecture and a localhost-only web UI. `main` is untouched.
 
-All personal data lives in `data/` and is **gitignored**. A clone does not include a profile, resume,
-tracker, portal credentials, or browser profile; each user completes onboarding on their own copy.
+All personal and generated data lives in `data/` and is **gitignored**. A clone does not include a profile, resume, tracker, portal credentials, browser profile, or run state.
 
-## Operating constraints
+## Architecture
 
-- Background job discovery uses `scripts/scan/fresh_scan.py` only. The visible browser is opened only
-  for a specific scanner candidate as the start of an application attempt, not for broad searching.
-  Companies without a scanner adapter remain unsearched for that run.
-- A visible CAPTCHA must be solved by the user; the agent never bypasses it. If unresolved, the
-  application is recorded as manual-needed.
-- `validate_all.py` is offline validation. It does not test the user's browser/mail authentication or
-  prove that a live application can be submitted.
+- **Primary orchestrator** — owns Start/Stop, routing, the localhost UI, and the single visible browser page.
+- **Sub-agents**
+  - `job-search` — scanner-only discovery, eligibility filters, and the search contract.
+  - `tailoring` — prepares job artifacts from real experience only.
+  - `apply-decision` — resolves per-job Apply manually / Agent applies and enforces gates.
+  - `data` — **sole writer** of tracking data (state, tracker, queue, answers, events, archive).
+  - `feedback` — narrow portal-domain mail checks and summaries for `data`.
+  - `interview-prep` — screening/technical/deep-dive preparation PDFs.
 
-## Requirements
+Sub-agents do not write tracking data directly; they route writes through `data`.
 
-See [SETUP.md](SETUP.md) for installation and [PREREQUISITES.md](PREREQUISITES.md) for version
-details. Install and authenticate the required tools before the first run.
+## Search and apply contract
 
-## How to start
+- **Discovery:** background job discovery uses `scripts/scan/fresh_scan.py` only. Company portals only (Workday, Greenhouse, Lever, iCIMS, Taleo, SmartRecruiters, company sites). Never LinkedIn / Indeed / Glassdoor.
+- **Search-agent output:** `company,title,location,posted,url,board_type,job_id,jd_url,provenance`.
+- **Targeted JD fetch:** use `scripts/scan/fetch_jd.py` only for a specific scanner candidate. No broad browser search.
+- **Browser:** one visible browser page only, reused sequentially. Playwright is used only for the apply path.
+- **Per-job choice:** every prepared job gets `Apply manually` or `Agent applies`. `profile.application_mode` is the default; a per-job choice overrides it and persists in `state.apply_choices`. Manual means tailor, queue, report, and never enter a form. Agent applies means guard, presubmit, two-pass review, then autonomous submit. Exclusions and legal gates still fail closed.
+- **Tracker statuses:** `Ready for manual submission` records a deliberate manual choice. Existing `Manual Application Submission Needed` remains for CAPTCHA/portal failure.
 
-1. Open the repository root in your agent harness (VS Code with Copilot, Claude Code, OpenCode, ...).
-2. Confirm skills are discovered and the harness provides `browser`, `shell`, `file-read`,
-   `file-write`, and `mail` capabilities. Harness setup details are in [SETUP.md](SETUP.md) and
-   [agent/TOOLS.md](agent/TOOLS.md).
-3. Say **`start`**.
-4. On the first run the agent walks you through **onboarding** (profile, work authorization,
-   target roles, locations, answers bank) and builds your target company list.
-5. Approve the company list. Applications follow the eligibility rules and mandatory two-pass review
-   in [AGENTS.md](AGENTS.md).
+## Tailoring artifacts
 
-## How to stop
+For each prepared job, tailoring produces:
 
-- Say **`stop`** — the agent finishes or safely aborts the current form, saves state, and halts.
-  The next `start` resumes from the verified checkpoint.
-- Say **`I found a job`** — the agent stops permanently, summarizes stats, and asks whether to
-  keep the setup for later.
+- `Job.md` — canonical JD filename.
+- Resume PDF — ATS-friendly, from real experience only.
+- Cover letter PDF — full-length, no fabricated experience, no gaps paragraph.
 
-## What you provide (one time)
+Never invent facts. Tailor by reordering, emphasizing, and rewording real experience.
 
-- Your master resume and master cover letter → `data/master/`
-- A user-configured mail tool for narrowly scoped portal OTPs and application responses. Configure
-  it in your harness's private environment; never commit mail credentials.
-- Portal credentials, if needed, stay under `data/vault/`; reads are always masked. If a password
-  cannot be entered safely through the chosen harness, enter it manually.
-- Work authorization, locations, salary, and target-company preferences during first-run onboarding.
-- The tracker workbook is created on first start and stays local under `data/tracker/`.
+## Local web UI
+
+- Localhost-only UI bound to `127.0.0.1`.
+- Shows Start/Stop, prepared jobs, and per-job buttons.
+- One-command launchers: `start-ui.cmd` (Windows) and `start-ui.sh` (macOS).
+- No credentials in the UI or in config files.
+
+## Native OpenCode files
+
+- `opencode.jsonc` — OpenCode config/MCP declaration.
+- `.opencode/agent/*.md` — sub-agent definitions.
+- `AGENTS.md` — primary agent contract.
+
+This branch is OpenCode-only on Windows and macOS. No Claude/Copilot/VS Code adapters or sync generator.
+
+## MCP servers
+
+Configured MCP servers: `context7`, `filesystem`, `github`, `gmail`, `playwright`, `sequential-thinking`.
+
+- **Playwright:** only for the apply path.
+- **Gmail:** only for narrow job verification/OTP/confirmation/rejection mail.
+- **Credentials:** never stored in config or UI. Gmail auth is checked explicitly during setup; see [SETUP.md](SETUP.md).
+
+## Preserved safeguards
+
+- Scanner-only discovery and company portals only.
+- One visible browser page, reused sequentially.
+- CAPTCHA handoff; agent never bypasses CAPTCHA.
+- Masked credentials and lock lease.
+- Tracker bootstrap, PDF publishing, checkpoint, presubmit guard, event log, queue, sweep, migration.
+- Start/stop only; no 24/7 unattended running.
+
+## Validation baseline
+
+- Clean `origin/main` baseline: 84 tests with 2 pre-existing failures (AGENTS.md budget and a date-rotted lock fixture).
+- Current working tree before the overhaul: 89 tests with 4 failures.
+- The overhaul stabilizes these failures and updates budgets/contracts.
 
 ## Layout
 
+```text
+AGENTS.md                 Primary orchestrator contract
+README.md                 This overview
+SETUP.md                  Install, MCP/Gmail auth, UI launch
+PREREQUISITES.md          Runtime and tool requirements
+CHANGELOG.md              Migration notes and test state
+agent-block-diagram.html  Clickable architecture/data-flow overview
+opencode.jsonc            OpenCode config and MCP servers
+.opencode/agent/          Sub-agent definitions (*.md)
+agent/                    Skills and tool/model policy
+scripts/
+  runtime/                State, tracker, queue, guard, presubmit, checkpoint, mail, archive
+  scan/                   fresh_scan.py, fetch_jd.py
+  tailoring/              Document generation, rendering, verification, scoring
+  maintenance/            Validation and maintenance helpers
+web/                      Localhost-only UI
+start-ui.cmd              Windows UI launcher
+start-ui.sh               macOS UI launcher
+templates/                ATS-friendly document templates
+tests/                    Contract/unit tests and fixtures
+data/                     Local personal/generated data (gitignored, source of truth)
 ```
-AGENTS.md         Core rules (the only policy file)
-CHANGELOG.md      Test state after every maintenance phase
-agent/            Canonical instructions - the only place to edit
-  skills/           the 8 workflow skills (+ reference/ files loaded on demand)
-  TOOLS.md          capability -> harness tool-name map
-  MODEL_POLICY.md   light vs heavy model tiers
-  mcp.json          canonical MCP servers
-scripts/          Executable helpers (no policy text)
-  runtime/          boot, state, answers, tracker, queue, sweep, events, creds, mail, guard,
-                    presubmit, checkpoint, migration, archive
-  scan/             fresh_scan
-  tailoring/        gen, build_all, render_pdf, verify_pdf, match_score
-  maintenance/      MAINTAIN.md, sync_adapters, context_report, validate_all, dry_run
-templates/        resume.html, cover-letter.html (ATS-friendly)
-tests/            contract tests + fixtures (never real data)
-data/             All personal + generated data (gitignored)
-```
-
-Generated adapters - never hand-edited, rebuilt by `scripts/maintenance/sync_adapters.py`:
-`.github/skills/`, `.github/copilot-instructions.md`, `.claude/skills/`, `CLAUDE.md`,
-`.vscode/mcp.json`, `.mcp.json`, `opencode.jsonc`.
-
-Edit `agent/` and run `python scripts/maintenance/sync_adapters.py`; the tests fail if an adapter
-drifts from canonical.
-
-## Switch harness or model
-
-- **Harness:** keep workflow instructions in `agent/skills/` and edit the capability-to-tool map in
-  `agent/TOOLS.md` for the new harness. Update its generated adapter through
-  `scripts/maintenance/sync_adapters.py`; do not edit generated copies by hand. Verify the harness
-  provides the required browser, shell, file-read, file-write, and mail capabilities before a run.
-- **Model:** choose the cheapest model that can do the current task and follow
-  `agent/MODEL_POLICY.md` for light vs. heavy work. Checkpoints make mid-run model changes safe;
-  models may not override hard rules or guess unknown eligibility answers.
-- After a switch, run `python scripts/maintenance/validate_all.py`. See
-  [`scripts/maintenance/MAINTAIN.md`](scripts/maintenance/MAINTAIN.md) before changing the agent.
 
 ## Notes
 
-- Follow the browser-only-for-a-specific-application and scanner-only discovery rules in `AGENTS.md`.
-- Portal mail authentication is external to this repository; without it, OTP and response checks
-  cannot be automated.
-- Use the `start` flow as the supported workflow; Python scripts are helper tools, not a
-  standalone application runner.
-- Search is strictly limited to eligible automotive ADAS/AD validation roles.
-- Before changing workflow instructions or helpers, run
-  `python scripts/maintenance/validate_all.py` (tests + adapters + budgets + dry run).
-- The session-control skill uses `python scripts/runtime/checkpoint.py init` for first-run state,
-  `validate` to check a saved checkpoint, and `set-mode running|stopped` to atomically record
-  lifecycle transitions.
+- `data/` is the live source of truth and is left untouched by this overhaul. Narrow slices showed mode `running` with a stale lease, cursor `Aurora`, a queued Nuro role, and 113 tracker rows. An older handoff note (`stopped/Motional/empty queue/Zoox manual-needed`) was stale.
+- Use the `start` flow / local UI as the supported workflow; Python scripts are helpers, not a standalone runner.
+- For setup and Gmail MCP auth troubleshooting, see [SETUP.md](SETUP.md). For prerequisites, see [PREREQUISITES.md](PREREQUISITES.md). For migration details, see [CHANGELOG.md](CHANGELOG.md).

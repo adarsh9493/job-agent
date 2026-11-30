@@ -1,5 +1,7 @@
 # Search filters (user directives — do not relax)
 
+Applied by the `job-search` sub-agent. Discovery is scanner-only in the background; targeted JD text comes from `scripts/scan/fetch_jd.py` for a specific candidate or from the orchestrator's one visible page. No broad browsing and no substitute job boards. `data` owns queue and tracker writes.
+
 ## 1. Automotive industry is the FIRST filter (2026-10-14)
 
 *"Automotive industry is the priority for me"*, *"no robotics unless it is in the automotive
@@ -62,7 +64,8 @@ generic software QA role that could apply to anything is OUT. Re-grade folders i
 - Within a round, prefer a company's never-applied-to state when picking among its fresh roles, but
   do not reorder the list.
 - `fresh_scan.py` is the only automated posting scanner. For unsupported boards or scan failures,
-  search the official career portal directly — **no scanner result is not proof of no jobs**.
+  mark the company unsearched and continue — no scanner adapter means unsearched for this run; no
+  broad browser search or alternate board replaces it.
 - Sweep every session and apply immediately when an in-scope role is found.
 - Never add a daily application cap or cap reminder unless the user asks for one.
 

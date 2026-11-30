@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Job Agent</title>
+<style>
+:root { color-scheme: light dark; font-family: ui-sans-serif, system-ui, sans-serif; }
+body { margin: 0 auto; max-width: 900px; padding: 2rem 1.25rem; line-height: 1.5; }
+h1 { font-size: 1.7rem; margin-bottom: .25rem; }
+.muted { opacity: .72; }
+.row { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin: 1rem 0; }
+button { font: inherit; padding: .5rem .85rem; border-radius: .5rem; border: 1px solid #8886; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: #1769aa; color: white; border-color: #1769aa; }
+button.stop { background: #8b2c2c; color: white; border-color: #8b2c2c; }
+table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+th, td { text-align: left; padding: .55rem; border-bottom: 1px solid #8884; vertical-align: top; }
+pre { white-space: pre-wrap; word-break: break-word; background: #8881; padding: .75rem; border-radius: .5rem; }
+.chip { display: inline-block; padding: .1rem .45rem; border-radius: 1rem; background: #8882; font-size: .85rem; }
+</style>
+</head>
+<body>
+<h1>Job Agent</h1>
+<p class="muted">Local control panel. Only reachable from this machine. No credentials are stored here.</p>
+<div class="row">
+  <button id="start" class="primary">Start</button>
+  <button id="stop" class="stop">Stop</button>
+  <button id="refresh">Refresh</button>
+  <span id="mode" class="chip">loading</span>
+</div>
+<pre id="status">Loading…</pre>
+<h2>Prepared jobs</h2>
+<table>
+  <thead><tr><th>Job</th><th>Documents</th><th>Per-job choice</th></tr></thead>
+  <tbody id="jobs"><tr><td colspan="3" class="muted">Loading…</td></tr></tbody>
+</table>
+<script>
+const $ = (id) => document.getElementById(id);
+async function api(path, options) {
+  const response = await fetch(path, options);
+  return response.json();
+}
+function renderState(data) {
+  const brief = data.brief || {};
+  $('mode').textContent = data.ok ? (brief.mode || 'unknown') : 'error';
+  $('status').textContent = JSON.stringify(brief, null, 2);
+  $('start').disabled = brief.mode === 'running';
+  $('stop').disabled = brief.mode === 'stopped';
+}
+function renderJobs(data) {
+  const body = $('jobs');
+  body.innerHTML = '';
+  const rows = data.jobs || [];
+  if (!rows.length) {
+    body.innerHTML = '<tr><td colspan="3" class="muted">No prepared jobs yet.</td></tr>';
+    return;
+  }
+  for (const job of rows) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${job.company}<br><span class="muted">${job.key}</span></td>` +
+      `<td>${job.has_jd ? 'Job.md ready' : 'JD missing'}<br>${job.resume || 'no resume PDF'}</td>`;
+    const cell = document.createElement('td');
+    for (const [choice, label] of [['manual', 'Apply manually'], ['agent', 'Agent applies']]) {
+      const button = document.createElement('button');
+      button.textContent = label;
+      button.disabled = job.choice === choice;
+      button.onclick = async () => {
+        await api('/api/jobs/' + encodeURIComponent(job.key), {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({choice})
+        });
+        refresh();
+      };
+      cell.appendChild(button);
+      cell.appendChild(document.createTextNode(' '));
+    }
+    if (job.choice) {
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      chip.textContent = job.choice;
+      cell.appendChild(chip);
+    }
+    tr.appendChild(cell);
+    body.appendChild(tr);
+  }
+}
+async function refresh() {
+  renderState(await api('/api/state'));
+  renderJobs(await api('/api/jobs'));
+}
+async function modeChange(path) {
+  await api(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+  refresh();
+}
+$('start').onclick = () => modeChange('/api/start');
+$('stop').onclick = () => modeChange('/api/stop');
+$('refresh').onclick = refresh;
+refresh();
+</script>
+</body>
+</html>

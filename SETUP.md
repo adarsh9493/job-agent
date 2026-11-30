@@ -1,14 +1,10 @@
-# Fresh-PC setup
+# Setup
 
-The workflow runs inside an agent harness; it is not a standalone job-search/apply program. The
-validated local baseline is Windows 10/11 with Python 3.12, Node.js 20+, Git, and a harness that
-provides the required browser, shell, file-read, file-write, and mail capabilities. The repository
-contains adapters for VS Code/Copilot, Claude Code, and OpenCode, but each harness's tools and mail
-authentication must be checked on the new machine. See [agent/TOOLS.md](agent/TOOLS.md).
+This branch targets **OpenCode only** on **Windows and macOS**. The supported workflow runs through OpenCode and a localhost-only UI; Python scripts are helpers, not a standalone job-search/apply runner.
 
-## Install runtime dependencies
+## 1. Install runtime dependencies
 
-From the repository root in PowerShell:
+### Windows (PowerShell)
 
 ```powershell
 py -3.12 -m venv .venv
@@ -18,56 +14,114 @@ py -3.12 -m venv .venv
 node --version
 ```
 
-`requirements.txt` contains the pinned Python dependencies. Node.js 20+ supplies `npx`, used by the
-pinned `@playwright/mcp@0.0.84` browser server. A system Chrome installation is not used to render
-PDFs; Playwright's installed Chromium is used. If using another OS, adapt the venv commands and run
-all validation gates before a RUN session.
+### macOS (bash/zsh)
 
-## Connect the harness
+```bash
+python3.12 -m venv .venv
+./.venv/bin/python -m pip install --upgrade pip
+./.venv/bin/python -m pip install -r requirements.txt
+./.venv/bin/python -m playwright install chromium
+node --version
+```
 
-- Open the repository root in the selected harness and confirm it discovers `AGENTS.md` and the
-  generated skill adapters. For the documented baseline, install current VS Code with GitHub
-  Copilot Chat, enable Agent mode and Agent Skills, and open the repo root as the workspace. The
-  workspace browser server is configured in `.vscode/mcp.json`.
-- Confirm the harness has a **visible, single-page browser** and the shell/file capabilities listed
-  in `agent/TOOLS.md`. Background job discovery is `fresh_scan.py` only; do not use the browser for
-  broad searches. If a company has no scanner adapter, it remains unsearched for that run.
-- Configure a user-level mail tool for narrow portal OTP/confirmation/rejection queries. Mail
-  credentials and server settings are not included here. Validate the connection in the harness;
-  without working mail access, OTP/response checks cannot be automated. Never broaden mail queries.
-- Run the offline gates before first use:
+Requirements: Python 3.12, Node.js 20+ (`npx` for MCP servers), Git, and OpenCode. Playwright's installed Chromium is used for rendering/PDF flows; do not rely on system Chrome.
 
-  ```powershell
-  .\.venv\Scripts\python.exe scripts\maintenance\validate_all.py
-  ```
+## 2. OpenCode native files
 
-  This validates code, adapters, context budgets, and a fixture-only dry run. It does **not** test
-  browser/mail authentication or prove a live application can be submitted.
+This branch uses native OpenCode files only:
 
-## Add your own personal data
+- `opencode.jsonc` — OpenCode config and MCP server declarations.
+- `.opencode/agent/*.md` — sub-agent definitions (`job-search`, `tailoring`, `apply-decision`, `data`, `feedback`, `interview-prep`).
+- `AGENTS.md` — primary orchestrator contract.
 
-`data/` is gitignored and intentionally absent from a fresh clone. Do not copy another person's
-profile or credentials. Add your own:
+No Claude/Copilot/VS Code adapters or sync generator are used on this branch.
 
-- `data/master/` — master resume and, if available, master cover letter. Onboarding asks for these;
-  the resume is required to proceed.
-- Profile details — work authorization/sponsorship, locations, salary floor, legal name, contact,
-  education, experience, and approved target companies. The `start` onboarding flow stores them in
-  `data/profile/` and asks you to confirm the summary/company list.
-- `data/tracker/applications.xlsx` — created safely on first start by
-  `python scripts/runtime/tracker.py init`; it will not overwrite an existing workbook.
-- `data/vault/` — optional portal credentials and browser profiles. The credential helper always
-  masks reads; if the harness cannot enter a password without exposing it, enter it manually.
+## 3. MCP servers and scope
 
-The first `start` initializes missing session state and performs onboarding when needed. Job files,
-tracker, profile, credentials, and run state remain local. Say `stop` to checkpoint; later `start`
-resumes. Follow the hard rules in [AGENTS.md](AGENTS.md), especially the two-pass review and manual
-handling of visible CAPTCHA challenges.
+Configured MCP servers: `context7`, `filesystem`, `github`, `gmail`, `playwright`, `sequential-thinking`.
 
-## Browser and run policy
+| Server | Scope | Notes |
+|---|---|---|
+| `context7` | General docs lookup | Use for library/API/tool docs. |
+| `filesystem` | Local file access | Respect repo/data boundaries. |
+| `github` | GitHub issues/PRs/repo data | Use through OpenCode MCP config. |
+| `gmail` | Narrow job mail only | Verification links, OTPs, confirmations, rejections only. |
+| `playwright` | Apply path only | One visible browser page; no broad browser search. |
+| `sequential-thinking` | Structured reasoning | Optional helper for complex decisions. |
 
-Use background scanning only to find specific candidates. Open the visible browser for that
-candidate's application attempt, inspect the official full JD, then continue to fill only if the role
-is eligible. Cookie banners must be dismissed before interacting. Never bypass CAPTCHA; if it cannot
-be solved, record `Manual Application Submission Needed` and continue to the next role. See
-[`scripts/maintenance/MAINTAIN.md`](scripts/maintenance/MAINTAIN.md) for changing the agent safely.
+**No credentials in config or UI.** Do not put mail passwords, OAuth secrets, tokens, or portal credentials in `opencode.jsonc`, launcher scripts, or the web UI.
+
+## 4. Explicit Gmail MCP auth check and troubleshooting
+
+Gmail MCP is required only for narrow portal verification/OTP/confirmation/rejection checks. Configure it in your private OpenCode/MCP environment, not in repo files.
+
+### Auth check (before first run)
+
+1. Confirm `gmail` is configured in `opencode.jsonc` and enabled in OpenCode.
+2. In OpenCode, run a narrow Gmail MCP test query scoped to a known portal sender domain and recent date, for example: "find messages from `greenhousemail.io` since the last 7 days with subject containing application or verification".
+3. Confirm the result returns only metadata/snippets needed for job mail handling. If auth fails, do not start autonomous apply runs that depend on OTP/mail verification.
+4. Record the check as passed only when the MCP call succeeds without exposing credentials in logs or UI.
+
+### Troubleshooting
+
+- **Auth failed / unauthorized:** Re-authenticate the Gmail MCP server in your private environment. Confirm the account is the user's existing job email. Do not paste tokens or passwords into repo files.
+- **No results but mail exists:** Check narrow query scope (sender domain, recent `since` date, subject). Broaden only within job-mail boundaries; never open/summarize unrelated mail.
+- **MCP server unavailable:** Verify Node/Python/runtime dependencies for the Gmail MCP server, then restart OpenCode. Confirm `opencode.jsonc` still declares `gmail`.
+- **Wrong mailbox:** Disconnect and re-auth with the intended job-search mailbox.
+- **Rate limit / transient error:** Retry with a narrow query after a short wait; keep Start/Stop workflow paused if OTP/confirmation is required.
+- **Security rule:** If a query would require broad mailbox access, stop and narrow it. Never store Gmail credentials in `data/`, config, or UI.
+
+## 5. Start the localhost UI
+
+The web UI is localhost-only (`127.0.0.1`) and provides Start/Stop, prepared jobs, and per-job buttons.
+
+### Windows
+
+```cmd
+start-ui.cmd
+```
+
+### macOS
+
+```bash
+./start-ui.sh
+```
+
+The launcher should start the local UI on `127.0.0.1` only. If the UI port is occupied, stop the conflicting local process or set the documented local port variable before launch. Do not bind to `0.0.0.0`.
+
+## 6. First-run checks
+
+1. Confirm OpenCode discovers `AGENTS.md`, `opencode.jsonc`, and `.opencode/agent/*.md`.
+2. Confirm MCP servers are available, especially Gmail (narrow auth check) and Playwright (apply path).
+3. Run offline validation before first use:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\maintenance\validate_all.py
+```
+
+```bash
+./.venv/bin/python scripts/maintenance/validate_all.py
+```
+
+`validate_all.py` is offline validation. It does **not** prove Gmail/Playwright authentication, live portal behavior, or successful live submission.
+
+## 7. Personal data
+
+`data/` is gitignored and local source of truth. Add your own:
+
+- `data/master/` — master resume and optional master cover letter.
+- `data/profile/` — profile, `application_mode` default, answers bank, companies, blockers.
+- `data/vault/` — optional portal credentials/browser profiles; reads are masked.
+- `data/tracker/applications.xlsx` — created safely by `python scripts/runtime/tracker.py init`.
+
+Do not copy another person's profile or credentials.
+
+## 8. Operating rules
+
+- Background discovery uses `scripts/scan/fresh_scan.py` only.
+- Targeted JD fetch uses `scripts/scan/fetch_jd.py` only for a specific scanner candidate.
+- Open one visible browser page only for a specific application candidate; never broad browser search.
+- Clear cookie banners before interaction; re-check after fresh navigation.
+- Never bypass CAPTCHA. Visible CAPTCHA becomes manual handoff: `Manual Application Submission Needed`.
+- Per-job choice overrides profile default and persists in `state.apply_choices`: `Apply manually` = tailor/queue/report, no form; `Agent applies` = guard/presubmit/two-pass review then autonomous submit.
+- Work only between Start and Stop. No 24/7 unattended running.

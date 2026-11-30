@@ -1,59 +1,40 @@
 ﻿---
 name: application-fill
-description: Use when completing job applications in a visible browser. Submit autonomously after two-pass review, attach required and supported documents, reuse the answers bank, handle CAPTCHAs, and never guess on legal eligibility.
+description: Use when the per-job choice is Agent applies. Fill one company-portal form in the single visible page, review twice, and submit autonomously through the gates.
 ---
 
 # Application Fill
 
-**Goal:** complete and submit one application accurately, or hand it off safely.
+OpenCode is the only harness; the orchestrator is the primary agent.
+
+**Runs only when the per-job choice is `Agent applies`** (`state.apply_choices`, recorded by `apply-decision` through `data`). `Apply manually` never enters a form. The orchestrator owns the one visible browser page; `apply-decision` supplies the gate result; `data` performs every tracking write.
 
 ## Inputs
 
-- Job folder PDFs (resume + cover letter).
-- `data/profile/profile.json`, `data/profile/answers-bank.json`.
-- `data/vault/credentials.txt`.
+- Job folder documents from `tailoring`: `Job.md`, resume PDF, cover letter PDF.
+- `data/profile/profile.json`; find saved answers with `python scripts/runtime/answers.py find "<q>"`.
+- `data/vault/credentials.txt` through `portal-login` if a login is needed.
 
 ## Steps
 
-1. **Preflight before filling:** run `python scripts/runtime/guard.py --company "<co>" --title "<title>"
-   --job-id <id> --url <url> --folder <job-folder>`. If it returns `ok:false`, record the reason
-   and move to the next role; do not fill or submit this one.
-2. Fill from `profile.json` and the answers bank (`python scripts/runtime/answers.py find "<q>"`).
-   Always attach the resume. Attach the cover letter when the portal provides or requires an
-   upload field; a portal with no cover-letter field is not by itself a reason to stop or withhold
-   submission. Confirm the visible attachment filenames.
-3. Use one browser page at a time (`AGENTS.md` rule 12). Reuse the authenticated portal session
-   while it remains valid; navigate the same page rather than opening a new tab for another
-   company or job. Save each newly learned non-legal answer with
-   `python scripts/runtime/answers.py add "<q>" "<a>"` immediately.
-4. Never guess a required field. Legal/eligibility unknowns: log to
-   `data/profile/legal-blockers.json`, stop this application, and continue to the next one
-   (`AGENTS.md` rule 4) — do not wait for a response.
-5. CAPTCHA → `reference/captcha.md`.
-6. Portal quirks (Greenhouse, Ashby, embedded forms) → `reference/portals.md`. Workday →
-   `reference/workday.md`.
-7. Document checks before upload → `reference/documents.md`.
-8. **Two-pass review → `reference/review-checklist.md`.** Save the evidence as
-   `<job-folder>/review.json` using the documented schema. Submit autonomously only when both
-   passes are clean; do not seek per-application approval.
-9. **Immediately before Submit**, run `python scripts/runtime/presubmit.py --company "<co>"
-   --title "<title>" --job-id <id> --url <url> --folder <job-folder> --match <0-100>`. Click the
-   visible Submit button only if it exits successfully and prints `"submit":true`; otherwise
-   resolve the failed gate or safely skip the role.
-10. Save the confirmation screenshot in the job folder, run
-   `python scripts/runtime/archive.py` once, and update the tracker
-   (`python scripts/runtime/tracker.py add ...`) before moving to the next role. Close the finished
-   page when supported; otherwise reuse it and report at stop if it cannot be closed.
+1. **Guard first:** `python scripts/runtime/guard.py --company "<co>" --title "<title>" --job-id <id> --url <url> --folder <job-folder>`. On `ok:false`, report the reason to `data`, skip the role, continue. Exclusions and legal gates are mode-independent and fail closed.
+2. Reuse the authenticated session and **navigate the same page** — never open parallel pages. Clear the consent/cookie banner with a real click on first load and re-check after every fresh navigation.
+3. Fill from `profile.json` and the answers bank. Never guess a required field and never invent facts. Save every new non-legal answer immediately with `python scripts/runtime/answers.py add "<q>" "<a>"` (via `data`). Legal/eligibility unknowns: log to `data/profile/legal-blockers.json` through `data`, inform the user, skip this role, continue. Sponsorship: posting silent → apply; explicitly unavailable or proven ineligible → block. Never enter SSN, government ID, bank, or card numbers — pause for manual entry.
+4. In agent flows **never press Enter/Return inside a form field** (Greenhouse react-selects can submit mid-fill); close menus with Escape.
+5. Always attach the resume. Attach the cover letter whenever the portal offers a field; a missing field is not a blocker — record it. Verify the **visible attachment filename text**, not `.files.length`.
+6. CAPTCHA → `reference/captcha.md` (never bypass; ask the user if Easy Apply exists for the same role). Portal quirks → `reference/portals.md`; Workday → `reference/workday.md`; file hygiene → `reference/documents.md`.
+7. **Two-pass review** → `reference/review-checklist.md`. Save `<job folder>/review.json`: pass 1 truth/eligibility, pass 2 completeness/accuracy. Submit autonomously only when both passes are clean — no per-application approval.
+8. **Immediately before Submit:** `python scripts/runtime/presubmit.py --company "<co>" --title "<title>" --job-id <id> --url <url> --folder <job-folder> --match <0-100>`. The orchestrator clicks the visible Submit button only if it prints `"submit":true`.
+9. Save `confirmation_screenshot.png`, run `python scripts/runtime/archive.py` once, and ask `data` to update the tracker. Close the finished page when a close control exists and verify closure; otherwise reuse it and report at stop. `feedback` checks narrow portal-domain mail; its summaries go to `data`.
 
 ## Never
 
-- Submit with an unknown legal/eligibility answer (`AGENTS.md` rule 4).
-- Store SSN, government ID numbers, bank or card numbers; pause for manual entry (rule 5).
-- Fall back to LinkedIn / Indeed / Glassdoor without the approved exception (rule 1).
-- Press Enter/Return inside a form field (rule 9).
-- Claim a page was closed when the browser tool exposes no close operation (rule 12).
+- Submit with an unknown legal/eligibility answer or an ineligible role.
+- Store SSN, government ID, bank, or card numbers; pause for manual entry.
+- Fall back to LinkedIn / Indeed / Glassdoor; company portals only.
+- Press Enter/Return in a field, open parallel pages, or claim a page was closed without verifying it.
+- Bypass a CAPTCHA or switch boards without approval.
 
 ## Outputs
 
-- Submitted application and confirmation screenshot; applied folder archived to `history/`; answers
-  bank updated; tracker row written.
+- Submitted application, confirmation screenshot, `review.json`; answers bank and tracker updated by `data`; folder archived to `history/`.

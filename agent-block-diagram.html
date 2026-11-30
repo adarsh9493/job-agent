@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Agent — Orchestrator Overview</title>
+<style>
+  :root{
+    --ink:#0f172a; --muted:#64748b; --line:#dbe3ef; --bg:#f4f7fb; --card:#fff;
+    --control:#7c3aed; --agent:#0e7490; --gate:#d97706; --ok:#15803d;
+    --data:#475569; --ui:#2563eb; --mcp:#9333ea; --warn:#be123c;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  h1,h2,h3,p{margin:0}
+  .hero{background:linear-gradient(135deg,#0f172a,#1e3a5f 58%,#0e7490);color:#fff;padding:28px 32px 24px}
+  .hero h1{font-size:28px;letter-spacing:-.4px}
+  .hero p{margin:8px 0 0;color:#cbd5e1;max-width:980px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+  .chip{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.22);border-radius:999px;padding:5px 11px;font-size:12px;color:#e2e8f0}
+  .chip b{color:#fff}
+  main{max-width:1280px;margin:0 auto;padding:22px 24px 56px}
+  section{margin:0 0 22px}
+  .head{display:flex;align-items:baseline;gap:10px;margin:0 0 10px}
+  .head h2{font-size:16px}
+  .head span{font-size:12px;color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);background:#fff;border:1px dashed var(--line);border-radius:8px;padding:8px 12px;margin-bottom:14px}
+  .legend{display:flex;flex-wrap:wrap;gap:8px}
+  .legend span{display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:12px;color:#334155}
+  .dot{width:10px;height:10px;border-radius:3px;background:var(--c);display:inline-block}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+  .flow{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;justify-content:center}
+  .arrow{align-self:center;color:#94a3b8;font-size:24px;user-select:none}
+  .node,.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+  .node{position:relative;width:210px;min-height:132px;text-align:left;padding:12px;cursor:pointer;border-left:4px solid var(--c,var(--agent));font:inherit;color:inherit;transition:transform .12s,box-shadow .12s,border-color .12s}
+  .node:hover,.node:focus-visible{transform:translateY(-2px);box-shadow:0 8px 20px rgba(15,23,42,.12);outline:2px solid transparent;border-color:var(--c,var(--agent))}
+  .node .glyph{display:block;font-size:18px;color:var(--c,var(--agent));margin-bottom:6px}
+  .node .title{display:block;font-weight:700;font-size:14px;line-height:1.25}
+  .node .sub{display:block;font-size:12px;color:#475569;margin-top:5px}
+  .node .meta{display:block;font-size:10.5px;color:var(--muted);margin-top:8px;padding-top:6px;border-top:1px solid #e8edf5}
+  .panel{padding:16px}
+  .panel h3{font-size:14px;margin-bottom:8px}
+  .panel ul{margin:0;padding-left:18px}
+  .panel li{margin:5px 0;color:#334155}
+  code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;background:#f1f5f9;padding:1px 4px;border-radius:4px}
+  .k{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--muted);background:#f1f5f9;border-radius:5px;padding:2px 6px;margin-right:6px}
+  .wide{width:min(100%,920px)}
+  .note{font-size:12px;color:#334155;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .warn{border-left:4px solid var(--warn)}
+  .ok{border-left:4px solid var(--ok)}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);background:#f8fafc}
+  tr:last-child td{border-bottom:none}
+  #scrim{position:fixed;inset:0;background:rgba(15,23,42,.35);opacity:0;pointer-events:none;transition:opacity .18s;z-index:40}
+  #scrim.show{opacity:1;pointer-events:auto}
+  #drawer{position:fixed;top:0;right:0;bottom:0;width:min(460px,100%);background:#fff;box-shadow:-12px 0 32px rgba(15,23,42,.18);transform:translateX(101%);transition:transform .22s ease;z-index:50;overflow:auto;padding:22px 24px 40px}
+  #drawer.open{transform:translateX(0)}
+  #close{position:absolute;top:16px;right:18px;border:1px solid var(--line);background:#f8fafc;border-radius:8px;width:30px;height:30px;cursor:pointer;font-size:16px;color:#475569}
+  #drawer .kind{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:var(--c,var(--agent))}
+  #drawer h2{font-size:20px;margin:4px 0 8px}
+  #drawer p{color:#475569;margin:0 0 12px}
+  #drawer h4{font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin:16px 0 6px}
+  #drawer ul{margin:0;padding-left:18px}
+  #drawer li{margin:5px 0;color:#334155}
+  #drawer .files{display:flex;flex-wrap:wrap;gap:6px}
+  footer{text-align:center;color:var(--muted);font-size:11px;padding:10px 0 0}
+  @media (max-width:700px){.hero{padding:22px 18px} main{padding:16px 14px 40px} .node{width:100%;min-height:0} .arrow{transform:rotate(90deg);width:100%;text-align:center}}
+  @media print{
+    body{background:#fff} .hero{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    #drawer,#scrim,.hint{display:none!important} .node,.panel,table{break-inside:avoid}
+  }
+</style>
+</head>
+<body>
+<header class="hero">
+  <h1>Job Agent — OpenCode Orchestrator Overview</h1>
+  <p>Branch <code style="background:rgba(255,255,255,.15);color:#fff">overhaul/opencode-orchestrator</code>. OpenCode-only on Windows and macOS. The primary orchestrator routes work to sub-agents, keeps one visible browser page, and uses a localhost-only UI for Start/Stop and per-job decisions. <code style="background:rgba(255,255,255,.15);color:#fff">data/</code> remains local, gitignored, and untouched.</p>
+  <div class="chips">
+    <span class="chip"><b>Primary orchestrator</b> + 6 sub-agents</span>
+    <span class="chip"><b>Company portals only</b> · scanner-only discovery</span>
+    <span class="chip"><b>One visible page</b> · no broad browsing</span>
+    <span class="chip"><b>Local UI</b> 127.0.0.1 only</span>
+    <span class="chip"><b>Data agent</b> sole tracking writer</span>
+    <span class="chip"><b>Start/Stop only</b> · no 24/7</span>
+  </div>
+</header>
+
+<main>
+  <section>
+    <div class="head"><h2>Legend</h2><span>Click any block for details</span></div>
+    <div class="legend" aria-label="Legend">
+      <span><i class="dot" style="--c:var(--control)"></i> Orchestrator/control</span>
+      <span><i class="dot" style="--c:var(--ui)"></i> Local UI</span>
+      <span><i class="dot" style="--c:var(--agent)"></i> Sub-agent</span>
+      <span><i class="dot" style="--c:var(--gate)"></i> Decision/gate</span>
+      <span><i class="dot" style="--c:var(--data)"></i> Data/state</span>
+      <span><i class="dot" style="--c:var(--mcp)"></i> MCP scope</span>
+      <span><i class="dot" style="--c:var(--ok)"></i> Outcome/artifact</span>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Control plane</h2><span>Orchestrator owns Start/Stop, routing, UI, and the single visible browser page</span></div>
+    <div class="hint">The local web UI is a control surface, not a credential store. Launch with <code>start-ui.cmd</code> (Windows) or <code>start-ui.sh</code> (macOS). It binds to <code>127.0.0.1</code> only.</div>
+    <div class="flow" role="group" aria-label="Control plane flow">
+      <button class="node" style="--c:var(--ui)" data-key="ui" type="button"><span class="glyph">▣</span><span class="title">Local Web UI</span><span class="sub">Start/Stop, prepared jobs, per-job Apply manually / Agent applies buttons.</span><span class="meta">127.0.0.1 · no credentials</span></button>
+      <div class="arrow" aria-hidden="true">→</div>
+      <button class="node" style="--c:var(--control)" data-key="orchestrator" type="button"><span class="glyph">◉</span><span class="title">Primary Orchestrator</span><span class="sub">Routes work, enforces hard rules, owns one visible browser page, and checkpoints via data agent.</span><span class="meta">AGENTS.md · opencode.jsonc · .opencode/agent/</span></button>
+      <div class="arrow" aria-hidden="true">→</div>
+      <button class="node" style="--c:var(--data)" data-key="data" type="button"><span class="glyph">▤</span><span class="title">Data Sub-agent</span><span class="sub">Sole writer for state, tracker, queue, answers, events, archive, apply_choices.</span><span class="meta">no other sub-agent writes tracking data</span></button>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Sub-agent workflow</h2><span>Discovery → tailoring → per-job decision → apply/manual handoff → feedback</span></div>
+    <div class="flow" role="group" aria-label="Sub-agent workflow">
+      <button class="node" style="--c:var(--agent)" data-key="job-search" type="button"><span class="glyph">⌕</span><span class="title">job-search</span><span class="sub">Scanner-only discovery, filters, targeted JD fetch for a specific candidate.</span><span class="meta">fresh_scan.py · fetch_jd.py</span></button>
+      <div class="arrow" aria-hidden="true">→</div>
+      <button class="node" style="--c:var(--agent)" data-key="tailoring" type="button"><span class="glyph">✎</span><span class="title">tailoring</span><span class="sub">Creates Job.md, resume PDF, full-length cover letter PDF from real experience.</span><span class="meta">no fabricated facts</span></button>
+      <div class="arrow" aria-hidden="true">→</div>
+      <button class="node" style="--c:var(--gate)" data-key="apply-decision" type="button"><span class="glyph">◆</span><span class="title">apply-decision</span><span class="sub">Per-job Apply manually / Agent applies. Default from profile; override persists in apply_choices.</span><span class="meta">manual = no form</span></button>
+      <div class="arrow" aria-hidden="true">→</div>
+      <button class="node" style="--c:var(--ok)" data-key="outcome" type="button"><span class="glyph">✓</span><span class="title">Outcome</span><span class="sub">Manual: Ready for manual submission. Agent: guard/presubmit/two-pass review, then submit.</span><span class="meta">CAPTCHA failure = Manual Application Submission Needed</span></button>
+      <div class="arrow" aria-hidden="true">→</div>
+      <button class="node" style="--c:var(--agent)" data-key="feedback" type="button"><span class="glyph">✉</span><span class="title">feedback</span><span class="sub">Narrow portal-domain mail for OTP/verification/confirmation/rejection. Summaries to data.</span><span class="meta">gmail MCP scope only</span></button>
+    </div>
+    <div class="flow" style="margin-top:10px">
+      <button class="node" style="--c:var(--agent)" data-key="interview-prep" type="button"><span class="glyph">◇</span><span class="title">interview-prep</span><span class="sub">On-demand screening/technical/deep-dive PDFs. Reads job artifacts; no tracking writes except via data.</span><span class="meta">triggered by user request</span></button>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><h2>MCP scope</h2><span>Declared in <code>opencode.jsonc</code>; no credentials in config or UI</span></div>
+    <div class="grid">
+      <div class="panel">
+        <h3><span class="k">General</span> context7 / filesystem / github / sequential-thinking</h3>
+        <ul>
+          <li><code>context7</code> — library/API/docs lookup.</li>
+          <li><code>filesystem</code> — local files within allowed scope.</li>
+          <li><code>github</code> — repo/issue/PR context as needed.</li>
+          <li><code>sequential-thinking</code> — structured reasoning helper.</li>
+        </ul>
+      </div>
+      <div class="panel">
+        <h3><span class="k">Restricted</span> gmail / playwright</h3>
+        <ul>
+          <li><code>gmail</code> — <b>narrow job mail only</b>: verification links, OTPs, confirmations, rejections. Sender domain + recent date. No unrelated mail.</li>
+          <li><code>playwright</code> — <b>apply path only</b>. One visible browser page, reused sequentially. No broad browser search.</li>
+          <li>Gmail auth is explicitly checked during setup; failures are troubleshooted before dependent runs.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Data flow and feedback loop</h2><span>All tracking mutations go through the data sub-agent</span></div>
+    <table aria-label="Data flow table">
+      <thead><tr><th>Source</th><th>Flow</th><th>Destination / owner</th><th>Rule</th></tr></thead>
+      <tbody>
+        <tr><td>job-search</td><td>Candidate contract: <code>company,title,location,posted,url,board_type,job_id,jd_url,provenance</code></td><td>Orchestrator → data</td><td>Scanner-only discovery; targeted JD fetch only for a specific candidate.</td></tr>
+        <tr><td>tailoring</td><td><code>Job.md</code>, resume PDF, cover letter PDF, score/notes</td><td>Job folder; status via data</td><td>No fabricated experience; no gaps paragraph; full-length cover letter.</td></tr>
+        <tr><td>UI / apply-decision</td><td>Per-job choice: Apply manually / Agent applies</td><td><code>state.apply_choices</code> via data</td><td>Profile default applies unless overridden per job; persisted.</td></tr>
+        <tr><td>apply-decision / orchestrator</td><td>Guard, presubmit, two-pass review evidence, submit outcome</td><td>Tracker/events/archive via data</td><td>Exclusions/legal gates fail closed. Autonomous submit only after clean gates.</td></tr>
+        <tr><td>feedback</td><td>Narrow mail summary (OTP/link/confirmation/rejection)</td><td>Orchestrator + data</td><td>No unrelated mailbox content read, summarized, or quoted.</td></tr>
+        <tr><td>interview-prep</td><td>Prep PDFs and notes</td><td>Job folder; tracker update via data</td><td>On-demand only; no direct tracking writes.</td></tr>
+      </tbody>
+    </table>
+    <div class="grid" style="margin-top:14px">
+      <div class="note ok"><span class="k">Manual choice</span> <b>Ready for manual submission</b> = deliberate per-job manual choice. Tailor/queue/report done; no form entered.</div>
+      <div class="note warn"><span class="k">Portal/CAPTCHA</span> <b>Manual Application Submission Needed</b> = existing status for CAPTCHA/portal failure. Agent never bypasses CAPTCHA.</div>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Preserved safeguards</h2><span>Overhaul keeps the existing safety model</span></div>
+    <div class="grid">
+      <div class="panel"><h3>Discovery & browser</h3><ul><li>Scanner-only discovery: <code>fresh_scan.py</code>.</li><li>Company portals only; never LinkedIn/Indeed/Glassdoor.</li><li>Targeted JD fetch only for a specific scanner candidate: <code>fetch_jd.py</code>.</li><li>One visible browser page, reused sequentially; close/verify when supported.</li></ul></div>
+      <div class="panel"><h3>Gates & integrity</h3><ul><li>CAPTCHA handoff; masked credentials; lock lease.</li><li>Tracker bootstrap, PDF publishing, checkpoint, presubmit guard.</li><li>Event log, queue, sweep, migration preserved.</li><li>Start/Stop only; no 24/7 unattended running.</li></ul></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Validation and live-data note</h2><span>Documentation reflects current branch intent</span></div>
+    <div class="grid">
+      <div class="panel"><h3>Baseline</h3><ul><li>Clean <code>origin/main</code>: 84 tests, 2 pre-existing failures (AGENTS.md budget, date-rotted lock fixture).</li><li>Current working tree before overhaul: 89 tests, 4 failures.</li><li>Overhaul stabilizes these and updates budgets/contracts.</li></ul></div>
+      <div class="panel"><h3>Live data</h3><ul><li><code>data/</code> is source of truth and was left untouched.</li><li>Narrow slices: mode <code>running</code> with stale lease, cursor <code>Aurora</code>, queued Nuro role, 113 tracker rows.</li><li>Old handoff note was stale (<code>stopped/Motional/empty queue/Zoox manual-needed</code>).</li></ul></div>
+    </div>
+  </section>
+
+  <footer>Static, self-contained overview. No external assets. Click a block for details; press Esc to close the detail panel.</footer>
+</main>
+
+<div id="scrim" aria-hidden="true"></div>
+<aside id="drawer" role="dialog" aria-modal="true" aria-label="Block details" aria-hidden="true">
+  <button id="close" type="button" aria-label="Close details">×</button>
+  <div id="drawer-body"></div>
+</aside>
+
+<script>
+const INFO = {
+  ui: {c:"var(--ui)", kind:"Local UI · localhost only", title:"Local Web UI", p:"A localhost-only control surface for the orchestrator. It never stores credentials and never binds beyond 127.0.0.1.",
+    bullets:["Start/Stop controls the run; no unattended 24/7 mode.","Prepared jobs list shows artifacts/status and per-job buttons: Apply manually / Agent applies.","One-command launchers: <code>start-ui.cmd</code> (Windows), <code>start-ui.sh</code> (macOS).","UI actions route through the orchestrator; tracking writes still go through the data sub-agent."],
+    files:["web/", "start-ui.cmd", "start-ui.sh", "opencode.jsonc"]},
+  orchestrator: {c:"var(--control)", kind:"Primary agent · control plane", title:"Primary Orchestrator", p:"The OpenCode primary agent owns routing, Start/Stop, the local UI, and the single visible browser page.",
+    bullets:["Routes to sub-agents: job-search, tailoring, apply-decision, data, feedback, interview-prep.","Enforces hard rules: company portals only, scanner-only discovery, no broad browser search, no invented facts, legal gates fail closed.","Owns one visible browser page reused sequentially; closes/verifies closure when supported.","Never allows sub-agents to write tracking data directly; asks data agent."],
+    files:["AGENTS.md", "opencode.jsonc", ".opencode/agent/*.md", "agent/skills/session-control/SKILL.md"]},
+  data: {c:"var(--data)", kind:"Sub-agent · sole writer", title:"Data sub-agent", p:"The only writer for tracking and run state. All mutations are persisted through atomic checkpoints.",
+    bullets:["Writes: state, tracker, queue, answers, events, archive, apply_choices.","Persists per-job choice overrides in <code>state.apply_choices</code>.","Maintains statuses including Ready for manual submission and Manual Application Submission Needed.","After each role: checkpoint save + validate."],
+    files:[".opencode/agent/data.md", "scripts/runtime/state.py", "scripts/runtime/tracker.py", "scripts/runtime/checkpoint.py", "scripts/runtime/events.py"]},
+  "job-search": {c:"var(--agent)", kind:"Sub-agent · discovery", title:"job-search", p:"Finds fresh ADAS/AD validation roles from approved company portals using scanner-only discovery.",
+    bullets:["Background discovery uses <code>scripts/scan/fresh_scan.py</code> only.","Search contract output: <code>company,title,location,posted,url,board_type,job_id,jd_url,provenance</code>.","Targeted JD fetch uses <code>scripts/scan/fetch_jd.py</code> only for a specific scanner candidate.","No broad browser search; no LinkedIn/Indeed/Glassdoor; no scanner adapter means unsearched."],
+    files:[".opencode/agent/job-search.md", "scripts/scan/fresh_scan.py", "scripts/scan/fetch_jd.py", "agent/skills/job-search/SKILL.md"]},
+  tailoring: {c:"var(--agent)", kind:"Sub-agent · artifacts", title:"tailoring", p:"Prepares job-specific documents from real experience only.",
+    bullets:["Canonical JD filename: <code>Job.md</code>.","Generated documents: resume PDF + cover letter PDF + Job.md.","Cover letters are full-length; no fabricated experience; no gaps paragraph.","PDFs must pass verification; intermediates cleaned up after verification."],
+    files:[".opencode/agent/tailoring.md", "scripts/tailoring/", "templates/", "agent/skills/tailoring/SKILL.md"]},
+  "apply-decision": {c:"var(--gate)", kind:"Sub-agent · gate", title:"apply-decision", p:"Resolves the per-job choice and enforces eligibility/gates before any form interaction or submission.",
+    bullets:["Every prepared job gets Apply manually or Agent applies.","Profile <code>application_mode</code> is default; per-job choice overrides and persists in <code>state.apply_choices</code>.","Manual: tailor, queue, report; never enter a form.","Agent applies: guard, presubmit, two-pass review, then autonomous submit. Exclusions/legal gates fail closed."],
+    files:[".opencode/agent/apply-decision.md", "scripts/runtime/guard.py", "scripts/runtime/presubmit.py", "agent/skills/application-fill/SKILL.md"]},
+  outcome: {c:"var(--ok)", kind:"Outcome · tracked status", title:"Outcome", p:"The orchestrator records an explicit outcome for every prepared job.",
+    bullets:["<b>Ready for manual submission</b>: deliberate manual choice; artifacts prepared and queued/reported.","<b>Manual Application Submission Needed</b>: existing status for CAPTCHA/portal failure; user handles manually.","Agent applies may submit only after guard + presubmit + two-pass review pass cleanly.","Visible CAPTCHA is never bypassed; CAPTCHA+Easy Apply for same role requires asking and waiting for approval."],
+    files:["scripts/runtime/tracker.py", "scripts/runtime/archive.py", "agent/skills/tracker/SKILL.md"]},
+  feedback: {c:"var(--agent)", kind:"Sub-agent · narrow mail", title:"feedback", p:"Handles narrow portal mail checks and returns summaries for data/orchestrator use.",
+    bullets:["Gmail MCP only for verification links, OTPs, confirmations, rejections.","Queries must be narrow: sender domain + recent date.","Never open, summarize, or quote unrelated mail.","Explicit Gmail MCP auth check and troubleshooting are documented in SETUP.md."],
+    files:[".opencode/agent/feedback.md", "scripts/runtime/mail.py", "scripts/runtime/mail_read.py", "SETUP.md"]},
+  "interview-prep": {c:"var(--agent)", kind:"Sub-agent · on demand", title:"interview-prep", p:"Builds interview preparation materials when requested by the user.",
+    bullets:["Triggered by interview/screening/recruiter call requests.","Can produce screening, technical, or deep-dive PDFs in the job folder.","Reads job artifacts and real experience; never invents facts.","Any tracker/status update is written through the data sub-agent."],
+    files:[".opencode/agent/interview-prep.md", "agent/skills/interview-prep/SKILL.md", "scripts/tailoring/render_pdf.py"]}
+};
+const drawer=document.getElementById('drawer');
+const scrim=document.getElementById('scrim');
+const body=document.getElementById('drawer-body');
+const closeBtn=document.getElementById('close');
+let lastFocus=null;
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function openDrawer(key){
+  const d=INFO[key]; if(!d) return;
+  lastFocus=document.activeElement;
+  body.innerHTML = `<div class="kind" style="--c:${d.c}">${esc(d.kind)}</div>
+    <h2>${esc(d.title)}</h2>
+    <p>${d.p}</p>
+    <h4>What matters</h4>
+    <ul>${d.bullets.map(b=>`<li>${b}</li>`).join('')}</ul>
+    <h4>Files / entry points</h4>
+    <div class="files">${d.files.map(f=>`<code>${esc(f)}</code>`).join('')}</div>`;
+  drawer.classList.add('open'); scrim.classList.add('show');
+  drawer.setAttribute('aria-hidden','false');
+  closeBtn.focus();
+}
+function closeDrawer(){
+  drawer.classList.remove('open'); scrim.classList.remove('show');
+  drawer.setAttribute('aria-hidden','true');
+  if(lastFocus && lastFocus.focus) lastFocus.focus();
+}
+document.querySelectorAll('[data-key]').forEach(el=>{
+  el.addEventListener('click',()=>openDrawer(el.dataset.key));
+});
+closeBtn.addEventListener('click',closeDrawer);
+scrim.addEventListener('click',closeDrawer);
+document.addEventListener('keydown',e=>{ if(e.key==='Escape' && drawer.classList.contains('open')) closeDrawer(); });
+</script>
+</body>
+</html>

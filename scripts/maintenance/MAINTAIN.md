@@ -11,8 +11,8 @@ explicitly starts a separate RUN session. Use test fixtures only.
 2. Work on the maintenance branch the user specified. For a new standalone task, use
    `maintain/<short-topic>`; do not switch or create branches if that would strand uncommitted work.
    Keep each requested phase isolated and commit only that phase's intended files.
-3. Edit canonical instructions under `agent/` and regenerate adapters with
-   `python scripts/maintenance/sync_adapters.py`. Never hand-edit generated adapter copies.
+3. Edit canonical instructions under `agent/`, `AGENTS.md`, and `.opencode/agent/`. OpenCode is the
+   only harness; there are no generated adapters. Keep native config in `opencode.jsonc`.
 4. For data-format changes, test migrations on temporary fixtures; never migrate personal `data/`
    just to validate code. Migration tools plan by default, preserve fields, and make a recoverable
    backup before applying.
@@ -24,16 +24,16 @@ explicitly starts a separate RUN session. Use test fixtures only.
 Run targeted tests first, then from the repository root:
 
 ```text
-python scripts/maintenance/sync_adapters.py --check
+python scripts/maintenance/check_opencode.py
 python -m unittest discover -s tests
 python scripts/maintenance/dry_run.py --verbose
 python scripts/maintenance/validate_all.py
 python scripts/maintenance/context_report.py --verbose
 ```
 
-`validate_all.py` is the required release gate: tests, adapter consistency, context budgets, and the
-deterministic fixture-only dry run must all pass. If canonical instructions changed, regenerate
-adapters before this gate. Record test status and context bytes in `CHANGELOG.md`, commit the phase,
+`validate_all.py` is the required release gate: tests, OpenCode config contracts, context budgets, and
+the deterministic fixture-only dry run must all pass. If canonical instructions changed, update the
+matching `.opencode/agent/*.md` file before this gate. Record test status and context bytes in `CHANGELOG.md`, commit the phase,
 and report the outcome in the maintenance session's required format. A dry run is not a live
 application run; its submit step is always stubbed.
 

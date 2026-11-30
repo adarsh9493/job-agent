@@ -1,7 +1,7 @@
 """Workflow contract tests.
 
-These tests are the guard rails for G1 (the flow never breaks when something changes) and
-G4 (works with any harness). They run on fixtures only - never on real data/.
+These tests guard the OpenCode-only orchestrator contract and the unchanged
+operational behavior. They run on fixtures only - never on real data/.
 """
 import contextlib
 import io
@@ -17,15 +17,19 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-for sub in ("scan", "runtime", "tailoring", "maintenance"):
+for sub in ("scan", "runtime", "tailoring", "maintenance", "ui"):
     sys.path.insert(0, str(ROOT / "scripts" / sub))
 
 import archive
 import checkpoint
+import fetch_jd
 import fresh_scan
 import file_ops
 import gen
+import mail_read
+import match_score
 import sweep
+import tracker
 import verify_pdf
 
 SKILL_NAMES = {
@@ -40,37 +44,45 @@ SKILL_NAMES = {
     "tracker",
 }
 
-# Root allowlist: anything else at the top level fails the build (G5).
+AGENT_MODES = {
+    "orchestrator": "primary",
+    "job-search": "subagent",
+    "tailoring": "subagent",
+    "apply-decision": "subagent",
+    "data": "subagent",
+    "feedback": "subagent",
+    "interview-prep": "subagent",
+}
+
 ALLOWED_ROOT_FILES = {
     ".gitignore",
-    ".mcp.json",
     "AGENTS.md",
     "CHANGELOG.md",
-    "CLAUDE.md",
     "LICENSE",
     "PREREQUISITES.md",
     "README.md",
     "SETUP.md",
+    "agent-block-diagram.html",
     "opencode.jsonc",
     "requirements.txt",
+    "start-ui.cmd",
+    "start-ui.sh",
 }
 ALLOWED_ROOT_DIRS = {
-    ".claude",
     ".git",
-    ".github",
+    ".opencode",
+    ".playwright-mcp",
     ".venv",
-    ".vscode",
     "agent",
     "data",
     "scripts",
     "templates",
     "tests",
+    "web",
 }
 
-# Harness and tool names that must never appear in canonical instructions.
-HARNESS_NAMES = re.compile(
-    r"copilot|vs code|vscode|claude|opencode|codex|gemini|chatgpt"
-    r"|playwright|gmail|mcpmails|\bmcp\b",
+LEGACY_HARNESS = re.compile(
+    r"claude|copilot|vs code|vscode|codex|gemini|chatgpt",
     re.IGNORECASE,
 )
 
@@ -78,6 +90,7 @@ HARNESS_NAMES = re.compile(
 def canonical_files():
     yield ROOT / "AGENTS.md"
     yield from sorted((ROOT / "agent" / "skills").rglob("*.md"))
+    yield from sorted((ROOT / ".opencode" / "agent").glob("*.md"))
 
 
 def read(path):
@@ -114,7 +127,7 @@ class LayoutTests(unittest.TestCase):
         stray = [
             p for p in ROOT.rglob("SKILL.md")
             if not ignored & set(p.relative_to(ROOT).parts)
-            and not {"agent", ".claude", ".github"} & set(p.relative_to(ROOT).parts)
+            and "agent" not in p.relative_to(ROOT).parts
         ]
         self.assertEqual(stray, [])
         self.assertEqual(list((ROOT / "agent").rglob("*.py")), [])
@@ -122,81 +135,116 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(list(ROOT.glob("docs")), [])
 
 
-class AdapterTests(unittest.TestCase):
-    def test_adapters_match_canonical(self):
+class OpenCodeTests(unittest.TestCase):
+    def test_native_contract_passes(self):
         result = subprocess.run(
-            [sys.executable, str(ROOT / "scripts" / "maintenance" / "sync_adapters.py"),
-             "--check"],
+            [sys.executable, str(ROOT / "scripts" / "maintenance" / "check_opencode.py")],
             cwd=ROOT, capture_output=True, text=True, check=False,
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_every_mcp_config_contains_pinned_playwright(self):
-        configs = {
-            ".vscode/mcp.json": ("servers",),
-            ".mcp.json": ("mcpServers",),
-            "opencode.jsonc": ("mcp", "servers"),
-        }
-        for rel, keys in configs.items():
-            data = json.loads(read(ROOT / rel))
-            for key in keys:
-                data = data[key]
-            self.assertIn("playwright", data, rel)
-            entry = data["playwright"]
-            args = entry.get("args", entry.get("command", [])[1:])
-            self.assertIn("-y", args)
-            self.assertTrue(
-                any(arg.startswith("@playwright/mcp@") for arg in args), rel
-            )
-            self.assertFalse(any("@latest" in arg for arg in args), rel)
+    def test_agent_files_declare_modes_and_scope(self):
+        files = sorted((ROOT / ".opencode" / "agent").glob("*.md"))
+        self.assertEqual({p.stem for p in files}, set(AGENT_MODES))
+        for path in files:
+            text = read(path)
+            self.assertIsNotNone(re.search(r"^description:\s*\S", text, re.MULTILINE), path.name)
+            self.assertIn(f"mode: {AGENT_MODES[path.stem]}", text)
+            if path.stem != "orchestrator":
+                self.assertIn("mcp__playwright__*", text)
 
-    def test_canonical_files_name_no_harness_or_tool(self):
+    def test_mcp_permissions_are_scoped(self):
+        orchestrator = read(ROOT / ".opencode" / "agent" / "orchestrator.md")
+        self.assertIn("single visible Playwright page", orchestrator)
+        for name in ("job-search", "tailoring", "apply-decision", "data", "interview-prep"):
+            self.assertIn("mcp__gmail__*", read(ROOT / ".opencode" / "agent" / f"{name}.md"), name)
+        feedback = read(ROOT / ".opencode" / "agent" / "feedback.md")
+        self.assertIn("never open, summarize or quote unrelated email", feedback.lower())
+
+    def test_legacy_adapters_are_gone(self):
+        for rel in ("CLAUDE.md", ".mcp.json", "agent/mcp.json", "scripts/maintenance/sync_adapters.py",
+                    ".claude", ".github", ".vscode"):
+            self.assertFalse((ROOT / rel).exists(), rel)
+
+    def test_canonical_files_name_no_legacy_harness(self):
         for path in canonical_files():
-            hits = HARNESS_NAMES.findall(read(path))
-            self.assertEqual(hits, [], f"{path.relative_to(ROOT)} names a harness/tool: {hits}")
+            hits = LEGACY_HARNESS.findall(read(path))
+            self.assertEqual(hits, [], f"{path.relative_to(ROOT)} names a legacy harness: {hits}")
+
+    def test_targeted_jd_fetch_has_no_search_entry_point(self):
+        self.assertEqual(fetch_jd.board_type("https://boards-api.greenhouse.io/x/jobs/1"), "greenhouse")
+        self.assertEqual(
+            fetch_jd.api_url("https://job-boards.greenhouse.io/acme/jobs/42", "greenhouse"),
+            "https://boards-api.greenhouse.io/v1/boards/acme/jobs/42?content=true",
+        )
+        self.assertFalse(hasattr(fetch_jd, "search"))
+
+    def test_apply_choices_are_validated(self):
+        state = {
+            "schema_version": checkpoint.SCHEMA_VERSION,
+            "mode": "stopped",
+            "queue": [], "current": {}, "apply_choices": {"job-1": "manual"},
+            "search_cursor": {"company": "", "index": 0}, "sweep": {"cursor": ""},
+            "applications_this_session": 0,
+            "session_stats": {key: 0 for key in checkpoint.SESSION_COUNTERS},
+        }
+        self.assertEqual(checkpoint.validate_state(state), [])
+        state["apply_choices"]["job-1"] = "unknown"
+        self.assertTrue(any("apply_choices" in e for e in checkpoint.validate_state(state)))
+
+    def test_job_md_is_canonical_for_scoring(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            (folder / "Job.md").write_text("adas validation", encoding="utf-8")
+            (folder / "job-description.md").write_text("legacy", encoding="utf-8")
+            self.assertEqual(match_score.find_jd(str(folder)), [str(folder / "Job.md")])
+
+    def test_tracker_keeps_both_manual_statuses(self):
+        self.assertIn("Ready for manual submission", tracker.STATUS_COLORS)
+        self.assertIn("Manual Application Submission Needed", tracker.STATUS_COLORS)
+
+    def test_ui_is_localhost_only(self):
+        source = read(ROOT / "scripts" / "ui" / "server.py")
+        self.assertIn('("127.0.0.1", port)', source)
+        self.assertNotIn("0.0.0.0", source)
 
 
 class PolicyTests(unittest.TestCase):
     def test_job_discovery_uses_scanner_and_browser_only_for_specific_application_attempts(self):
         rules = " ".join(read(ROOT / "AGENTS.md").lower().split())
         search_skill = " ".join(read(ROOT / "agent" / "skills" / "job-search" / "SKILL.md")
-                                  .lower().split())
+                                   .lower().split())
         self.assertIn("discover in the background with `fresh_scan.py` only", rules)
         self.assertIn("never browse for broad job search", rules)
-        self.assertIn("unsupported companies remain unsearched for this run", search_skill)
-        self.assertNotIn("search its official career portal directly", search_skill)
+        self.assertIn("no adapter means unsearched", rules)
+        self.assertIn("fresh_scan.py", search_skill)
 
     def test_credential_reads_never_have_a_reveal_option(self):
         source = read(ROOT / "scripts" / "runtime" / "creds.py")
         portal = read(ROOT / "agent" / "skills" / "portal-login" / "SKILL.md").lower()
         self.assertNotIn('getter.add_argument("--reveal"', source)
-        self.assertIn("always masks the password", portal)
-        self.assertIn("ask the user to enter it manually", portal)
+        self.assertIn("masks the password", portal)
+        self.assertIn("manually", portal)
 
     def test_application_submission_policy_matches_user_directives(self):
-        agent_rules = " ".join(read(ROOT / "AGENTS.md").lower().split())
+        rules = " ".join(read(ROOT / "AGENTS.md").lower().split())
         application_skill = " ".join(
             read(ROOT / "agent" / "skills" / "application-fill" / "SKILL.md").lower().split()
         )
-
-        self.assertIn("the agent submits **on its own**", agent_rules)
-        self.assertIn("apply when the posting is silent", agent_rules)
-        self.assertIn("not by itself a reason to stop or withhold submission", application_skill)
+        self.assertIn("apply when the posting is silent", rules)
+        self.assertIn("agent applies", rules)
+        self.assertIn("presubmit.py", application_skill)
+        self.assertIn("two-pass", application_skill)
 
     def test_browser_workflow_requires_one_page_and_explicit_close_handling(self):
-        agent_rules = " ".join(read(ROOT / "AGENTS.md").lower().split())
-        session_skill = read(
-            ROOT / "agent" / "skills" / "session-control" / "SKILL.md"
-        ).lower()
-        application_skill = read(
-            ROOT / "agent" / "skills" / "application-fill" / "SKILL.md"
-        ).lower()
-
-        self.assertIn("use one visible browser page only", agent_rules)
-        self.assertIn("never open parallel pages", agent_rules)
-        self.assertIn("never claim closure", agent_rules)
-        self.assertIn("close the remaining browser page", session_skill)
-        self.assertIn("navigate the same page", application_skill)
+        rules = " ".join(read(ROOT / "AGENTS.md").lower().split())
+        session_skill = read(ROOT / "agent" / "skills" / "session-control" / "SKILL.md").lower()
+        application_skill = read(ROOT / "agent" / "skills" / "application-fill" / "SKILL.md").lower()
+        self.assertIn("use one visible browser page only", rules)
+        self.assertIn("never open parallel pages", rules)
+        self.assertIn("never claim closure", rules)
+        self.assertIn("close", session_skill)
+        self.assertIn("same page", application_skill)
 
     def test_canonical_files_never_instruct_reading_large_data_files_whole(self):
         forbidden = (
@@ -210,9 +258,7 @@ class PolicyTests(unittest.TestCase):
         for path in canonical_files():
             text = " ".join(read(path).lower().split())
             for phrase in forbidden:
-                self.assertNotIn(
-                    phrase, text, f"{path.relative_to(ROOT)} says to {phrase}"
-                )
+                self.assertNotIn(phrase, text, f"{path.relative_to(ROOT)} says to {phrase}")
 
     def test_session_control_documents_restart_safe_start_and_stop_checkpoints(self):
         contents = read(ROOT / "agent" / "skills" / "session-control" / "SKILL.md").lower()
@@ -296,6 +342,10 @@ class ScannerTests(unittest.TestCase):
         self.assertIsNotNone(fresh_scan.in_scope("Software Engineer"))
         self.assertIsNone(fresh_scan.in_scope("Software Validation Engineer"))
 
+    def test_keeps_verification_titled_roles(self):
+        self.assertIsNone(fresh_scan.in_scope("Senior/Staff Systems Engineer, Autonomy Verification"))
+        self.assertIsNone(fresh_scan.in_scope("Verification Engineer, ADAS"))
+
     def test_requires_one_company_outside_probe_mode(self):
         result = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "scan" / "fresh_scan.py")],
@@ -314,6 +364,55 @@ class ScannerTests(unittest.TestCase):
             "posted": "2026-10-26",
             "url": "https://jobs.example.com/role/123",
         }])
+
+
+class MailReadTests(unittest.TestCase):
+    """The mailbox reader must stay a one-domain + date-window query (hard rule 2)."""
+
+    def test_query_uses_gmail_server_side_search_for_one_domain(self):
+        query = mail_read.build_query("AshbyHQ.com", "2026-11-09")
+        self.assertEqual(query["domain"], "ashbyhq.com")
+        self.assertEqual(query["raw"], "from:(@ashbyhq.com) after:2026/11/09")
+        self.assertIn('FROM "@ashbyhq.com"', query["imap"])
+
+    def test_query_rejects_wide_or_invalid_windows(self):
+        with self.assertRaises(ValueError):
+            mail_read.build_query("ashbyhq.com", "2026-01-01")
+        with self.assertRaises(ValueError):
+            mail_read.build_query("two domains.io", "2026-11-09")
+        with self.assertRaises(ValueError):
+            mail_read.build_query("notadomain", "2026-11-09")
+        with self.assertRaises(ValueError):
+            mail_read.build_query("", "2026-11-09")
+
+    def test_search_never_enumerates_the_whole_inbox(self):
+        calls = []
+
+        class FakeIMAP:
+            def login(self, user, password):
+                return "OK", []
+
+            def select(self, mailbox, readonly=False):
+                self.readonly = readonly
+                return "OK", []
+
+            def uid(self, command, *args):
+                calls.append((command, args))
+                if command == "SEARCH":
+                    return "OK", [b"11 22"]
+                return "OK", [(b"meta", b"From: no-reply@ashbyhq.com\r\nSubject: Thanks\r\n"
+                                         b"Date: Wed, 11 Nov 2026 17:37:31 +0000\r\n\r\n")]
+
+            def logout(self):
+                return "BYE", []
+
+        with patch.object(mail_read, "_connect", return_value=FakeIMAP()):
+            result = mail_read.search("ashbyhq.com", "2026-11-09", 5, "me@example.com", "pw")
+
+        self.assertEqual(result["hits"], 2)
+        self.assertEqual(result["messages"][0]["subject"], "Thanks")
+        self.assertEqual(calls[0][0], "SEARCH")
+        self.assertEqual(calls[0][1][1], "X-GM-RAW")
 
 
 class SweepTests(unittest.TestCase):

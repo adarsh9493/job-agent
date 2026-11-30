@@ -26,9 +26,12 @@ class GuardTests(unittest.TestCase):
         self.lock = self.root / "run.lock"
         self.folder = self.root / "job"
         self.folder.mkdir()
+        self.profile = self.root / "profile.json"
+        self.profile.write_text(json.dumps({"exclusions": {}}), encoding="utf-8")
         self.stack = contextlib.ExitStack()
         self.stack.enter_context(patch.object(guard, "STATE_PATH", self.state))
         self.stack.enter_context(patch.object(guard, "LOCK", self.lock))
+        self.stack.enter_context(patch.object(guard, "PROFILE", self.profile))
         self.stack.enter_context(patch.object(
             guard.checkpoint, "lock_status", return_value={"held": True, "pid": 123}
         ))
@@ -78,6 +81,17 @@ class GuardTests(unittest.TestCase):
         with patch.object(guard.companies, "show", return_value=None):
             result = self.evaluate()
         self.assertEqual(result["check"], "company")
+
+    def test_rejects_company_excluded_by_user(self):
+        # Current employer / manual-only companies must never be auto-applied to (user 2026-11-10).
+        self.profile.write_text(json.dumps({"exclusions": {
+            "companies": ["Example Motors"],
+            "manual_apply_companies": ["Example Motors"],
+            "manual_apply_note": "Current employer - apply manually only.",
+        }}), encoding="utf-8")
+        result = self.evaluate()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["check"], "excluded")
 
     def test_rejects_stopped_session_and_missing_lock(self):
         self.state.write_text(json.dumps({"mode": "stopped"}), encoding="utf-8")

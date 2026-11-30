@@ -1,72 +1,45 @@
 ---
 name: job-search
-description: Use when searching approved company career portals for fresh ADAS/AD validation roles. Verify eligibility and duplicates, then queue eligible candidates.
+description: Use when searching approved company career portals for fresh ADAS/AD validation roles. Discover with the scanner, vet candidates, and hand them to the orchestrator.
 ---
 
 # Job Search
 
-Find fresh ADAS/AD validation roles on approved company career portals. This skill follows the
-current policy in `AGENTS.md`; it does not define a separate search policy.
+OpenCode is the only harness; the orchestrator is the primary agent. This step runs in the `job-search` sub-agent. It follows `AGENTS.md` and defines no separate search policy. The orchestrator routes vetted candidates to `apply-decision`; `data` owns the queue and every tracking write.
 
 ## Inputs
 
-- `data/profile/companies.md` — approved companies, career URLs, ATS types, and industry evidence.
-  Query it with `python scripts/runtime/companies.py show "<name>"` (cached verdict + stale flag).
-- `data/profile/profile.json` — work authorization, locations, exclusions, and salary floor.
-- `data/tracker/applications.xlsx` — check duplicates with
-  `python scripts/runtime/tracker.py has-applied`; never read the sheet whole.
-- `data/profile/prior-applications.md` — pre-existing applications; compare company + title + location.
-- `data/state/state.json` — current queue and rotating sweep cursor; read it through
-  `python scripts/runtime/state.py` / `sweep.py --next`.
+- `data/profile/companies.md` — approved companies, career URLs, ATS types, industry evidence; read one with `python scripts/runtime/companies.py show "<name>"`.
+- `data/profile/profile.json` — work authorization, locations, exclusions, salary floor.
+- `data/tracker/applications.xlsx` — dedupe with `python scripts/runtime/tracker.py has-applied`; never read the sheet whole.
+- `data/profile/prior-applications.md` — compare company + title + location.
+- State and cursor via `python scripts/runtime/state.py`, `python scripts/runtime/queue.py view`, `python scripts/runtime/sweep.py --next`.
 
-**Full filter definitions (automotive-first, role function, strict ADAS/AD lock, freshness, sweep):
-`reference/filters.md`.** Apply them exactly; this skill does not redefine them.
+Full filters (automotive-first, role function, strict ADAS/AD lock, freshness, sweep): `reference/filters.md`. Apply them exactly.
+
+## Candidate contract
+
+Every candidate returned to the orchestrator carries: `company`, `title`, `location`, `posted`, `url`, `board_type`, `job_id`, `jd_url`, `provenance`. Missing fields mean the candidate is not ready to prepare.
 
 ## Workflow
 
-1. Load profile, tracker, prior applications, and state once for the sweep; reuse those loaded facts
-   between companies and re-read only when a source changes. Re-grade folders in
-   `data/applications/current/` against the strict ADAS/AD rule in `AGENTS.md`.
-   Leave in-scope work intact; remove only out-of-scope generated drafts.
-2. Walk the approved company list in order from the saved rotating cursor. Read the company’s own
-   business sources and classify mixed-business roles by business line before searching. Record the
-   verdict and evidence in `companies.md`.
-3. Discover roles in the background with `scripts/scan/fresh_scan.py` only. Do not use a browser for
-   broad job search. Open the visible browser only for a specific scanner candidate as the start of
-   an application attempt; dismiss consent first, inspect its complete official-portal JD, and
-   continue filling only if it is in scope. If the company has no scanner adapter or scanning fails,
-   record it as unsearched and continue; do not substitute another search channel.
-4. Inspect the complete job description. The primary validation target must be ADAS/AD/autonomy;
-   a relevant title or a general automotive employer is not enough. Reject unrelated roles including
-   EV/powertrain, infotainment, production quality, generic SDET/QA, and non-automotive robotics.
-5. Apply the freshness rule: prefer postings from the last 24 hours; use up to 7 days only after
-   fresher results are exhausted. Never queue unknown or older dates.
-6. Check work authorization, sponsorship, location, salary floor, exclusions, manager status, and
-   company ATS limits. An unknown legal/eligibility answer blocks this application; record it and
-   continue to the next role.
-7. Deduplicate against the tracker, prior applications, and current/history folders using company,
-   job ID, URL, and title + location. Verify possible duplicates before queueing.
-8. A scanner hit is not an industry, ADAS/AD, eligibility, or duplicate approval. Verify those from
-   the official job page only after opening a specific candidate as an application attempt. No scan
-   results do not mean no jobs exist; unsupported companies remain unsearched for this run.
-9. Queue at most one role per company in each round, in company-list order. Choose the freshest
-   eligible role, then the best match. Continue round-robin from the next company after each round.
-   There is no agent-imposed cooling period or queue cap; obey only company-stated application limits
-   and active interview blocks.
-10. Save the observed job description in the job folder. Score against the exact tailored resume PDF
-    after rendering. Match score is a tailoring signal, never an eligibility gate.
+1. Load profile, tracker, prior applications, and state once for the sweep; reuse them between companies. Re-grade `data/applications/current/` against the strict ADAS/AD rule; remove only out-of-scope generated drafts.
+2. Walk the approved company list from the saved rotating cursor. Classify mixed-business companies by business line from the company's own sources before searching; record verdict + evidence through the orchestrator into `companies.md`.
+3. **Discover in the background with `scripts/scan/fresh_scan.py` only.** Never browse for broad job search; company portals only (Workday, Greenhouse, Lever, iCIMS, Taleo, SmartRecruiters, company sites), never LinkedIn / Indeed / Glassdoor. If a company has no scanner adapter or scanning fails, mark it unsearched and continue — unsupported companies remain unsearched for this run; no substitute channel.
+4. **Targeted JD fetch only:** use `scripts/scan/fetch_jd.py` for a specific scanner candidate. If unavailable, request the orchestrator's single visible browser page for that one role, clear the consent banner with a real click, and inspect the complete official JD. Never open parallel pages.
+5. The primary validation target must be ADAS/AD/autonomy; a relevant title or automotive employer is not enough. Reject EV/powertrain, infotainment, production quality, generic SDET/QA, and non-automotive robotics.
+6. Prefer postings from the last **24 hours**; use up to **7 days** only when fresher results are exhausted. Never queue unknown or older dates.
+7. **Before any JD review**, drop every company in `profile.json` → `exclusions.companies` or `exclusions.manual_apply_companies` (the current employer is listed — never tailor, auto-apply, or open its form). Check work authorization, sponsorship, location, salary floor, manager status, and ATS limits. Sponsorship silent = apply; explicitly unavailable or proven ineligible = block. Unknown legal answers are logged through `data`, that role is skipped, and the sweep continues. Exclusion and legal gates are mode-independent and fail closed.
+8. Dedupe against tracker, prior applications, and current/history folders using company, job ID, URL, and title + location; verify possible duplicates before queueing.
+9. Queue at most one role per company per round, in list order; pick the freshest eligible role, then best match. No agent-imposed cooling period or cap — only company-stated limits and active interview blocks.
+10. Save the observed JD as `Job.md` in the job folder (`job-description.md` is a legacy alias only — never produce one). Ask `data` to update the queue; report candidates with the contract above.
 
 ## Rules
 
-- Never use LinkedIn, Indeed, or Glassdoor as a job source.
-- Do not infer automotive industry or ADAS/AD relevance from a job title alone.
-- Do not queue product-development roles, people-manager roles, or roles the user is ineligible for.
-- Use `scripts/runtime/sweep.py` only for approved-company order and active interview
-  blocking. It does not scan postings or enforce the freshness rule. There is no agent-imposed
-  cooling period.
-- Apply sequentially, not in parallel.
+- Apply sequentially, never in parallel. A scanner hit is not industry, ADAS/AD, eligibility, or duplicate approval.
+- `sweep.py` only supplies company order and interview blocking; it does not scan postings or enforce freshness.
+- Never write state, tracker, queue, or answers directly — request `data`.
 
 ## Output
 
-Eligible, nonduplicate ADAS/AD validation candidates with observed job descriptions and the queue
-updated in `data/state/state.json`.
+Vetted, nonduplicate candidates with the full contract, `Job.md` evidence, and a queue updated by `data`.

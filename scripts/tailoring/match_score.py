@@ -93,8 +93,14 @@ def pdf_text(path: str) -> str:
     return "\n".join((page.extract_text() or "") for page in reader.pages)
 
 
+def find_jd(folder: str) -> list[str]:
+    """Canonical JD is Job.md; the old name is accepted only for migration."""
+    primary = glob.glob(os.path.join(folder, "Job.md"))
+    return primary or glob.glob(os.path.join(folder, "job-description.md"))
+
+
 def score_folder(folder: str) -> tuple[int, list[str]] | None:
-    jds = glob.glob(os.path.join(folder, "job-description.md"))
+    jds = find_jd(folder)
     pdfs = glob.glob(os.path.join(folder, "*_Resume.pdf"))
     if not jds or not pdfs:
         return None
@@ -129,7 +135,7 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and os.path.isdir(argv[1]):
         row = score_folder(argv[1])
         if row is None:
-            print("needs both job-description.md and *_Resume.pdf")
+            print("needs both Job.md and *_Resume.pdf")
             return 1
         value, gaps = row
         print(f"{value}%  {verdict(value)}")
@@ -137,7 +143,7 @@ def main(argv: list[str]) -> int:
             print("JD terms not in the resume: " + ", ".join(gaps))
         return 0
 
-    root = os.path.join("data", "applications")
+    root = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "applications")
     rows = []
     for folder in sorted(glob.glob(os.path.join(root, "*"))):
         if not os.path.isdir(folder):

@@ -1,50 +1,63 @@
 # Prerequisites
 
-The agent requires an interactive harness; the Python scripts are helpers, not a standalone
-search/apply runner. The documented and tested local baseline is Windows 10/11, Python 3.12, and
-Node.js 20+. Generated adapters are provided for VS Code/Copilot, Claude Code, and OpenCode; each
-harness must expose the capabilities in `agent/TOOLS.md` and keep its mail authentication private.
+The agent runs in **OpenCode** on **Windows or macOS**. Python scripts are helpers; they are not a standalone search/apply runner.
 
 ## Required software
 
-| Component | Required baseline |
-|---|---|
-| OS | Windows 10/11 (other OSes require a local validation pass) |
-| Python | 3.12 |
-| Python packages | Exact pins in `requirements.txt` |
-| Playwright browser | Chromium installed with `python -m playwright install chromium` |
-| Node.js | 20+ and `npx` for the pinned `@playwright/mcp@0.0.84` server |
-| Git | Required to clone and update the repository |
-| Agent harness | Visible browser, shell, file-read, file-write, and mail capabilities |
-| Mail access | User-configured mail tool for narrow portal OTP/response queries |
+| Component | Required baseline | Purpose |
+|---|---|---|
+| OS | Windows 10/11 or macOS | Supported local runtime for this branch |
+| Python | 3.12 | Runtime scripts, validation, PDF/tailoring helpers |
+| Python packages | Pins in `requirements.txt` | Reproducible local dependencies |
+| Playwright browser | Chromium via `python -m playwright install chromium` | Apply path / PDF rendering support |
+| Node.js | 20+ with `npx` | MCP servers, including Playwright MCP |
+| Git | Current stable | Clone/update repo, inspect branch state |
+| OpenCode | Current stable | Primary orchestrator harness |
+| Gmail MCP auth | User-configured, private | Narrow OTP/verification/confirmation/rejection checks |
 
-The documented baseline harness is VS Code with GitHub Copilot Chat, Agent mode, and Agent Skills.
-Generated adapters also exist for Claude Code and OpenCode; configure and validate their mail and
-browser tools in those harnesses before relying on them for applications.
+## Native OpenCode files
 
-Install from the repository root (PowerShell):
+The branch expects these native files:
 
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m playwright install chromium
-```
+- `opencode.jsonc` — MCP/config declaration.
+- `.opencode/agent/*.md` — sub-agent definitions.
+- `AGENTS.md` — primary agent contract.
 
-## Required harness capabilities
+No Claude/Copilot/VS Code adapters or sync generator are required.
 
-- **Browser:** one visible page for a specific candidate's application attempt; no broad browser
-  searches. Background discovery uses `fresh_scan.py` only.
-- **Shell / files:** run repository helper scripts and read/write under the allowed paths.
-- **Mail:** query only portal sender domains and recent dates for OTPs, confirmations, and rejections.
-  No mail server or credentials are bundled with the repository.
+## MCP servers
 
-Confirm the skills and browser/mail tools are available in the chosen harness. Then run:
+`opencode.jsonc` must declare: `context7`, `filesystem`, `github`, `gmail`, `playwright`, `sequential-thinking`.
+
+- **Playwright** is only for the apply path.
+- **Gmail** is only for narrow job verification/OTP/confirmation/rejection mail.
+- **No credentials in config/UI.** OAuth tokens, passwords, API secrets, and portal credentials must stay in private local configuration/vault.
+
+## Required capabilities
+
+- **Visible browser:** one page only, reused sequentially, for a specific application candidate.
+- **Shell/files:** run repo helper scripts and read/write allowed paths.
+- **Mail:** narrow sender-domain + recent-date queries only for job mail.
+- **Local UI:** localhost-only `127.0.0.1` binding; Start/Stop and per-job controls; no credentials.
+
+## Setup check
+
+Install dependencies as described in [SETUP.md](SETUP.md), then run:
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\maintenance\validate_all.py
 ```
 
-This gate is offline and fixture-only; it cannot verify the harness's external authentication or a
-successful live submission. See [SETUP.md](SETUP.md) for onboarding and [AGENTS.md](AGENTS.md) for
-the authoritative safety rules.
+```bash
+./.venv/bin/python scripts/maintenance/validate_all.py
+```
+
+This is an offline gate. It does not verify Gmail MCP authentication, Playwright-authenticated portal sessions, CAPTCHA handling, or live submission.
+
+## Gmail MCP auth check
+
+Before a run that may need OTP/verification mail:
+
+1. Confirm Gmail MCP is configured in private OpenCode environment.
+2. Run a narrow sender-domain + recent-date test query.
+3. Proceed only on success. If it fails, troubleshoot per [SETUP.md](SETUP.md) and do not place credentials in repo files.

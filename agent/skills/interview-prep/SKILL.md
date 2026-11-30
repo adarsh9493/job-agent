@@ -1,65 +1,39 @@
 ---
 name: interview-prep
-description: Use when the user says they have an interview, a screening, a phone screen, or a recruiter call. Build a per-job study pack (introduction script, fit map, likely questions, STAR stories, questions to ask) as a PDF in that job's folder.
+description: Use when the user says they have an interview, screening, phone screen, or recruiter call. Build per-job prep PDFs and optional deep-dive guides.
 ---
 
 # Interview Prep
 
-**Goal:** when the user says a call is coming — screening, recruiter screen, technical interview,
-panel — hand them a PDF for **that specific job** before they ask again. It is preparation, not
-applying: no portal, no submission.
+OpenCode is the only harness; the orchestrator is the primary agent. This step runs in the `interview-prep` sub-agent when the orchestrator routes an interview request. This is preparation, not applying: no portal, no form, no submission. `data` owns the tracker write.
 
 ## Trigger phrases
 
-"I have an interview", "initial screening", "recruiter screening", "phone screen", "call with a
-recruiter", "panel on Thursday", "I got an interview". Treat any of these as a request for a pack.
+"I have an interview", "initial screening", "recruiter screening", "phone screen", "call with a recruiter", "panel on Thursday", "I got an interview". "Make a detailed guide", "explain the job responsibilities", "help me learn the terminology", or "create similar documentation" during interview prep requests a companion deep-dive PDF.
 
 ## Steps
 
-1. **Find the job.** Match the company/title to a `data/applications/**/<Company>_<Title>_<JobID>_<date>/`
-   folder (history included). Work from that folder: `job-description.md`, the submitted
-   `*_Resume.pdf`, `*_CoverLetter.pdf`. Read the tracker row (`tracker.py summary`, or match on
-   company + job id) for status, notes, and any earlier prep file.
-2. **Read the PDFs as text** — extract with `pypdf` using the project virtualenv; never guess at what
-   was submitted. The pack must agree with the resume and cover letter already in the thread,
-   including anything the letter claimed.
-3. **Check the invite, narrowly.** If a screening is announced, query the portal mail once for that
-   sender domain within the last ~10 days only (rule 2) to pick up date, time, recruiter name, or
-   format. If nothing is found, do not block — infer the stage from what the user said.
-4. **Recover the real material.** Facts come from `data/master/` plus the profile — never invented.
-   Rule 3 applies in full: gaps are written as *the closest real experience*, never as a claim.
-5. **Choose the stage.** Screening / recruiter call: 2 pages, introduction-led. Technical, panel, or
-   onsite: 3–4 pages, add the technical drill-down and STAR section depth. Unsure: cover both, with
-   the introduction first.
-6. **Build the pack** — structure and tone in `reference/pack-template.md`. Write in the user's
-   spoken voice (rule 10); short sentences, concrete tools and numbers, no resume-speak.
-7. **Render.** Write the HTML to a temp path, then run `scripts/tailoring/render_pdf.py` with the
-   project virtualenv (`<html> <pdf>`), exactly as for resumes. Delete the temp HTML afterwards.
-   Save as `<Folder>/<First>_<Last>_<Stage>_Prep_<Company>.pdf` inside the job folder.
-8. **Verify** with the extracted text: page count is what you intended, no orphaned heading at a page
-   bottom, no section clipped, and every number matches the resume.
-9. **Record it.** Set the tracker status to `Interview` if it is not already, and add a dated note
-   naming the stage and the prep file path. One line in the reply: where the file is and what is in
-   it.
+1. **Find the job.** Match company/title to `data/applications/**/<Company>_<Title>_<JobID>_<date>/` (history included). Work from that folder: `Job.md` (legacy `job-description.md` is a migration alias), submitted `*_Resume.pdf`, `*_CoverLetter.pdf`. Read the tracker row via `python scripts/runtime/tracker.py summary` for status, notes, prior prep.
+2. **Read the PDFs as text** with `pypdf` in the project virtualenv; never guess what was submitted. The pack must agree with the resume and letter.
+3. **Check the invite narrowly.** If a screening is announced, ask `feedback` for one portal-domain + ~10-day mail query to pick up date, time, recruiter, or format. If nothing is found, infer the stage from what the user said; do not block.
+4. **Recover real material** from `data/master/` plus the profile — never invented. Present missing skills as the closest real adjacent experience, never as a claim.
+5. **Choose stage and outputs.** Screening / recruiter call: 2-page introduction-led pack. Technical, panel, onsite: 3–4-page pack with technical drill-down and STAR depth. Unsure: cover both, introduction first. When a deep dive is requested, make it a **separate** companion PDF; do not bloat the quick-use pack. Full structure and depth rules: `reference/pack-template.md`.
+6. **Build the pack** in the user's spoken voice (short sentences, concrete tools and numbers, no resume-speak), following the template's page order.
+7. **Render** HTML to a temp path with `scripts/tailoring/render_pdf.py` (project virtualenv), then delete the temp HTML. Save `<Folder>/<First>_<Last>_<Stage>_Prep_<Company>.pdf`; companion as `<First>_<Last>_Interview_DeepDive_<Company>.pdf`.
+8. **Verify** extracted text: intended page count, no orphaned heading, no clipped section, every number matches the resume, every STAR story uses explicit **Situation / Task / Action / Result** labels in the companion.
+9. **Record through `data`:** tracker status `Interview` if not already, plus a dated note naming stage and every prep file path. Reply with file locations and the one line to land in the introduction.
 
 ## Content rules
 
-- **The introduction is the centrepiece.** 60–90 seconds of speech (~180–220 words), one arc from
-  earliest relevant work to the present role, ending on the single strongest overlap with this JD.
-  Mark one line to pause on. It must survive being read aloud without sounding written.
-- **Fit map, honest.** For each JD requirement: the real evidence with numbers, or "gap" plus the
-  one-sentence answer for it. Never let the user walk into a claim they cannot back up.
-- **Numbers must be traceable** to the master resume: 9+ years total, Ford Feb 2021 → present,
-  5 Ford/Lincoln programs, ~3,100 test cases, 14-member team, GM Global A/B HIL.
-- **No visa, salary, or relocation content in the spoken introduction.** Keep one-line answers for
-  those in a prepared-answers block instead.
-- **Never coach a false answer** — a probing question deserves the real one plus the closest adjacent
-  experience. "I haven't done X; here is what I have done that is next to it."
-- Never include anything from an email other than the invite itself, and never quote other mail.
-- If the user says the call already happened, offer the next-stage pack instead of the same one.
+- **Introduction is the centrepiece:** 60–90 seconds (~180–220 words), one arc from earliest relevant work to now, ending on the strongest overlap with this JD; mark one line to pause on. It must read aloud naturally.
+- **Honest fit map:** for each JD requirement, real evidence with numbers or the closest true adjacent experience. Never coach an unbackable claim.
+- **Traceable numbers only:** 9+ years total, Ford Feb 2021 → present, 5 Ford/Lincoln programs, ~3,100 test cases, 14-member team, GM Global A/B HIL.
+- **No visa, salary, or relocation content in the spoken introduction**; keep one-line answers in a prepared-answers block.
+- Never include or quote any email other than the invite itself.
+- If the call already happened, offer the next-stage pack instead of the same one.
 
 ## Outputs
 
 - `<job folder>/<First>_<Last>_<Stage>_Prep_<Company>.pdf`
-- Tracker status `Interview` + dated note with the file path
-- One short reply: file location, stage covered, and the one line to land in the introduction
+- When requested: `<job folder>/<First>_<Last>_Interview_DeepDive_<Company>.pdf`
+- Tracker status `Interview` + dated note, both written by `data`; one short reply with locations and the landing line.

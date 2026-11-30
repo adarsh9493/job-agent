@@ -4,7 +4,7 @@
     python scripts/maintenance/validate_all.py
     python scripts/maintenance/validate_all.py --verbose
 
-Gates: unit tests, adapter sync, context budgets, deterministic dry run.
+Gates: unit tests, OpenCode config contracts, context budgets, deterministic dry run.
 Exit code 0 only when every gate passes - this is the MAINTAIN-mode gate.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 GATES = (
     ("tests", [sys.executable, "-m", "unittest", "discover", "-s", "tests"]),
-    ("adapters", [sys.executable, "scripts/maintenance/sync_adapters.py", "--check"]),
+    ("opencode", [sys.executable, "scripts/maintenance/check_opencode.py"]),
     ("context", [sys.executable, "scripts/maintenance/context_report.py"]),
     ("dry_run", [sys.executable, "scripts/maintenance/dry_run.py"]),
 )

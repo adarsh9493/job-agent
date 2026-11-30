@@ -131,7 +131,7 @@ BOARD_FIXES: dict[str, list[dict]] = {
 # ---- title filters -------------------------------------------------------
 # Candidate-title filter only; the full JD determines ADAS/AD scope.
 TESTER = re.compile(
-    r"\b(test|testing|validation|verif|integration|hils?|sils?|mils?|"
+    r"\b(test|testing|validation|verif\w*|integration|hils?|sils?|mils?|"
     r"simulation|sensor validation|test automation|reliability\s+(test|validation))\b", re.I)
 
 # Exclude all development/design/manufacturing/process/quality/supplier/calibration/controls/hardware roles

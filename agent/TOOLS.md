@@ -1,40 +1,23 @@
-# Tool capability map
+# Tools
 
-Canonical instructions (`AGENTS.md`, `agent/skills/`) name **capabilities**, never a harness or a
-tool name. This file is the only place that maps a capability to a concrete tool. Adapters for each
-harness are generated from `agent/mcp.json` by `scripts/maintenance/sync_adapters.py`.
+Canonical rules stay in `AGENTS.md` and `agent/skills/`. This file maps capabilities to OpenCode only.
 
 ## Capabilities
 
-| Capability | What the agent may do | Never do |
-|---|---|---|
-| `browser` | One visible browser page: navigate, click, type, read the accessibility tree or a targeted locator, screenshot for confirmation, close the page | open parallel pages, read a whole-page dump when one locator answers the question |
-| `shell` | Run the `scripts/` entry points and `git` in the project root | run ad-hoc scrapers, install packages mid-run, delete `data/` |
-| `file-read` | Read `AGENTS.md`, `agent/`, and slices returned by scripts | read `data/state/state.json`, `answers-bank.json`, `applications.xlsx`, `queue.md`, or `logs/events.jsonl` in full |
-| `file-write` | Write inside `data/` only, plus generated adapters via the sync script | edit `AGENTS.md`, `agent/`, or `scripts/` during a run |
-| `mail` | Narrow queries: portal sender domain + `since`; read only OTPs, verification links, confirmations, rejections | open, summarise, or quote any other message |
+- `browser` → Playwright MCP (`mcp__playwright__*`). One visible page, reuse sequentially, navigate/click/type/read a targeted locator. Never parallel pages or whole-page dumps when one locator suffices. Playwright is only for a specific scanner candidate on the apply path.
+- `shell` → OpenCode shell. Run project scripts from the repo root plus `git`. No ad-hoc scrapers, no mid-run package installs, no deleting `data/`.
+- `file-read` → OpenCode read/glob. Read `AGENTS.md`, `agent/`, script slices, and narrow data slices only. Never read whole `state.json`, `answers-bank.json`, `applications.xlsx`, `companies.md`, `queue.md`, or event logs.
+- `file-write` → OpenCode write/edit. The `data` sub-agent writes under `data/` only; other agents do not write tracking data. Never edit `AGENTS.md`, `agent/`, `scripts/` during a run.
+- `mail` → Gmail MCP (`mcp__gmail__*`) or `scripts/runtime/mail_read.py` fallback. One sender domain + recent date only; scope is OTPs, verification links, confirmations and rejections. Never open or quote unrelated messages.
 
-## Harness mapping
+## MCP servers
 
-Tool names are the harness's own; confirm them from the harness's tool list before first use.
-
-| Capability | VS Code / Copilot | Claude Code | OpenCode | Other harnesses |
-|---|---|---|---|---|
-| `browser` | `playwright` MCP tools (`browser_navigate`, `browser_click`, `browser_type`, `browser_snapshot`, `browser_take_screenshot`, `browser_close`) | `mcp__playwright__*` equivalents | `playwright_*` equivalents | any Playwright MCP server |
-| `shell` | terminal / `run_in_terminal` | `Bash` | `bash` | any command runner |
-| `file-read` | `read_file` / `list_dir` | `Read` / `Glob` | `read` / `glob` | any file reader |
-| `file-write` | `create_file` / `replace_string_in_file` | `Write` / `Edit` | `write` / `edit` | any file writer |
-| `mail` | configured mail MCP server tools | same server via `mcp__<server>__*` | same server tools | any IMAP/API mail tool |
-
-## Discovery paths (verified against each harness's docs, 2026-10-31)
-
-| Harness | Skills | Instruction file | MCP config |
-|---|---|---|---|
-| VS Code / Copilot | `.github/skills/`, `.claude/skills/`, `.agents/skills/` | `.github/copilot-instructions.md` | `.vscode/mcp.json` (`servers`) or `.mcp.json` (`mcpServers`) |
-| Claude Code | `.claude/skills/` | `CLAUDE.md` | `.mcp.json` (`mcpServers`) |
-| OpenCode | `skills` array in config; defaults to `skill/` and `skills/` | `AGENTS.md` | `opencode.jsonc` (`mcp.servers`, `type: local`, array `command`) |
+`opencode.jsonc` declares `context7`, `filesystem`, `github`, `gmail`, `playwright`, and `sequential-thinking`. Secrets come from environment/vault, never from config or the UI. Server commands are pinned; PREREQUISITES covers Windows/macOS setup and Gmail auth verification.
 
 ## Missing capability
 
-If a harness has no `browser` or `mail` capability, the run cannot submit applications. Say so and
-stop; do not substitute ad-hoc HTTP scraping for the portal.
+If browser or mail capability is unavailable, say so and stop that apply path. Never substitute broad HTTP scraping or another board.
+
+## Scripts
+
+Use the narrow CLIs in `AGENTS.md`. Search discovery is `fresh_scan.py` only; targeted JD body fetch is `fetch_jd.py` only for a specific candidate. Gates are code-enforced: `guard.py`, `presubmit.py`, `verify_pdf.py`.

@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "scan"))
 sys.path.insert(0, str(ROOT / "scripts" / "runtime"))
 
+import fetch_jd  # noqa: E402
 import fresh_scan  # noqa: E402
 import migrate_state  # noqa: E402
 
@@ -44,6 +45,10 @@ def run() -> dict:
     already = {"https://jobs.example.com/role/123"}
     fresh = [p for p in in_scope if p["url"] not in already]
     steps["dedupe"] = len(fresh)
+
+    candidate = postings[0]
+    steps["jd_fetch"] = fetch_jd.board_type(candidate["url"])
+    steps["apply_choice"] = "agent"  # fixture default; no real data is touched
 
     # Pre-submit gate inputs, taken from fixtures instead of data/.
     gate = {

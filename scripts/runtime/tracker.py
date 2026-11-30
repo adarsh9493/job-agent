@@ -32,6 +32,7 @@ STATUS_COLORS = {
     "Rejected": ("FFC7CE", "9C0006", False),
     "Failed": ("C00000", "FFFFFF", True),
     "Skipped": ("D9D9D9", "3F3F3F", False),
+    "Ready for manual submission": ("FFF2CC", "7F6000", False),
     "Manual Application Submission Needed": ("FFEB9C", "9C6500", False),
 }
 RESPONSES = ("Interview", "Offer", "Rejected")

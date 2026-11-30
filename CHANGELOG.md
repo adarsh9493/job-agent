@@ -1,7 +1,66 @@
 # Changelog
 
-All notable changes to this project. Maintenance sessions follow the phase plan in the
-maintenance brief; every phase records its test state here.
+All notable changes to this project. Maintenance sessions follow the phase plan in the maintenance brief; every phase records its test state here.
+
+## [Unreleased] - OpenCode orchestrator overhaul (branch `overhaul/opencode-orchestrator`)
+
+### Architecture
+
+- **Rewrote** the workflow around an OpenCode-only primary orchestrator and sub-agents: `job-search`, `tailoring`, `apply-decision`, `data`, `feedback`, `interview-prep`.
+- **Primary orchestrator** owns Start/Stop, routing, localhost UI, and the single visible browser page.
+- **Data agent is sole writer** of tracking data (state, tracker, queue, answers, events, archive). No sub-agent writes tracking data directly.
+- **Search contract:** `company,title,location,posted,url,board_type,job_id,jd_url,provenance`.
+- **Targeted JD fetch:** `scripts/scan/fetch_jd.py` only for a specific scanner candidate; no broad browser search.
+- **Per-job choice:** `Apply manually` or `Agent applies`. `profile.application_mode` is the default; per-job choice overrides and persists in `state.apply_choices`. Manual = tailor, queue, report, no form. Agent applies = guard/presubmit/two-pass review then autonomous submit. Exclusions/legal gates still fail closed.
+- **Tracker status:** added `Ready for manual submission` for deliberate manual choice; existing `Manual Application Submission Needed` remains for CAPTCHA/portal failure.
+
+### OpenCode/MCP/UI
+
+- **Kept/reinforced** native OpenCode files: `opencode.jsonc`, `.opencode/agent/*.md`, `AGENTS.md`.
+- **MCP servers:** `context7`, `filesystem`, `github`, `gmail`, `playwright`, `sequential-thinking`. Playwright only for apply path; Gmail only for narrow job verification/OTP/confirmation/rejection mail. No credentials in config/UI.
+- **Added** localhost-only `127.0.0.1` web UI with Start/Stop, prepared jobs, and per-job buttons. One-command launchers: `start-ui.cmd` (Windows), `start-ui.sh` (macOS).
+- **SETUP:** added explicit Gmail MCP auth check and troubleshooting.
+
+### Tailoring and artifacts
+
+- **Canonical JD filename:** `Job.md`.
+- **Generated documents:** resume PDF + cover letter PDF + `Job.md`.
+- **Cover letters:** full-length; no fabricated experience; no gaps paragraph.
+
+### Preserved safeguards
+
+- Scanner-only discovery; company portals only; no LinkedIn/Indeed/Glassdoor.
+- One visible browser page, reused sequentially.
+- CAPTCHA handoff; masked credentials; lock lease.
+- Tracker bootstrap, PDF publishing, checkpoint, presubmit guard, event log, queue, sweep, migration.
+- Start/stop only; no 24/7 unattended running.
+
+### Migration notes (keep/rewrite/delete/move)
+
+| Area | Action | Notes |
+|---|---|---|
+| `AGENTS.md` | **Keep contract, rewrite carefully** | Primary orchestrator contract; do not remove hard rules. Update budgets/contracts as needed by overhaul tests. |
+| `agent/` | **Keep/rewrite** | Skills/policies remain canonical; align with orchestrator/sub-agent model. |
+| `.opencode/agent/*.md` | **Add/keep** | Native sub-agent definitions; OpenCode-only. |
+| `opencode.jsonc` | **Keep/rewrite** | Native MCP/config; no credentials. |
+| `scripts/`, `tests/` | **Keep/update by dedicated changes** | This doc pass does not touch them; overhaul stabilizes baseline failures and updates budgets/contracts. |
+| `web/`, `start-ui.cmd`, `start-ui.sh` | **Add** | Localhost-only UI and launchers. |
+| `scripts/scan/fetch_jd.py` | **Add** | Targeted JD fetch for a specific scanner candidate only. |
+| `README.md`, `SETUP.md`, `PREREQUISITES.md`, `agent-block-diagram.html`, `data/PROJECT_STRUCTURE.txt` | **Rewrite** | Document new architecture, UI, MCP scope, and live-data status. |
+| `.github/`, `.claude/`, `.vscode/`, `.mcp.json`, `CLAUDE.md`, adapter sync generator | **Delete/remove from branch** | OpenCode-only branch; no Claude/Copilot/VS Code adapters or sync generator. |
+| `data/` | **Keep untouched** | Live local source of truth; gitignored; never committed. |
+
+### Validation baseline
+
+- Clean `origin/main` baseline: 84 tests with 2 pre-existing failures (AGENTS.md budget and a date-rotted lock fixture).
+- Current working tree before overhaul: 89 tests with 4 failures.
+- Overhaul stabilizes these and updates budgets/contracts.
+
+### Live data note
+
+- `data/` is source of truth and was left untouched.
+- Narrow slices showed: mode `running` with stale lease, cursor `Aurora`, a queued Nuro role, 113 tracker rows.
+- Old handoff note was stale: it reported `stopped/Motional/empty queue/Zoox manual-needed`.
 
 ## [Unreleased] - maintenance refactor (branch `refactor/harness-agnostic`)
 
