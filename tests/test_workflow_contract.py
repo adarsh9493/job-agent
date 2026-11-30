@@ -55,6 +55,7 @@ AGENT_MODES = {
 }
 
 ALLOWED_ROOT_FILES = {
+    ".gitattributes",
     ".gitignore",
     "AGENTS.md",
     "CHANGELOG.md",
