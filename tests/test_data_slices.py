@@ -17,6 +17,7 @@ for sub in ("scan", "runtime", "tailoring", "maintenance"):
     sys.path.insert(0, str(ROOT / "scripts" / sub))
 
 import answers
+import boot
 import companies
 import mail
 import queue
@@ -103,6 +104,16 @@ class StateSliceTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 saved = json.loads(state_path.read_text(encoding="utf-8"))
                 self.assertEqual(saved["current"]["step"], "form")
+
+
+class BootSliceTests(unittest.TestCase):
+    def test_boot_output_is_ascii_safe_for_windows_consoles(self):
+        payload = {"mode": "running", "current": {"step": "review → submit"}}
+        with patch.object(boot, "build", return_value=payload):
+            code, out = captured(boot.main, ["--measure"])
+        self.assertEqual(code, 0)
+        self.assertTrue(out.strip().isascii(), out)
+        self.assertEqual(json.loads(out)["current"]["step"], "review → submit")
 
 
 class AnswersSliceTests(unittest.TestCase):

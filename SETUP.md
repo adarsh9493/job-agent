@@ -64,6 +64,7 @@ Gmail MCP is required only for narrow portal verification/OTP/confirmation/rejec
 
 ### Troubleshooting
 
+- **`OAuth keys file not found. Please place gcp-oauth.keys.json in current directory or ~/.gmail-mcp`:** The server binary starts but has no Google OAuth client keys. Put your own `gcp-oauth.keys.json` in `C:\Users\<you>\.gmail-mcp` (Windows) or `~/.gmail-mcp` (macOS), then complete the one-time OAuth flow outside the repo. This is an environment setup issue, not a script failure.
 - **Auth failed / unauthorized:** Re-authenticate the Gmail MCP server in your private environment. Confirm the account is the user's existing job email. Do not paste tokens or passwords into repo files.
 - **No results but mail exists:** Check narrow query scope (sender domain, recent `since` date, subject). Broaden only within job-mail boundaries; never open/summarize unrelated mail.
 - **MCP server unavailable:** Verify Node/Python/runtime dependencies for the Gmail MCP server, then restart OpenCode. Confirm `opencode.jsonc` still declares `gmail`.

@@ -35,9 +35,6 @@ env/
 ENV/
 
 # IDE and editor
-.vscode/
-!.vscode/
-!.vscode/mcp.json
 .idea/
 *.swp
 *.swo
@@ -60,11 +57,11 @@ tmp/
 # Test and debug scripts (local development, repo root only)
 /test_*.py
 /fix_*.py
-check_*.py
-fetch_*.py
-search_*.py
-read_*.py
-convert_*.py
+/check_*.py
+/fetch_*.py
+/search_*.py
+/read_*.py
+/convert_*.py
 prompt.txt
 *.md~
 fresh*.txt

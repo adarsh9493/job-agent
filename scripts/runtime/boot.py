@@ -88,7 +88,7 @@ def build(state_payload: dict | None = None) -> dict:
 def _fit(payload: dict) -> dict:
     """Drop the least important fields until the briefing fits its byte budget."""
     def size(item):
-        return len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        return len(json.dumps(item, ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
 
     for field in ("since", "blocked", "cursor", "session", "legal_blockers"):
         if size(payload) <= BRIEF_LIMIT:
@@ -106,7 +106,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     payload = build()
-    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    # ASCII escapes keep the briefing printable on Windows cp1252 consoles and subprocess pipes.
+    text = json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
     print(text)
     return 0 if len(text.encode("utf-8")) <= BRIEF_LIMIT else 1
 
