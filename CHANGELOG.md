@@ -42,13 +42,13 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 | Area | Action | Notes |
 |---|---|---|
 | `AGENTS.md` | **Keep contract, rewrite carefully** | Primary orchestrator contract; do not remove hard rules. Update budgets/contracts as needed by overhaul tests. |
-| `agent/` | **Keep/rewrite** | Skills/policies remain canonical; align with orchestrator/sub-agent model. |
+| `agent/` | **Keep/rewrite** | Skills remain canonical; align with orchestrator/sub-agent model. |
 | `.opencode/agent/*.md` | **Add/keep** | Native sub-agent definitions; OpenCode-only. |
 | `opencode.jsonc` | **Keep/rewrite** | Native MCP/config; no credentials. |
 | `scripts/`, `tests/` | **Keep/update by dedicated changes** | This doc pass does not touch them; overhaul stabilizes baseline failures and updates budgets/contracts. |
 | `web/`, `start-ui.cmd`, `start-ui.sh` | **Add** | Localhost-only UI and launchers. |
 | `scripts/scan/fetch_jd.py` | **Add** | Targeted JD fetch for a specific scanner candidate only. |
-| `README.md`, `SETUP.md`, `PREREQUISITES.md`, `agent-block-diagram.md`, `data/PROJECT_STRUCTURE.txt` | **Rewrite** | Document new architecture, UI, MCP scope, and live-data status; architecture diagram is a GitHub-rendered Mermaid flowchart in Markdown. |
+| `README.md`, `SETUP.md`, `PREREQUISITES.md`, `agent-block-diagram.md` | **Rewrite** | Document new architecture, UI, MCP scope, and live-data status; architecture diagram is a GitHub-rendered Mermaid flowchart in Markdown. `data/PROJECT_STRUCTURE.txt` is legacy local data, not tracked, and is superseded by the diagram. |
 | `.github/`, `.claude/`, `.vscode/`, `.mcp.json`, `CLAUDE.md`, adapter sync generator | **Delete/remove from branch** | OpenCode-only branch; no Claude/Copilot/VS Code adapters or sync generator. |
 | `data/` | **Keep untouched** | Live local source of truth; gitignored; never committed. |
 

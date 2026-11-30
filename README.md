@@ -43,9 +43,9 @@ scripts/
   scan/                   fresh_scan.py, fetch_jd.py
   tailoring/              Document generation, rendering, verification, scoring
   maintenance/            Validation and maintenance helpers
-web/                      Localhost-only UI
-start-ui.cmd              Windows UI launcher
-start-ui.sh               macOS UI launcher
+web/index.html            UI page served at 127.0.0.1:8765 by scripts/ui/server.py
+start-ui.cmd              Windows launcher: starts the UI and opens the local URL
+start-ui.sh               macOS launcher: starts the UI and opens the local URL
 templates/                ATS-friendly document templates
 tests/                    Contract/unit tests and fixtures
 data/                     Local personal/generated data (gitignored, source of truth)
