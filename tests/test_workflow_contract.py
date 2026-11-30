@@ -63,7 +63,7 @@ ALLOWED_ROOT_FILES = {
     "PREREQUISITES.md",
     "README.md",
     "SETUP.md",
-    "agent-block-diagram.html",
+    "agent-block-diagram.md",
     "opencode.jsonc",
     "requirements.txt",
     "start-ui.cmd",
@@ -118,6 +118,12 @@ class LayoutTests(unittest.TestCase):
             self.assertIn(rule, rules, rule)
         lines = [line.strip() for line in rules.splitlines() if line.strip()]
         self.assertNotIn("*.txt", lines, "blanket *.txt ignores legitimate text files")
+
+    def test_agent_diagram_is_github_renderable(self):
+        diagram = read(ROOT / "agent-block-diagram.md")
+        self.assertIn("```mermaid", diagram)
+        self.assertIn("flowchart TD", diagram)
+        self.assertFalse((ROOT / "agent-block-diagram.html").exists())
 
     def test_canonical_skills_have_matching_names(self):
         skills = {

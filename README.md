@@ -51,6 +51,8 @@ Never invent facts. Tailor by reordering, emphasizing, and rewording real experi
 
 This branch is OpenCode-only on Windows and macOS. No Claude/Copilot/VS Code adapters or sync generator.
 
+Architecture: [agent-block-diagram.md](agent-block-diagram.md) renders as a Mermaid flowchart on GitHub.
+
 ## MCP servers
 
 Repo-declared MCP servers: `context7`, `filesystem`, `github`, `playwright`, `sequential-thinking`. The runtime also uses `gmail`, supplied only by your private user-level OpenCode config.
@@ -82,7 +84,7 @@ README.md                 This overview
 SETUP.md                  Install, MCP/Gmail setup, UI launch
 PREREQUISITES.md          Runtime and tool requirements
 CHANGELOG.md              Migration notes and test state
-agent-block-diagram.html  Clickable architecture/data-flow overview
+agent-block-diagram.md   GitHub-rendered Mermaid flowchart
 opencode.jsonc            OpenCode config and MCP servers
 .opencode/agent/          Sub-agent definitions (*.md)
 agent/                    Skills and tool/model policy

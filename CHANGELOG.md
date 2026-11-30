@@ -46,7 +46,7 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 | `scripts/`, `tests/` | **Keep/update by dedicated changes** | This doc pass does not touch them; overhaul stabilizes baseline failures and updates budgets/contracts. |
 | `web/`, `start-ui.cmd`, `start-ui.sh` | **Add** | Localhost-only UI and launchers. |
 | `scripts/scan/fetch_jd.py` | **Add** | Targeted JD fetch for a specific scanner candidate only. |
-| `README.md`, `SETUP.md`, `PREREQUISITES.md`, `agent-block-diagram.html`, `data/PROJECT_STRUCTURE.txt` | **Rewrite** | Document new architecture, UI, MCP scope, and live-data status. |
+| `README.md`, `SETUP.md`, `PREREQUISITES.md`, `agent-block-diagram.md`, `data/PROJECT_STRUCTURE.txt` | **Rewrite** | Document new architecture, UI, MCP scope, and live-data status; architecture diagram is a GitHub-rendered Mermaid flowchart in Markdown. |
 | `.github/`, `.claude/`, `.vscode/`, `.mcp.json`, `CLAUDE.md`, adapter sync generator | **Delete/remove from branch** | OpenCode-only branch; no Claude/Copilot/VS Code adapters or sync generator. |
 | `data/` | **Keep untouched** | Live local source of truth; gitignored; never committed. |
 
