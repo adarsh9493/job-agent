@@ -27,11 +27,9 @@ No Claude/Copilot/VS Code adapters or sync generator are required.
 
 ## MCP servers
 
-Repo `opencode.jsonc` declares: `context7`, `filesystem`, `github`, `playwright`, `sequential-thinking`. The runtime also requires `gmail`, supplied only from your private user-level OpenCode config.
+Repo `opencode.jsonc` declares: `context7`, `filesystem`, `github`, `playwright`, `sequential-thinking`. The runtime also requires `gmail`, supplied only from your private user-level OpenCode config. Server responsibilities and routing are in [agent-block-diagram.md](agent-block-diagram.md); setup details are in [SETUP.md](SETUP.md).
 
-- **Playwright** is only for the apply path.
-- **Gmail** is only for narrow job verification/OTP/confirmation/rejection mail, via a user-level IMAP/SMTP `mcp-mail-server`.
-- **No credentials in config/UI.** Mail app passwords, tokens, API secrets, and portal credentials must stay in private local configuration/vault.
+**No credentials in config/UI.** Mail app passwords, tokens, API secrets, and portal credentials must stay in private local configuration/vault.
 
 ## Required capabilities
 

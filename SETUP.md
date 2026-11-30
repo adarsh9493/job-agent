@@ -38,16 +38,7 @@ No Claude/Copilot/VS Code adapters or sync generator are used on this branch.
 
 ## 3. MCP servers and scope
 
-Repo-declared MCP servers: `context7`, `filesystem`, `github`, `playwright`, `sequential-thinking`. The fifth required server, `gmail`, is supplied by your private user-level OpenCode config so the mailbox app password never enters a tracked file. At runtime the full set is `context7`, `filesystem`, `github`, `gmail`, `playwright`, `sequential-thinking`.
-
-| Server | Scope | Notes |
-|---|---|---|
-| `context7` | General docs lookup | Use for library/API/tool docs. |
-| `filesystem` | Local file access | Respect repo/data boundaries. |
-| `github` | GitHub issues/PRs/repo data | Use through OpenCode MCP config. |
-| `gmail` | Narrow job mail only | User-level IMAP/SMTP server; verification links, OTPs, confirmations, rejections only. |
-| `playwright` | Apply path only | One visible browser page; no broad browser search. |
-| `sequential-thinking` | Structured reasoning | Optional helper for complex decisions. |
+Repo-declared MCP servers: `context7`, `filesystem`, `github`, `playwright`, `sequential-thinking`. The runtime also requires `gmail`, supplied only by your private user-level OpenCode config. Server responsibilities and routing are in [agent-block-diagram.md](agent-block-diagram.md); Gmail setup is in the next section.
 
 **No credentials in config or UI.** Do not put mail passwords, OAuth secrets, tokens, or portal credentials in `opencode.jsonc`, launcher scripts, or the web UI. The repo deliberately does not declare `gmail`; it inherits your private user-level server.
 
@@ -154,10 +145,4 @@ Do not copy another person's profile or credentials.
 
 ## 8. Operating rules
 
-- Background discovery uses `scripts/scan/fresh_scan.py` only.
-- Targeted JD fetch uses `scripts/scan/fetch_jd.py` only for a specific scanner candidate.
-- Open one visible browser page only for a specific application candidate; never broad browser search.
-- Clear cookie banners before interaction; re-check after fresh navigation.
-- Never bypass CAPTCHA. Visible CAPTCHA becomes manual handoff: `Manual Application Submission Needed`.
-- Per-job choice overrides profile default and persists in `state.apply_choices`: `Apply manually` = tailor/queue/report, no form; `Agent applies` = guard/presubmit/two-pass review then autonomous submit.
-- Work only between Start and Stop. No 24/7 unattended running.
+The binding rules are in `AGENTS.md`; the runtime flow, gates, and data ownership are in [agent-block-diagram.md](agent-block-diagram.md). During setup and operation: work only between Start and Stop, use one visible browser page for a specific candidate, keep discovery scanner-only, and never put credentials in the repo or UI.
