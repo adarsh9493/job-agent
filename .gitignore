@@ -1,5 +1,35 @@
-# Personal and generated data (never commit)
+# Personal data and generated job artifacts (never commit)
 data/
+applications/
+job-search-report-*.md
+
+# Credentials, keys, and local secrets
+secrets/
+.config/
+.gmail-mcp/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.cer
+*.der
+*.jks
+*.keystore
+gcp-oauth.keys.json
+*oauth*.json
+*credentials*.json
+*secret*.json
+*token*.json
+*credentials*.txt
+*_pass.txt
+mail_pass.txt
+email_pass.txt
+
+# Generated documents and media
 *.xlsx
 *.docx
 *.pdf
@@ -7,17 +37,14 @@ data/
 *.jpg
 *.jpeg
 *.webp
+*.gif
 *.mp4
 *.mov
-
-# Vault and credentials
-data/vault/
-*.txt
-!PREREQUISITES.md
-!README.md
-!SETUP.md
-!LICENSE
-!requirements.txt
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.bak
 
 # Python cache
 __pycache__/
@@ -28,24 +55,25 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Virtual environments
+# Virtual environments and dependencies
 .venv/
 venv/
 env/
 ENV/
+node_modules/
 
 # IDE and editor
-.vscode/
-!.vscode/
-!.vscode/mcp.json
 .idea/
+.vscode/
 *.swp
 *.swo
 *~
+*.md~
 
 # OS
 .DS_Store
 Thumbs.db
+desktop.ini
 
 # Logs
 *.log
@@ -60,13 +88,12 @@ tmp/
 # Test and debug scripts (local development, repo root only)
 /test_*.py
 /fix_*.py
-check_*.py
-fetch_*.py
-search_*.py
-read_*.py
-convert_*.py
+/check_*.py
+/fetch_*.py
+/search_*.py
+/read_*.py
+/convert_*.py
 prompt.txt
-*.md~
 fresh*.txt
 *_output.txt
 
@@ -75,5 +102,7 @@ playwright-report/
 test-results/
 .playwright-mcp/
 
-# Generated reports
-job-search-report-*.md
+# Build artifacts
+build/
+dist/
+*.egg-info/

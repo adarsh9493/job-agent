@@ -1,7 +1,73 @@
 # Changelog
 
-All notable changes to this project. Maintenance sessions follow the phase plan in the
-maintenance brief; every phase records its test state here.
+All notable changes to this project. Maintenance sessions follow the phase plan in the maintenance brief; every phase records its test state here.
+
+## [Unreleased] - OpenCode orchestrator overhaul (branch `overhaul/opencode-orchestrator`)
+
+### Architecture
+
+- **Rewrote** the workflow around an OpenCode-only primary orchestrator and sub-agents: `job-search`, `tailoring`, `apply-decision`, `data`, `feedback`, `interview-prep`.
+- **Primary orchestrator** owns Start/Stop, routing, localhost UI, and the single visible browser page.
+- **Data agent is sole writer** of tracking data (state, tracker, queue, answers, events, archive). No sub-agent writes tracking data directly.
+- **Search contract:** `company,title,location,posted,url,board_type,job_id,jd_url,provenance`.
+- **Targeted JD fetch:** `scripts/scan/fetch_jd.py` only for a specific scanner candidate; no broad browser search.
+- **Per-job choice:** `Apply manually` or `Agent applies`. `profile.application_mode` is the default; per-job choice overrides and persists in `state.apply_choices`. Manual = tailor, queue, report, no form. Agent applies = guard/presubmit/two-pass review then autonomous submit. Exclusions/legal gates still fail closed.
+- **Tracker status:** added `Ready for manual submission` for deliberate manual choice; existing `Manual Application Submission Needed` remains for CAPTCHA/portal failure.
+
+### OpenCode/MCP/UI
+
+- **Kept/reinforced** native OpenCode files: `opencode.jsonc`, `.opencode/agent/*.md`, `AGENTS.md`.
+- **MCP servers:** repo declares `context7`, `filesystem`, `github`, `playwright`, `sequential-thinking`; runtime also uses a private user-level `gmail` server. Playwright only for apply path; Gmail only for narrow job verification/OTP/confirmation/rejection mail. No credentials in config/UI.
+- **Added** localhost-only `127.0.0.1` web UI with Start/Stop, prepared jobs, and per-job buttons.
+- **Single-click UI:** consolidated the launchers into one Windows double-click file, `start-ui.cmd`, which starts the server hidden and opens the local URL. The UI is now a color-coded dashboard with Overview / Jobs / Checks / Rules tabs, KPI cards, a setup-readiness meter, session status and lock state, counters, next company, working queue, tracker snapshot, document readiness, per-job choices, and fixture-only validation/dry-run buttons. macOS starts the same server manually with `python3 scripts/ui/server.py`.
+- **Fixed Start on a fresh setup:** the UI now follows the documented start sequence — create/validate the checkpoint, seed both sweep cursor fields from the approved company list, initialize the tracker, then open the run. Failed starts release the stale lease and the dashboard shows the exact runtime error in a toast. Stop always releases the lock, including when the checkpoint was already stopped.
+- **Clearer live dashboard:** added a persistent RUN ACTIVE banner with pulsing dot, elapsed time, lock/checkpoint/current-job details, and a separate Tracker tab that groups status counts and splits responses/follow-ups into compact sections. The Model card reports the configured OpenCode default without exposing credentials and points to `/models` and `/connect` for switching to OpenCode Go.
+- **Interviews in progress:** the tracker summary now returns active interview rows (excluding ended, rejected, declined, withdrawn, cancelled, and not-a-fit statuses), and the dashboard shows them as a KPI, a dedicated Overview card, and a full Tracker-tab list with company, role, status, and applied date. Recruiter-call and scheduling hints in status/notes are listed separately as pending leads, including roles with no application logged, with the saved evidence shown and no confirmed interview invented.
+- **Session search focus:** the dashboard dropdown saves `search_focus` in the checkpoint, the briefing carries it to the job-search sub-agent, and `fresh_scan.py --focus` narrows in-scope discovery to IVI validation, test & validation, ADAS, autonomous driving, or HIL / SIL / MIL while keeping the existing validation gate. The Jobs tab is capped at 12 attention-worthy roles instead of showing every prepared folder.
+- **Gmail MCP:** dropped the failed Google remote OAuth path (no user Google OAuth client was available) and kept `gmail` out of repo config. The user-level `mcp-mail-server` uses IMAP/SMTP with an app password stored only in private config/secrets; SETUP documents setup, narrow checks, and troubleshooting.
+- **Documentation roles:** `agent-block-diagram.md` is the single visual architecture source; README links to it, SETUP/PREREQUISITES keep only setup-specific details, and `AGENTS.md` remains the binding contract.
+- **Removed unreferenced files:** `agent/TOOLS.md`, `agent/MODEL_POLICY.md`, `scripts/maintenance/MAINTAIN.md`, and the one-off `scripts/maintenance/split_tailoring.py`. Two-pass reference/import audit found no runtime, config, test, or skill references; `AGENTS.md`, skills, and OpenCode agent files remain the active contract.
+
+### Tailoring and artifacts
+
+- **Canonical JD filename:** `Job.md`.
+- **Generated documents:** resume PDF + cover letter PDF + `Job.md`.
+- **Cover letters:** full-length; no fabricated experience; no gaps paragraph.
+
+### Preserved safeguards
+
+- Scanner-only discovery; company portals only; no LinkedIn/Indeed/Glassdoor.
+- One visible browser page, reused sequentially.
+- CAPTCHA handoff; masked credentials; lock lease.
+- Tracker bootstrap, PDF publishing, checkpoint, presubmit guard, event log, queue, sweep, migration.
+- Start/stop only; no 24/7 unattended running.
+
+### Migration notes (keep/rewrite/delete/move)
+
+| Area | Action | Notes |
+|---|---|---|
+| `AGENTS.md` | **Keep contract, rewrite carefully** | Primary orchestrator contract; do not remove hard rules. Update budgets/contracts as needed by overhaul tests. |
+| `agent/` | **Keep/rewrite** | Skills remain canonical; align with orchestrator/sub-agent model. |
+| `.opencode/agent/*.md` | **Add/keep** | Native sub-agent definitions; OpenCode-only. |
+| `opencode.jsonc` | **Keep/rewrite** | Native MCP/config; no credentials. |
+| `scripts/`, `tests/` | **Keep/update by dedicated changes** | This doc pass does not touch them; overhaul stabilizes baseline failures and updates budgets/contracts. |
+| `web/`, `start-ui.cmd` | **Add** | Localhost-only UI and one double-click launcher. |
+| `scripts/scan/fetch_jd.py` | **Add** | Targeted JD fetch for a specific scanner candidate only. |
+| `README.md`, `SETUP.md`, `PREREQUISITES.md`, `agent-block-diagram.md` | **Rewrite** | Document new architecture, UI, MCP scope, and live-data status; architecture diagram is a GitHub-rendered Mermaid flowchart in Markdown. `data/PROJECT_STRUCTURE.txt` is legacy local data, not tracked, and is superseded by the diagram. |
+| `.github/`, `.claude/`, `.vscode/`, `.mcp.json`, `CLAUDE.md`, adapter sync generator | **Delete/remove from branch** | OpenCode-only branch; no Claude/Copilot/VS Code adapters or sync generator. |
+| `data/` | **Keep untouched** | Live local source of truth; gitignored; never committed. |
+
+### Validation baseline
+
+- Clean `origin/main` baseline: 84 tests with 2 pre-existing failures (AGENTS.md budget and a date-rotted lock fixture).
+- Current working tree before overhaul: 89 tests with 4 failures.
+- Overhaul stabilizes these and updates budgets/contracts.
+
+### Live data note
+
+- `data/` is source of truth and was left untouched.
+- Narrow slices showed: mode `running` with stale lease, cursor `Aurora`, a queued Nuro role, 113 tracker rows.
+- Old handoff note was stale: it reported `stopped/Motional/empty queue/Zoox manual-needed`.
 
 ## [Unreleased] - maintenance refactor (branch `refactor/harness-agnostic`)
 
@@ -12,8 +78,7 @@ maintenance brief; every phase records its test state here.
 - Data backup: `data/backups/pre-refactor-2026-10-31.zip` (13.6 MB, 207 entries).
   Regenerable Chrome profile caches under `data/vault/` are excluded; `credentials.txt`,
   all JSON, tracker, applications and portal notes are included. Nothing deleted.
-- Real Python 3.12.10 installed (`C:\Users\adars\AppData\Local\Programs\Python\Python312`),
-  `.venv` created, Playwright Chromium installed.
+- Python 3.12.10 installed locally, `.venv` created, Playwright Chromium installed.
 - `requirements.txt` added with exact pins: `playwright==1.64.1`, `openpyxl==3.1.5`,
   `pypdf==6.21.4`.
 - `@playwright/mcp` pinned from `@latest` to `0.0.84` in `.vscode/mcp.json`.
@@ -142,3 +207,19 @@ payload: **56,947 bytes** (~14.2k tokens) across `AGENTS.md` + 8 `SKILL.md` file
 - Tests: **84/84 pass**; all `validate_all.py` gates green. Context before -> after: session start
   **6,873 -> 6,878 B**, skill text **29,864 -> 30,059 B**, worst phase **10,480 -> 10,557 B**;
   `AGENTS.md` is **5,108 B** (budget 5,120 B), with no file over budget.
+
+### Interview-prep skill (2026-11-06)
+
+- Added `interview-prep` (user directive 2026-11-06): when the user says they have an interview,
+  screening, phone screen, or recruiter call, build a per-job study pack as a PDF in that job's
+  folder — introduction script, 30-second version, facts at hand, delivery notes, prepared answers,
+  technical drill-down, STAR stories, questions to ask. Structure lives in
+  `reference/pack-template.md`; the pack reads only the job folder and master resume, never invents
+  facts, and records `Interview` plus the file path in the tracker. First use: the Lucid
+  ADAS/AD Simulation Engineer – Tools screening (2 pages, `..._Screening_Introduction.pdf`).
+- Fitted `AGENTS.md` back under budget without dropping a rule: tightened the canonical-source
+  paragraph and shortened the tenure parenthetical to `via Actalent` (**5,113 B**, budget 5,120 B).
+- Fixed a date-rotted test: `test_briefing_reports_a_held_lock` hardcoded a 2026-10-31 lease, so the
+  12-hour lease looked expired and the assertion failed from 2026-11-01 onward. The fixture now
+  stamps the current time. Tests: **84/84 pass**; session start **7,154 B**, worst phase
+  **10,562 B**, no file over budget.

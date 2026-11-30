@@ -25,6 +25,8 @@ SESSION_COUNTERS = (
     "skipped",
     "submitted",
 )
+APPLY_CHOICES = ("manual", "agent")
+SEARCH_FOCI = ("all", "ivi", "test", "adas", "autonomy", "hil")
 
 
 def _is_nonnegative_integer(value):
@@ -54,6 +56,14 @@ def validate_state(state, expected_mode=None):
     if not isinstance(state.get("current"), dict):
         errors.append("current must be an object")
 
+    choices = state.get("apply_choices", {})
+    if not isinstance(choices, dict):
+        errors.append("apply_choices must be an object")
+    else:
+        for job_key, choice in choices.items():
+            if not isinstance(job_key, str) or choice not in APPLY_CHOICES:
+                errors.append(f"apply_choices.{job_key} must be 'manual' or 'agent'")
+
     cursor = state.get("search_cursor")
     if not isinstance(cursor, dict):
         errors.append("search_cursor must be an object")
@@ -81,6 +91,10 @@ def validate_state(state, expected_mode=None):
                 errors.append("an empty cursor requires search_cursor.index to be zero")
             elif mode == "running" and not company:
                 errors.append("a running checkpoint requires an initialized company cursor")
+
+    focus = state.get("search_focus")
+    if focus is not None and focus not in SEARCH_FOCI:
+        errors.append(f"search_focus must be one of {', '.join(SEARCH_FOCI)}")
 
     if not _is_nonnegative_integer(state.get("applications_this_session")):
         errors.append("applications_this_session must be a non-negative integer")
@@ -366,6 +380,7 @@ def initialize_state(path):
         "applications_this_session": 0,
         "current": {},
         "queue": [],
+        "apply_choices": {},
         "search_cursor": {"tier": "approved", "index": 0, "company": ""},
         "sweep": {"cursor": ""},
         "session_stats": {key: 0 for key in SESSION_COUNTERS},

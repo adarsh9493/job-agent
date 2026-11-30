@@ -45,6 +45,7 @@ def hot_payload(state: dict) -> dict:
         ],
         "queue_len": len(queue),
         "cursor": (state.get("sweep") or {}).get("cursor"),
+        "focus": state.get("search_focus") or "all",
         "interview_blocked": blocked,
         "needs_user": len(state.get("needs_user") or []),
     }

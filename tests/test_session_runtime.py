@@ -101,7 +101,8 @@ class BriefingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             state_path = write_state(Path(temp_dir) / "state.json")
             lock = Path(temp_dir) / "run.lock"
-            lock.write_text(json.dumps({"pid": os.getpid(), "since": "2026-10-31T08:00:00-04:00"}),
+            since = datetime.now().astimezone().isoformat(timespec="seconds")
+            lock.write_text(json.dumps({"pid": os.getpid(), "since": since}),
                             encoding="utf-8")
             with patch.object(boot, "STATE_PATH", state_path), \
                     patch.object(boot, "LOCK", lock), \

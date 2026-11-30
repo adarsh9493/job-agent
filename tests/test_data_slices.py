@@ -17,6 +17,7 @@ for sub in ("scan", "runtime", "tailoring", "maintenance"):
     sys.path.insert(0, str(ROOT / "scripts" / sub))
 
 import answers
+import boot
 import companies
 import mail
 import queue
@@ -105,6 +106,16 @@ class StateSliceTests(unittest.TestCase):
                 self.assertEqual(saved["current"]["step"], "form")
 
 
+class BootSliceTests(unittest.TestCase):
+    def test_boot_output_is_ascii_safe_for_windows_consoles(self):
+        payload = {"mode": "running", "current": {"step": "review → submit"}}
+        with patch.object(boot, "build", return_value=payload):
+            code, out = captured(boot.main, ["--measure"])
+        self.assertEqual(code, 0)
+        self.assertTrue(out.strip().isascii(), out)
+        self.assertEqual(json.loads(out)["current"]["step"], "review → submit")
+
+
 class AnswersSliceTests(unittest.TestCase):
     def test_add_then_find_returns_the_recorded_answer(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -166,6 +177,60 @@ class TrackerSliceTests(unittest.TestCase):
             self.assertEqual(summary["total"], 1)
             self.assertEqual(summary["by_status"], {"Interview": 1})
             self.assertEqual(summary["responses"][0]["status"], "Interview")
+            self.assertEqual(
+                [row["company"] for row in summary["interviews_active"]],
+                ["Lucid Motors"],
+            )
+
+            tracker.add("Wayve", "Closed interview", path=path,
+                        status="Interview ended - not a fit (user)")
+            tracker.add("Apptronik", "Next round", path=path,
+                        status="Interview scheduled")
+            active = tracker.summary(path=path)["interviews_active"]
+            self.assertEqual(
+                {row["company"] for row in active}, {"Lucid Motors", "Apptronik"}
+            )
+            self.assertTrue(all("Wayve" != row["company"] for row in active))
+            self.assertTrue(all(row["status"].startswith("Interview") for row in active))
+
+    def test_pending_interview_leads_come_from_status_or_notes(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = self.workbook(Path(temp_dir) / "applications.xlsx")
+
+            tracker.add("General Motors", "Senior HIL Core Engineer", path=path,
+                        status="application received, GM Eve may schedule recruiter call")
+            tracker.add("Referral Co", "ADAS Validation Engineer", path=path,
+                        status="Referral inbound", notes="Recruiter call availability request")
+            tracker.add("Interview Co", "Verification Engineer", path=path,
+                        status="Interview invite - availability request")
+            tracker.add("Closed Co", "Test Engineer", path=path,
+                        status="Recruiter call cancelled")
+            tracker.add("Applied Co", "Test Engineer", path=path,
+                        status="Applied", date="2026-10-20")
+
+            summary = tracker.summary(path=path)
+            pending = {row["company"]: row for row in summary["interviews_pending"]}
+            self.assertEqual(
+                set(pending),
+                {"General Motors", "Referral Co", "Interview Co"},
+            )
+            self.assertFalse(pending["General Motors"]["not_applied"])
+            self.assertTrue(pending["Referral Co"]["not_applied"])
+            self.assertIn("may schedule recruiter call", pending["General Motors"]["evidence"].lower())
+            self.assertIn("availability", pending["Referral Co"]["evidence"].lower())
+            self.assertTrue(
+                all(row["company"] != "Interview Co"
+                    for row in summary["interviews_active"])
+            )
+            self.assertTrue(
+                all(row["company"] != "Closed Co"
+                    for row in summary["interviews_pending"])
+            )
+
+            reasons = {row["company"]: row["reason"] for row in summary["job_status"]}
+            self.assertEqual(reasons["General Motors"], "positive")
+            self.assertEqual(reasons["Applied Co"], "pending")
+            self.assertEqual(reasons["Closed Co"], "closed")
 
     def test_init_creates_the_required_tracker_and_is_non_overwriting(self):
         with tempfile.TemporaryDirectory() as temp_dir:

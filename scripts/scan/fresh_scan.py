@@ -6,6 +6,7 @@ job description and company evidence before a role is queued.
 Usage:
     python skills/job-search/scripts/fresh_scan.py --company motional
     python skills/job-search/scripts/fresh_scan.py --company motional --verbose
+    python skills/job-search/scripts/fresh_scan.py --company motional --focus ivi
     python skills/job-search/scripts/fresh_scan.py --probe
 """
 from __future__ import annotations
@@ -131,8 +132,28 @@ BOARD_FIXES: dict[str, list[dict]] = {
 # ---- title filters -------------------------------------------------------
 # Candidate-title filter only; the full JD determines ADAS/AD scope.
 TESTER = re.compile(
-    r"\b(test|testing|validation|verif|integration|hils?|sils?|mils?|"
+    r"\b(test|testing|validation|verif\w*|integration|hils?|sils?|mils?|"
     r"simulation|sensor validation|test automation|reliability\s+(test|validation))\b", re.I)
+
+# Session-selected search focus. Every option stays inside the existing tester/validation
+# gate; it narrows the in-scope pool instead of widening it to unrelated engineering roles.
+ROLE_FOCI = ("all", "ivi", "test", "adas", "autonomy", "hil")
+FOCUS_PATTERNS = {
+    "all": None,
+    "ivi": re.compile(
+        r"(\bivi\b|in.?vehicle infotainment|infotainment|\bhmi\b|"
+        r"human machine interface|cockpit|digital cluster|instrument cluster)", re.I),
+    "test": TESTER,
+    "adas": re.compile(
+        r"(\badas\b|advanced driver assist\w*|driver assist\w*|"
+        r"collision avoidance|lane keep|adaptive cruise)", re.I),
+    "autonomy": re.compile(
+        r"(\bautonom\w*|self.?driv\w*|\bav\b|robotaxi|driverless|"
+        r"autonomous vehicle)", re.I),
+    "hil": re.compile(
+        r"(\bhils?\b|hardware.?in.?the.?loop|\bsils?\b|software.?in.?the.?loop|"
+        r"\bmils?\b|model.?in.?the.?loop)", re.I),
+}
 
 # Exclude all development/design/manufacturing/process/quality/supplier/calibration/controls/hardware roles
 # Also exclude operator, technician, student, co-op, intern, contract roles
@@ -420,7 +441,9 @@ def fetch_board(spec: dict) -> list[dict] | None:
     return None
 
 
-def in_scope(title: str) -> str | None:
+def in_scope(title: str, focus: str = "all") -> str | None:
+    if focus not in FOCUS_PATTERNS:
+        return "invalid-focus"
     if not TESTER.search(title):
         return "no-tester-keyword"
     if MGR_OUT.search(title):
@@ -432,6 +455,9 @@ def in_scope(title: str) -> str | None:
     # Only allow titles where PRIMARY role is explicitly test/validation/verification/HIL/SIL/MIL
     if DEV_OUT.search(title):
         return "dev"
+    pattern = FOCUS_PATTERNS[focus]
+    if pattern is not None and not pattern.search(title):
+        return f"focus:{focus}"
     return None
 
 
@@ -439,6 +465,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--max-days", type=int, default=7)
     ap.add_argument("--company", choices=sorted(BOARDS), help="scan one approved company board")
+    ap.add_argument("--focus", choices=ROLE_FOCI, default="all",
+                    help="session search focus (default: all in-scope roles)")
     ap.add_argument("--probe", action="store_true", help="only report reachable boards")
     ap.add_argument("--verbose", action="store_true", help="show filtered-out fresh roles too")
     args = ap.parse_args()
@@ -449,7 +477,7 @@ def main() -> int:
     today = date.today()
     cutoff = today - timedelta(days=args.max_days)
     keys = [args.company] if args.company else list(BOARDS)
-    print(f"fresh_scan — {today} (<= {args.max_days}d, US, tester-only)\n")
+    print(f"fresh_scan — {today} (<= {args.max_days}d, US, focus={args.focus})\n")
     for k in keys:
         specs = BOARDS.get(k, []) + BOARD_FIXES.get(k, [])
         if not specs:
@@ -480,7 +508,7 @@ def main() -> int:
             if NON_US.search(loc):
                 reason = "non-US"
             else:
-                reason = in_scope(j["title"])
+                reason = in_scope(j["title"], args.focus)
             if reason and not args.verbose:
                 continue
             flag = "CANDIDATE" if reason is None else f"out({reason})"

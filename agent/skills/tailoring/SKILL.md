@@ -1,81 +1,57 @@
 ﻿---
 name: tailoring
-description: Use when preparing application documents for a specific job. Create an ATS-friendly tailored resume and one-page cover letter from the master resume using only real experience.
+description: Use when preparing application documents for a specific job. Build a truthful ATS-friendly resume and a full-length cover letter from the master resume.
 ---
 
 # Tailoring
 
-**Goal:** produce a tailored, ATS-friendly resume and a specific cover letter for one job.
+OpenCode is the only harness; the orchestrator is the primary agent. This step runs in the `tailoring` sub-agent for every prepared job, whichever apply choice follows. The orchestrator supplies the job; `data` records the score and status. Never invent facts: reorder, emphasize, and reword real experience only.
 
 ## Inputs
 
-- `data/master/` — master resume (the **only** source of truth) and master cover letter.
-- The job description (`job-description.md`) and `data/profile/profile.json`.
-- `templates/resume.html`, `templates/cover-letter.html`.
-- Optional shortcut: shared content in `data/profile/tailoring-base.json` plus the job's own
-  `<job folder>/tailoring.json`; render with `python scripts/tailoring/gen.py <job folder>` or
-  `build_all.py`. A fresh setup may not have these files — that never blocks the manual workflow.
+- `data/master/` — master resume (**the only source of truth**) and master cover letter.
+- `<job folder>/Job.md` — canonical JD filename. `job-description.md` is a legacy migration alias only: read it if present, never produce it.
+- `data/profile/profile.json`, `templates/resume.html`, `templates/cover-letter.html`.
+- Optional `data/profile/tailoring-base.json` + `<job folder>/tailoring.json`; `python scripts/tailoring/gen.py <job folder>` or `build_all.py`. Missing local configs never block.
 
 ## Steps
 
-1. Extract keywords, required skills, and responsibilities from the JD.
-2. Build the resume from the template: reorder sections, emphasize matching experience, mirror the
-   JD's real keywords. **Never add experience or skills that are not in the master resume.**
-3. Write a specific cover letter (**under one page**) in the user's chosen tone, addressing the role
-   and company.
-4. Write the HTML in the system temp directory, convert to PDF, then **delete the HTML and any
-   intermediates**.
-5. Save the PDFs into the job folder using the naming convention in
-   `application-fill/reference/documents.md`.
+1. Extract keywords, required skills, and responsibilities from `Job.md`.
+2. Build the ATS-friendly resume from the template: reorder sections, emphasize matching experience, mirror the JD's real keywords. Never add experience, skills, or tenure absent from the master.
+3. Write a specific cover letter **full length as needed** (not capped at one page) in the user's chosen tone, addressed to the role and company. Real experience only; **no "gaps" or "I don't have this experience" paragraph**, and no assumptions about what the user has not done — silence in the master is not evidence of absence. Note a missing skill in the tracker through `data`, not in the letter.
+4. Write HTML to a system temp path, convert to PDF, then **delete the HTML and all intermediates** after verification passes.
+5. Save the PDFs in the job folder using `application-fill/reference/documents.md` naming. The **only generated documents** are the resume PDF, cover letter PDF, and `Job.md`; `tailoring.json`, `review.json`, and screenshots are operational evidence and may also exist.
+6. Only tailor roles that passed the strict automotive ADAS/AD validation check in `job-search`. A match score never overrides role scope or eligibility.
 
-Only tailor roles that already passed the strict automotive ADAS/AD validation check in
-`job-search`. The match score does not override role scope or eligibility.
+## Resume shape (mandatory)
 
-## Resume shape (mandatory — user directive 2026-10-13)
-
-Length: **2 pages is the target; 3 pages allowed.** Never cut real, relevant content to fit one.
+**2 pages is the target; 3 pages allowed.** Never cut real, relevant content to fit one.
 
 1. **Header** — name, phone, email, location, LinkedIn.
-2. **Professional Summary** — 4-6 lines, rewritten per JD. Lead with the role's exact domain.
-3. **Core Skills** — 5-7 grouped lines. **Reorder groups so the JD's most-wanted skills come first.**
+2. **Professional Summary** — 4–6 lines, rewritten per JD, leading with the role's exact domain.
+3. **Core Skills** — 5–7 grouped lines; put the JD's most-wanted skills first.
 4. **Key Projects & Programs** — every project/program from the master, scannable at a glance.
-5. **Professional Experience** — each role lists its **projects as labelled sub-blocks** (project
-   name + dates + its own bullets). Never bury project names in a run-on company line.
-6. **Education** — CSU Fullerton (2017) + JNTU (2014) only. **Never Trine University.**
-7. **Additional** — only if there is real content (certifications, tools). Omit if empty.
+5. **Professional Experience** — each role lists its projects as labelled sub-blocks (name + dates + own bullets); never bury project names in a run-on company line.
+6. **Education** — CSU Fullerton (2017) + JNTU (2014) only; never Trine University.
+7. **Additional** — only with real content; omit if empty.
 
-Project presentation and ATS rules: `reference/resume-structure.md`.
+Project and ATS detail: `reference/resume-structure.md`. Tenure stays truthful: 9+ years total (Apr 2017 → present), Ford Feb 2021 → present (~5.5 years via Actalent).
 
-## Match score (no floor — user directive 2026-10-14)
+## Match score (no floor)
 
 Score with `scripts/tailoring/match_score.py` **after rendering, before uploading**:
 
 ```
-python scripts/tailoring/match_score.py --jd <job folder>/job-description.md --resume <job folder>/<First>_<Last>_Resume.pdf
+python scripts/tailoring/match_score.py --jd <job folder>/Job.md --resume <job folder>/<First>_<Last>_Resume.pdf
 ```
 
-1. **Target ≥70%.** Under 70%, do another pass — the `JD terms not in the resume:` line is the
-   to-do list. Work in every listed term the **master genuinely supports** (mirror the JD's exact
-   wording, attach it to the right project bullet or Core Skills group), put the JD's most-wanted
-   skills first, reorder projects by relevance, re-render, re-score. Up to **3 passes**.
-2. **Any score → apply anyway** (user directive 2026-10-14: *"no floor at all — apply to everything
-   eligible"*). If still under 70% after the passes, state the honest gap in the cover letter and
-   the application notes, and apply.
-3. **Nothing is ever skipped for a low score.** Skip only for ineligibility, a manager title, a
-   duplicate, or an out-of-scope company or role under `AGENTS.md`.
-4. Write the final score into the tracker `Match %` column (L).
-
-**Never invent experience, tools or tenure to move the number** — `AGENTS.md` rule 3 is absolute.
+Target ≥70%: up to **3 passes**, using `JD terms not in the resume:` as the to-do list (only terms the master genuinely supports), reorder skills/projects, re-render, re-score. **Any score → apply anyway; no floor.** Never skip for a low score; skip only for ineligibility, manager title, duplicate, or out-of-scope company/role. Report the final score to `data` for tracker column L (`Match %`).
 
 ## Quality checks (mandatory)
 
-- Verify both PDFs with `scripts/tailoring/verify_pdf.py` before uploading: resume ≥ 200 extracted
-  characters, cover letter ≥ 100, both contain the profile's legal name, no unresolved `{{...}}`.
-- If verification fails, **do not apply**: regenerate the HTML from real profile/master data,
-  re-render, re-verify.
-- Delete HTML/intermediates only after verification passes.
+- Verify both PDFs with `scripts/tailoring/verify_pdf.py` before uploading: resume ≥ 200 extracted characters, cover letter ≥ 100, both contain the legal name, no `{{...}}`.
+- On failure, do not apply: regenerate from real data, re-render, re-verify. Delete HTML only after verification passes.
 
 ## Outputs
 
-- Tailored resume PDF and cover letter PDF in the job folder.
-- The final match score (printed by `match_score.py`), carried into the tracker.
+- Resume PDF, cover letter PDF, and `Job.md` in the job folder; final match score reported to `data`.

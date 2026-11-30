@@ -26,7 +26,31 @@ if str(SCAN_DIR) not in sys.path:
 from fresh_scan import MGR_OUT
 
 LEGAL_BLOCKERS = DATA / "profile" / "legal-blockers.json"
+PROFILE = DATA / "profile" / "profile.json"
 LOCK = DATA / "state" / "run.lock"
+
+
+def _excluded(company: str) -> dict | None:
+    """Return the exclusion record when the company must never be auto-applied to.
+
+    Company names carry suffixes ("Ford Motor Company (current employer)"), so compare the
+    leading name token-wise via norm() on both the full string and its pre-parenthesis part.
+    """
+    payload = read_json(PROFILE, default={}) or {}
+    exclusions = payload.get("exclusions") if isinstance(payload, dict) else None
+    if not isinstance(exclusions, dict):
+        return None
+    candidates = []
+    for key in ("companies", "manual_apply_companies"):
+        value = exclusions.get(key)
+        if isinstance(value, list):
+            candidates.extend(str(item) for item in value if item)
+    target = norm(company)
+    for name in candidates:
+        head = name.split("(")[0]
+        if norm(name) == target or norm(head) == target:
+            return {"company": name, "reason": exclusions.get("manual_apply_note")}
+    return None
 
 
 def _legal_blocker(company: str, job_id=None, title=None):
@@ -84,6 +108,13 @@ def evaluate(company: str, title=None, job_id=None, url=None, folder=None,
     if not found:
         return {"ok": False, "check": "company",
                 "reason": f"{company} is not on the approved company list"}
+
+    excluded = _excluded(found.get("name") or company) or _excluded(company)
+    if excluded:
+        reason = "company is excluded from auto-apply"
+        if excluded.get("reason"):
+            reason = f"{reason}: {str(excluded['reason'])[:160]}"
+        return {"ok": False, "check": "excluded", "reason": reason}
 
     if title and MGR_OUT.search(title):
         return {"ok": False, "check": "title",
