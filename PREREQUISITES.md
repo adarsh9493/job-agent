@@ -27,11 +27,11 @@ No Claude/Copilot/VS Code adapters or sync generator are required.
 
 ## MCP servers
 
-`opencode.jsonc` must declare: `context7`, `filesystem`, `github`, `gmail`, `playwright`, `sequential-thinking`.
+Repo `opencode.jsonc` declares: `context7`, `filesystem`, `github`, `playwright`, `sequential-thinking`. The runtime also requires `gmail`, supplied only from your private user-level OpenCode config.
 
 - **Playwright** is only for the apply path.
-- **Gmail** is only for narrow job verification/OTP/confirmation/rejection mail.
-- **No credentials in config/UI.** OAuth tokens, passwords, API secrets, and portal credentials must stay in private local configuration/vault.
+- **Gmail** is only for narrow job verification/OTP/confirmation/rejection mail, via a user-level IMAP/SMTP `mcp-mail-server`.
+- **No credentials in config/UI.** Mail app passwords, tokens, API secrets, and portal credentials must stay in private local configuration/vault.
 
 ## Required capabilities
 
@@ -52,13 +52,13 @@ Install dependencies as described in [SETUP.md](SETUP.md), then run:
 ./.venv/bin/python scripts/maintenance/validate_all.py
 ```
 
-This is an offline gate. It does not verify Gmail MCP authentication, Playwright-authenticated portal sessions, CAPTCHA handling, or live submission.
+This is an offline gate. It does not verify Gmail user-level mail access, Playwright-authenticated portal sessions, CAPTCHA handling, or live submission.
 
-## Gmail MCP auth check
+## Gmail MCP mail check
 
 Before a run that may need OTP/verification mail:
 
-1. Confirm `gmail` is configured as the remote Google endpoint in `opencode.jsonc` and `opencode mcp list` reports it connected or `needs authentication`.
-2. Confirm `GMAIL_MCP_CLIENT_ID` and `GMAIL_MCP_CLIENT_SECRET` are set in the user environment, then run `opencode mcp auth gmail` with the user's existing job email.
-3. Run a narrow sender-domain + recent-date test query.
+1. Confirm the repo `opencode.jsonc` has no `gmail` entry and `opencode mcp list` reports `gmail connected` from your user-level config.
+2. Confirm the user-level `mcp-mail-server` points to the existing job mailbox and its app password is available only in private config/secrets.
+3. Run a narrow sender-domain + recent-date test query, or `python scripts/runtime/mail_read.py --domain <portal-domain> --since <YYYY-MM-DD>`.
 4. Proceed only on success. If it fails, troubleshoot per [SETUP.md](SETUP.md) and do not place credentials in repo files.

@@ -12,7 +12,7 @@ Canonical rules stay in `AGENTS.md` and `agent/skills/`. This file maps capabili
 
 ## MCP servers
 
-`opencode.jsonc` declares `context7`, `filesystem`, `github`, `gmail`, `playwright`, and `sequential-thinking`. Secrets come from environment/vault, never from config or the UI. Server commands are pinned; PREREQUISITES covers Windows/macOS setup and Gmail auth verification.
+`opencode.jsonc` declares `context7`, `filesystem`, `github`, `playwright`, and `sequential-thinking`; `gmail` comes from the user's private OpenCode config so its app password stays out of tracked files. Secrets come from environment/vault, never from repo config or the UI. Server commands are pinned; PREREQUISITES covers Windows/macOS setup and the Gmail mail check.
 
 ## Missing capability
 

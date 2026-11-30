@@ -53,11 +53,11 @@ This branch is OpenCode-only on Windows and macOS. No Claude/Copilot/VS Code ada
 
 ## MCP servers
 
-Configured MCP servers: `context7`, `filesystem`, `github`, `gmail`, `playwright`, `sequential-thinking`.
+Repo-declared MCP servers: `context7`, `filesystem`, `github`, `playwright`, `sequential-thinking`. The runtime also uses `gmail`, supplied only by your private user-level OpenCode config.
 
 - **Playwright:** only for the apply path.
-- **Gmail:** Google's official remote MCP endpoint, only for narrow job verification/OTP/confirmation/rejection mail. Authorize with `opencode mcp auth gmail` using user-level `GMAIL_MCP_CLIENT_ID` / `GMAIL_MCP_CLIENT_SECRET`.
-- **Credentials:** never stored in config or UI; this repo keeps only env placeholders. Gmail auth is checked explicitly during setup; see [SETUP.md](SETUP.md).
+- **Gmail:** user-level IMAP/SMTP `mcp-mail-server`, only for narrow job verification/OTP/confirmation/rejection mail. The repo deliberately has no `gmail` entry so the app password stays out of tracked files.
+- **Credentials:** never stored in repo config or UI. Gmail access is checked explicitly during setup; see [SETUP.md](SETUP.md).
 
 ## Preserved safeguards
 
@@ -79,7 +79,7 @@ Configured MCP servers: `context7`, `filesystem`, `github`, `gmail`, `playwright
 ```text
 AGENTS.md                 Primary orchestrator contract
 README.md                 This overview
-SETUP.md                  Install, MCP/Gmail auth, UI launch
+SETUP.md                  Install, MCP/Gmail setup, UI launch
 PREREQUISITES.md          Runtime and tool requirements
 CHANGELOG.md              Migration notes and test state
 agent-block-diagram.html  Clickable architecture/data-flow overview
@@ -103,4 +103,4 @@ data/                     Local personal/generated data (gitignored, source of t
 
 - `data/` is the live source of truth and is left untouched by this overhaul. Narrow slices showed mode `running` with a stale lease, cursor `Aurora`, a queued Nuro role, and 113 tracker rows. An older handoff note (`stopped/Motional/empty queue/Zoox manual-needed`) was stale.
 - Use the `start` flow / local UI as the supported workflow; Python scripts are helpers, not a standalone runner.
-- For setup and Gmail MCP auth troubleshooting, see [SETUP.md](SETUP.md). For prerequisites, see [PREREQUISITES.md](PREREQUISITES.md). For migration details, see [CHANGELOG.md](CHANGELOG.md).
+- For setup and Gmail MCP troubleshooting, see [SETUP.md](SETUP.md). For prerequisites, see [PREREQUISITES.md](PREREQUISITES.md). For migration details, see [CHANGELOG.md](CHANGELOG.md).

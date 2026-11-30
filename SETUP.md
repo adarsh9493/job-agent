@@ -38,52 +38,74 @@ No Claude/Copilot/VS Code adapters or sync generator are used on this branch.
 
 ## 3. MCP servers and scope
 
-Configured MCP servers: `context7`, `filesystem`, `github`, `gmail`, `playwright`, `sequential-thinking`.
+Repo-declared MCP servers: `context7`, `filesystem`, `github`, `playwright`, `sequential-thinking`. The fifth required server, `gmail`, is supplied by your private user-level OpenCode config so the mailbox app password never enters a tracked file. At runtime the full set is `context7`, `filesystem`, `github`, `gmail`, `playwright`, `sequential-thinking`.
 
 | Server | Scope | Notes |
 |---|---|---|
 | `context7` | General docs lookup | Use for library/API/tool docs. |
 | `filesystem` | Local file access | Respect repo/data boundaries. |
 | `github` | GitHub issues/PRs/repo data | Use through OpenCode MCP config. |
-| `gmail` | Narrow job mail only | Verification links, OTPs, confirmations, rejections only. |
+| `gmail` | Narrow job mail only | User-level IMAP/SMTP server; verification links, OTPs, confirmations, rejections only. |
 | `playwright` | Apply path only | One visible browser page; no broad browser search. |
 | `sequential-thinking` | Structured reasoning | Optional helper for complex decisions. |
 
-**No credentials in config or UI.** Do not put mail passwords, OAuth secrets, tokens, or portal credentials in `opencode.jsonc`, launcher scripts, or the web UI.
+**No credentials in config or UI.** Do not put mail passwords, OAuth secrets, tokens, or portal credentials in `opencode.jsonc`, launcher scripts, or the web UI. The repo deliberately does not declare `gmail`; it inherits your private user-level server.
 
-## 4. Explicit Gmail MCP auth check and troubleshooting
+## 4. Explicit Gmail MCP setup, check, and troubleshooting
 
-Gmail MCP is required only for narrow portal verification/OTP/confirmation/rejection checks. This repo uses Google's official remote Gmail MCP endpoint (`https://gmailmcp.googleapis.com/mcp/v1`). Google does **not** support dynamic client registration, so the OAuth client ID and secret must be supplied as user-level environment variables; no credentials live in the repo.
+Gmail MCP is required only for narrow portal verification/OTP/confirmation/rejection checks. The supported setup is a user-level `mcp-mail-server` connected to the user's existing job mailbox over IMAP/SMTP with an app password. The offline fallback `scripts/runtime/mail_read.py` reads the same app password from `EMAIL_PASS` or `~/.config/opencode/secrets/email_pass.txt` (`mail_pass.txt` is also accepted). Nothing mail-related is stored in this repo.
 
-### One-time Google OAuth client setup
+### One-time user-level mail server setup
 
-1. In Google Cloud, enable the **Gmail API** and **Gmail MCP API** (`gmailmcp.googleapis.com`).
-2. Create an OAuth 2.0 client with **Use this client for an AI-powered agent** enabled. Add the redirect URI `http://127.0.0.1:19876/callback`.
-3. Set these outside the repo (user environment, shell profile, or secret manager):
-   - `GMAIL_MCP_CLIENT_ID`
-   - `GMAIL_MCP_CLIENT_SECRET`
-4. Run `opencode mcp auth gmail` and approve access with the user's existing job email. The token is stored by OpenCode outside the repo.
+1. Enable IMAP/SMTP on the job mailbox and create an app password.
+2. Install the mail MCP package outside the repo: `npm install -g mcp-mail-server`.
+3. Add a `gmail` server to your user OpenCode config (`~/.config/opencode/opencode.jsonc` or platform equivalent). Keep the real app password only there or in the private secrets file, never in this repo:
 
-The repo config reads only `{env:GMAIL_MCP_CLIENT_ID}` and `{env:GMAIL_MCP_CLIENT_SECRET}` placeholders and requests the least-privilege `gmail.readonly` scope.
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "gmail": {
+        "type": "local",
+        "command": ["npx", "-y", "mcp-mail-server"],
+        "environment": {
+          "IMAP_HOST": "imap.gmail.com",
+          "IMAP_PORT": "993",
+          "IMAP_SECURE": "true",
+          "SMTP_HOST": "smtp.gmail.com",
+          "SMTP_PORT": "465",
+          "SMTP_SECURE": "true",
+          "EMAIL_USER": "your-job-mailbox@example.com",
+          "EMAIL_ADDRESS": "your-job-mailbox@example.com",
+          "EMAIL_PASS": "{env:JOB_MAIL_APP_PASSWORD}",
+          "MAIL_MAX_SEARCH_CANDIDATES": "50"
+        }
+      }
+    }
+  }
+}
+```
 
-### Auth check (before first run)
+4. Restart OpenCode so the user-level config is loaded. `opencode mcp list` should show `gmail connected`.
 
-1. Confirm `gmail` is declared as a remote server in `opencode.jsonc` and `opencode mcp list` reports it connected or `needs authentication`.
-2. If needed, run `opencode mcp auth gmail` after setting the two environment variables.
-3. In OpenCode, run a narrow Gmail MCP test query scoped to a known portal sender domain and recent date, for example: `after:2026/11/22 (from:myworkday.com OR from:greenhousemail.io) (subject:verification OR subject:application)`.
+### Mail check (before first run)
+
+1. Confirm `gmail` appears in `opencode mcp list` and that the repo config still has no `gmail` entry.
+2. In OpenCode, run one narrow query scoped to a portal sender domain and recent date, for example: `from=myworkday.com`, `since=2026-11-22`, `before=2026-11-30`, subject limited to verification/application/rejection.
+3. Or use the offline fallback: `python scripts/runtime/mail_read.py --domain myworkday.com --since 2026-11-22`.
 4. Confirm the result returns only metadata/snippets needed for job mail handling. If auth fails, do not start autonomous apply runs that depend on OTP/mail verification.
 5. Record the check as passed only when the MCP call succeeds without exposing credentials in logs or UI.
 
 ### Troubleshooting
 
-- **`Incompatible auth server: does not support dynamic client registration`:** `GMAIL_MCP_CLIENT_ID` / `GMAIL_MCP_CLIENT_SECRET` are not set in the OpenCode process environment. Set them outside the repo and restart OpenCode.
-- **`OAuth keys file not found`:** This comes from the older local `@gongrzhe/...` server and does not apply to the configured remote endpoint. Confirm `opencode.jsonc` still points gmail at `https://gmailmcp.googleapis.com/mcp/v1`.
-- **`Unauthorized` / `401`:** Run `opencode mcp auth gmail` again and confirm the account is the user's existing job email. Do not paste tokens or passwords into repo files.
-- **No results but mail exists:** Check narrow query scope (sender domain, recent `after:` date, subject). Broaden only within job-mail boundaries; never open/summarize unrelated mail.
-- **`gmail` shows disconnected in `opencode mcp list`:** Restart/reload OpenCode so the MCP config and environment are re-read, then re-run the auth check.
-- **Wrong mailbox:** Re-run `opencode mcp auth gmail` with the intended job-search mailbox.
+- **`gmail` missing or disconnected:** The user-level config was not loaded or `mcp-mail-server` is missing. Check `opencode mcp list`, install the package, and restart OpenCode.
+- **`Unauthorized` / `401` / `Incompatible auth server` / `OAuth keys file not found`:** These come from the unused Google remote OAuth server. Confirm the repo config has no `gmail` entry and that your user-level IMAP/SMTP server is active.
+- **`no mailbox password` / `no mailbox user`:** Set the app password in the private user config or `~/.config/opencode/secrets/email_pass.txt`, and set `EMAIL_USER`/`EMAIL_ADDRESS` to the intended job mailbox.
+- **Wrong mailbox:** Update `EMAIL_USER` and `EMAIL_ADDRESS` in the user-level config, then restart OpenCode.
+- **No results but mail exists:** Check one sender domain, a recent `since`/`before` window, and subject scope. Broaden only within job-mail boundaries; never open/summarize unrelated mail.
 - **Rate limit / transient error:** Retry with a narrow query after a short wait; keep Start/Stop workflow paused if OTP/confirmation is required.
-- **Security rule:** If a query would require broad mailbox access, stop and narrow it. Never store Gmail credentials in `data/`, config, or UI. Any separate user-level IMAP/SMTP mail server stays in the user's private OpenCode config; this repo never imports its credentials.
+- **Security rule:** If a query would require broad mailbox access, stop and narrow it. Never store mail credentials in `data/`, repo config, or UI.
 
 ## 5. Start the localhost UI
 
@@ -106,7 +128,7 @@ The launcher should start the local UI on `127.0.0.1` only. If the UI port is oc
 ## 6. First-run checks
 
 1. Confirm OpenCode discovers `AGENTS.md`, `opencode.jsonc`, and `.opencode/agent/*.md`.
-2. Confirm MCP servers are available, especially Gmail (narrow auth check) and Playwright (apply path).
+2. Confirm MCP servers are available, especially Gmail (narrow mail check from user-level config) and Playwright (apply path).
 3. Run offline validation before first use:
 
 ```powershell

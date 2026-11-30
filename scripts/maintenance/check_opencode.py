@@ -8,7 +8,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MCP_REQUIRED = {"context7", "filesystem", "github", "gmail", "playwright", "sequential-thinking"}
+MCP_REPO_SERVERS = {"context7", "filesystem", "github", "playwright", "sequential-thinking"}
+# `gmail` is supplied by the user's private OpenCode config so the mailbox app password
+# never enters a tracked file. At runtime the full set still includes gmail.
+MCP_RUNTIME_SERVERS = MCP_REPO_SERVERS | {"gmail"}
 AGENTS = {
     "orchestrator": "primary",
     "job-search": "subagent",
@@ -38,23 +41,16 @@ def check() -> list[str]:
     errors = []
     cfg = config()
     servers = cfg.get("mcp", {}).get("servers", {})
-    if set(servers) != MCP_REQUIRED:
-        errors.append(f"mcp servers must be {sorted(MCP_REQUIRED)}, got {sorted(servers)}")
+    if set(servers) != MCP_REPO_SERVERS:
+        errors.append(
+            f"repo mcp servers must be {sorted(MCP_REPO_SERVERS)}, got {sorted(servers)}; "
+            "gmail belongs in the user's private config"
+        )
     playwright = servers.get("playwright", {}).get("command", [])
     if not any(arg.startswith("@playwright/mcp@") for arg in playwright):
         errors.append("playwright MCP must be pinned")
     if any("@latest" in arg for arg in playwright):
         errors.append("playwright MCP must not use @latest")
-    gmail = servers.get("gmail", {})
-    if gmail.get("type") != "remote" or gmail.get("url") != "https://gmailmcp.googleapis.com/mcp/v1":
-        errors.append("gmail MCP must be the official remote endpoint")
-    gauth = gmail.get("oauth", {})
-    if gauth.get("client_id") != "{env:GMAIL_MCP_CLIENT_ID}":
-        errors.append("gmail OAuth client_id must come from GMAIL_MCP_CLIENT_ID env")
-    if gauth.get("client_secret") != "{env:GMAIL_MCP_CLIENT_SECRET}":
-        errors.append("gmail OAuth client_secret must come from GMAIL_MCP_CLIENT_SECRET env")
-    if "gmail.readonly" not in gauth.get("scope", ""):
-        errors.append("gmail OAuth scope must include gmail.readonly")
     if cfg.get("skills") != ["./agent/skills"]:
         errors.append("skills must point to ./agent/skills")
 
