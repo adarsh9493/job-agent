@@ -71,8 +71,7 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 - Data backup: `data/backups/pre-refactor-2026-10-31.zip` (13.6 MB, 207 entries).
   Regenerable Chrome profile caches under `data/vault/` are excluded; `credentials.txt`,
   all JSON, tracker, applications and portal notes are included. Nothing deleted.
-- Real Python 3.12.10 installed (`C:\Users\adars\AppData\Local\Programs\Python\Python312`),
-  `.venv` created, Playwright Chromium installed.
+- Python 3.12.10 installed locally, `.venv` created, Playwright Chromium installed.
 - `requirements.txt` added with exact pins: `playwright==1.64.1`, `openpyxl==3.1.5`,
   `pypdf==6.21.4`.
 - `@playwright/mcp` pinned from `@latest` to `0.0.84` in `.vscode/mcp.json`.

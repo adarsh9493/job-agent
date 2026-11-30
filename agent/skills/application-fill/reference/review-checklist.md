@@ -33,8 +33,8 @@ Before running `presubmit.py`, save `<job-folder>/review.json`:
   "legal_unknowns": [],
   "required_empty": [],
   "attachments": {
-    "resume": "Adarsh_Ramanujapuram_Resume.pdf",
-    "cover": "Adarsh_Ramanujapuram_CoverLetter.pdf"
+    "resume": "First_Last_Resume.pdf",
+    "cover": "First_Last_CoverLetter.pdf"
   },
   "cover_field": "uploaded"
 }

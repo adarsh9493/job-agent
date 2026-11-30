@@ -108,6 +108,17 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(found_files - ALLOWED_ROOT_FILES, set(), "unexpected root file")
         self.assertEqual(found_dirs - ALLOWED_ROOT_DIRS, set(), "unexpected root folder")
 
+    def test_gitignore_keeps_personal_files_out(self):
+        rules = read(ROOT / ".gitignore")
+        for rule in (
+            "data/", "secrets/", ".config/", ".gmail-mcp/", ".env", "*.pdf", "*.xlsx",
+            "*.docx", "*.png", "*.key", "*.pem", "gcp-oauth.keys.json", "*oauth*.json",
+            "*secret*.json",
+        ):
+            self.assertIn(rule, rules, rule)
+        lines = [line.strip() for line in rules.splitlines() if line.strip()]
+        self.assertNotIn("*.txt", lines, "blanket *.txt ignores legitimate text files")
+
     def test_canonical_skills_have_matching_names(self):
         skills = {
             path.name: path / "SKILL.md"
