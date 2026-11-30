@@ -58,6 +58,7 @@ This is an offline gate. It does not verify Gmail MCP authentication, Playwright
 
 Before a run that may need OTP/verification mail:
 
-1. Confirm Gmail MCP is configured in private OpenCode environment.
-2. Run a narrow sender-domain + recent-date test query.
-3. Proceed only on success. If it fails, troubleshoot per [SETUP.md](SETUP.md) and do not place credentials in repo files.
+1. Confirm `gmail` is configured as the remote Google endpoint in `opencode.jsonc` and `opencode mcp list` reports it connected or `needs authentication`.
+2. Confirm `GMAIL_MCP_CLIENT_ID` and `GMAIL_MCP_CLIENT_SECRET` are set in the user environment, then run `opencode mcp auth gmail` with the user's existing job email.
+3. Run a narrow sender-domain + recent-date test query.
+4. Proceed only on success. If it fails, troubleshoot per [SETUP.md](SETUP.md) and do not place credentials in repo files.

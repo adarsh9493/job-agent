@@ -45,6 +45,16 @@ def check() -> list[str]:
         errors.append("playwright MCP must be pinned")
     if any("@latest" in arg for arg in playwright):
         errors.append("playwright MCP must not use @latest")
+    gmail = servers.get("gmail", {})
+    if gmail.get("type") != "remote" or gmail.get("url") != "https://gmailmcp.googleapis.com/mcp/v1":
+        errors.append("gmail MCP must be the official remote endpoint")
+    gauth = gmail.get("oauth", {})
+    if gauth.get("client_id") != "{env:GMAIL_MCP_CLIENT_ID}":
+        errors.append("gmail OAuth client_id must come from GMAIL_MCP_CLIENT_ID env")
+    if gauth.get("client_secret") != "{env:GMAIL_MCP_CLIENT_SECRET}":
+        errors.append("gmail OAuth client_secret must come from GMAIL_MCP_CLIENT_SECRET env")
+    if "gmail.readonly" not in gauth.get("scope", ""):
+        errors.append("gmail OAuth scope must include gmail.readonly")
     if cfg.get("skills") != ["./agent/skills"]:
         errors.append("skills must point to ./agent/skills")
 

@@ -56,8 +56,8 @@ This branch is OpenCode-only on Windows and macOS. No Claude/Copilot/VS Code ada
 Configured MCP servers: `context7`, `filesystem`, `github`, `gmail`, `playwright`, `sequential-thinking`.
 
 - **Playwright:** only for the apply path.
-- **Gmail:** only for narrow job verification/OTP/confirmation/rejection mail.
-- **Credentials:** never stored in config or UI. Gmail auth is checked explicitly during setup; see [SETUP.md](SETUP.md).
+- **Gmail:** Google's official remote MCP endpoint, only for narrow job verification/OTP/confirmation/rejection mail. Authorize with `opencode mcp auth gmail` using user-level `GMAIL_MCP_CLIENT_ID` / `GMAIL_MCP_CLIENT_SECRET`.
+- **Credentials:** never stored in config or UI; this repo keeps only env placeholders. Gmail auth is checked explicitly during setup; see [SETUP.md](SETUP.md).
 
 ## Preserved safeguards
 

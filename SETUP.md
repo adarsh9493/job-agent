@@ -53,24 +53,37 @@ Configured MCP servers: `context7`, `filesystem`, `github`, `gmail`, `playwright
 
 ## 4. Explicit Gmail MCP auth check and troubleshooting
 
-Gmail MCP is required only for narrow portal verification/OTP/confirmation/rejection checks. Configure it in your private OpenCode/MCP environment, not in repo files.
+Gmail MCP is required only for narrow portal verification/OTP/confirmation/rejection checks. This repo uses Google's official remote Gmail MCP endpoint (`https://gmailmcp.googleapis.com/mcp/v1`). Google does **not** support dynamic client registration, so the OAuth client ID and secret must be supplied as user-level environment variables; no credentials live in the repo.
+
+### One-time Google OAuth client setup
+
+1. In Google Cloud, enable the **Gmail API** and **Gmail MCP API** (`gmailmcp.googleapis.com`).
+2. Create an OAuth 2.0 client with **Use this client for an AI-powered agent** enabled. Add the redirect URI `http://127.0.0.1:19876/callback`.
+3. Set these outside the repo (user environment, shell profile, or secret manager):
+   - `GMAIL_MCP_CLIENT_ID`
+   - `GMAIL_MCP_CLIENT_SECRET`
+4. Run `opencode mcp auth gmail` and approve access with the user's existing job email. The token is stored by OpenCode outside the repo.
+
+The repo config reads only `{env:GMAIL_MCP_CLIENT_ID}` and `{env:GMAIL_MCP_CLIENT_SECRET}` placeholders and requests the least-privilege `gmail.readonly` scope.
 
 ### Auth check (before first run)
 
-1. Confirm `gmail` is configured in `opencode.jsonc` and enabled in OpenCode.
-2. In OpenCode, run a narrow Gmail MCP test query scoped to a known portal sender domain and recent date, for example: "find messages from `greenhousemail.io` since the last 7 days with subject containing application or verification".
-3. Confirm the result returns only metadata/snippets needed for job mail handling. If auth fails, do not start autonomous apply runs that depend on OTP/mail verification.
-4. Record the check as passed only when the MCP call succeeds without exposing credentials in logs or UI.
+1. Confirm `gmail` is declared as a remote server in `opencode.jsonc` and `opencode mcp list` reports it connected or `needs authentication`.
+2. If needed, run `opencode mcp auth gmail` after setting the two environment variables.
+3. In OpenCode, run a narrow Gmail MCP test query scoped to a known portal sender domain and recent date, for example: `after:2026/11/22 (from:myworkday.com OR from:greenhousemail.io) (subject:verification OR subject:application)`.
+4. Confirm the result returns only metadata/snippets needed for job mail handling. If auth fails, do not start autonomous apply runs that depend on OTP/mail verification.
+5. Record the check as passed only when the MCP call succeeds without exposing credentials in logs or UI.
 
 ### Troubleshooting
 
-- **`OAuth keys file not found. Please place gcp-oauth.keys.json in current directory or ~/.gmail-mcp`:** The server binary starts but has no Google OAuth client keys. Put your own `gcp-oauth.keys.json` in `C:\Users\<you>\.gmail-mcp` (Windows) or `~/.gmail-mcp` (macOS), then complete the one-time OAuth flow outside the repo. This is an environment setup issue, not a script failure.
-- **Auth failed / unauthorized:** Re-authenticate the Gmail MCP server in your private environment. Confirm the account is the user's existing job email. Do not paste tokens or passwords into repo files.
-- **No results but mail exists:** Check narrow query scope (sender domain, recent `since` date, subject). Broaden only within job-mail boundaries; never open/summarize unrelated mail.
-- **MCP server unavailable:** Verify Node/Python/runtime dependencies for the Gmail MCP server, then restart OpenCode. Confirm `opencode.jsonc` still declares `gmail`.
-- **Wrong mailbox:** Disconnect and re-auth with the intended job-search mailbox.
+- **`Incompatible auth server: does not support dynamic client registration`:** `GMAIL_MCP_CLIENT_ID` / `GMAIL_MCP_CLIENT_SECRET` are not set in the OpenCode process environment. Set them outside the repo and restart OpenCode.
+- **`OAuth keys file not found`:** This comes from the older local `@gongrzhe/...` server and does not apply to the configured remote endpoint. Confirm `opencode.jsonc` still points gmail at `https://gmailmcp.googleapis.com/mcp/v1`.
+- **`Unauthorized` / `401`:** Run `opencode mcp auth gmail` again and confirm the account is the user's existing job email. Do not paste tokens or passwords into repo files.
+- **No results but mail exists:** Check narrow query scope (sender domain, recent `after:` date, subject). Broaden only within job-mail boundaries; never open/summarize unrelated mail.
+- **`gmail` shows disconnected in `opencode mcp list`:** Restart/reload OpenCode so the MCP config and environment are re-read, then re-run the auth check.
+- **Wrong mailbox:** Re-run `opencode mcp auth gmail` with the intended job-search mailbox.
 - **Rate limit / transient error:** Retry with a narrow query after a short wait; keep Start/Stop workflow paused if OTP/confirmation is required.
-- **Security rule:** If a query would require broad mailbox access, stop and narrow it. Never store Gmail credentials in `data/`, config, or UI.
+- **Security rule:** If a query would require broad mailbox access, stop and narrow it. Never store Gmail credentials in `data/`, config, or UI. Any separate user-level IMAP/SMTP mail server stays in the user's private OpenCode config; this repo never imports its credentials.
 
 ## 5. Start the localhost UI
 

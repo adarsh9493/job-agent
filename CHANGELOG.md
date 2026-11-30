@@ -19,7 +19,7 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 - **Kept/reinforced** native OpenCode files: `opencode.jsonc`, `.opencode/agent/*.md`, `AGENTS.md`.
 - **MCP servers:** `context7`, `filesystem`, `github`, `gmail`, `playwright`, `sequential-thinking`. Playwright only for apply path; Gmail only for narrow job verification/OTP/confirmation/rejection mail. No credentials in config/UI.
 - **Added** localhost-only `127.0.0.1` web UI with Start/Stop, prepared jobs, and per-job buttons. One-command launchers: `start-ui.cmd` (Windows), `start-ui.sh` (macOS).
-- **SETUP:** added explicit Gmail MCP auth check and troubleshooting.
+- **Gmail MCP:** switched from the local `@gongrzhe/...` server (required a private `gcp-oauth.keys.json`) to Google's official remote endpoint `https://gmailmcp.googleapis.com/mcp/v1`. OAuth client credentials are read from `GMAIL_MCP_CLIENT_ID` / `GMAIL_MCP_CLIENT_SECRET` env placeholders with least-privilege `gmail.readonly`; SETUP documents the one-time Google Cloud client setup, auth check, and troubleshooting.
 
 ### Tailoring and artifacts
 
