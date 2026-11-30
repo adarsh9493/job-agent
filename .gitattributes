@@ -1,0 +1,15 @@
+# Keep text files LF on every platform so byte-budget gates are deterministic.
+* text=auto eol=lf
+
+# Binary artifacts must never be line-ending normalized.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.pdf binary
+*.xlsx binary
+*.docx binary
+*.zip binary
+*.ico binary
+*.pyc binary
