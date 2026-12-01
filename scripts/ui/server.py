@@ -8,16 +8,31 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS = Path(__file__).resolve().parents[1]
+for _helper in (SCRIPTS / "runtime", SCRIPTS / "scan"):
+    if str(_helper) not in sys.path:
+        sys.path.insert(0, str(_helper))
+import fresh_scan  # noqa: E402
+import sweep  # noqa: E402
+
 WEB = ROOT / "web" / "index.html"
 PYTHON = sys.executable
 SEARCH_FOCI = ("all", "ivi", "test", "adas", "autonomy", "hil")
 JOB_LIMIT = 12
+SEARCH_BATCH_SIZE = 8
+SEARCH_RESULT_LIMIT = 40
 WATCH_ORDER = {"positive": 0, "action": 1, "pending": 2, "prepared": 3}
+_SEARCH_LOCK = threading.Lock()
+_SEARCH_JOB = {"status": "idle", "started_at": "", "finished_at": "",
+               "progress": "No search has been run yet.", "done": 0, "total": 0,
+               "error": "", "scanned": [], "candidates": []}
 
 
 def run(*args: str) -> subprocess.CompletedProcess:
@@ -118,6 +133,180 @@ def set_focus(focus: str) -> dict:
                 "output": (result.stdout + result.stderr).strip(), "focus": focus}
     finally:
         Path(name).unlink(missing_ok=True)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def state_value(path: str):
+    """Read one checkpoint field through the runtime helper (never directly)."""
+    result = run("scripts/runtime/state.py", "get", path)
+    if result.returncode != 0:
+        return None
+    try:
+        return json.loads(result.stdout.strip() or "null")
+    except ValueError:
+        return None
+
+
+def save_state(payload: dict) -> dict:
+    """Persist a partial checkpoint through the data-owned save helper."""
+    state_dir = ROOT / "data" / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(prefix="ui-", suffix=".json", dir=str(state_dir))
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream)
+        result = run("scripts/runtime/checkpoint.py", "save", "--file", name)
+        return {"ok": result.returncode == 0, "output": _output(result)}
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def search_plan() -> list[dict]:
+    """Ordered companies from the saved cursor, with scanner and interview flags."""
+    try:
+        entries = sweep.plan()
+    except (OSError, ValueError, TypeError):
+        return []
+    rows = []
+    for entry in entries:
+        company = str(entry.get("company") or "")
+        key = sweep.key(company)
+        rows.append({
+            "company": company,
+            "key": key,
+            "index": int(entry.get("idx") or 0),
+            "adapter": bool(fresh_scan.BOARDS.get(key)),
+            "blocked": bool(entry.get("interview_blocked")),
+            "reason": str(entry.get("interview_reason") or ""),
+        })
+    return rows
+
+
+def search_snapshot() -> dict:
+    """Read-only view of the last search, the live scan job, and the next batch."""
+    brief = boot().get("brief", {})
+    last = state_value("last_search")
+    last = last if isinstance(last, dict) else {}
+    with _SEARCH_LOCK:
+        job = dict(_SEARCH_JOB)
+    candidates = job.get("candidates") or last.get("candidates") or []
+    summary = {key: value for key, value in last.items() if key != "candidates"}
+    plan = [row for row in search_plan() if not row["blocked"] and row["adapter"]]
+    return {
+        "ok": True,
+        "search": {
+            "focus": search_focus(),
+            "cursor": str(brief.get("cursor") or ""),
+            "next": str(brief.get("next") or ""),
+            "last_run": summary or None,
+            "candidates": candidates[:SEARCH_RESULT_LIMIT],
+            "job": job,
+            "batch": plan[:SEARCH_BATCH_SIZE],
+        },
+    }
+
+
+def start_search() -> dict:
+    """Open a supervised run if needed, then scan one batch in the background."""
+    with _SEARCH_LOCK:
+        if _SEARCH_JOB["status"] == "running":
+            return {"ok": False, "error": "A search is already running."}
+    brief = boot().get("brief", {})
+    if brief.get("mode") != "running":
+        opened = set_mode("running")
+        if not opened.get("ok"):
+            return opened
+    focus = search_focus()
+    batch = [row for row in search_plan() if not row["blocked"] and row["adapter"]]
+    batch = batch[:SEARCH_BATCH_SIZE]
+    if not batch:
+        return {"ok": False, "error": "No scannable company is available at the cursor."}
+    with _SEARCH_LOCK:
+        _SEARCH_JOB.update({
+            "status": "running", "started_at": _now(), "finished_at": "",
+            "progress": f"Starting {len(batch)} companies…", "done": 0,
+            "total": len(batch), "error": "", "scanned": [], "candidates": [],
+        })
+    threading.Thread(target=_run_search_batch, args=(batch, focus), daemon=True).start()
+    return {"ok": True, "focus": focus,
+            "companies": [row["company"] for row in batch]}
+
+
+def _dedupe_candidates(rows: list[dict]) -> list[dict]:
+    seen, out = set(), []
+    for row in rows:
+        url = str(row.get("url") or "").strip()
+        fingerprint = (url or f"{row.get('company')}|{row.get('title')}").lower()
+        if fingerprint in seen:
+            continue
+        seen.add(fingerprint)
+        out.append(row)
+    return out
+
+
+def _run_search_batch(batch: list[dict], focus: str) -> None:
+    """Scanner-only batch; no browser page, no applications, no direct data writes."""
+    scanned, unreachable, errors, candidates = [], [], [], []
+    for position, row in enumerate(batch, 1):
+        with _SEARCH_LOCK:
+            _SEARCH_JOB["progress"] = f"Scanning {row['company']} ({position}/{len(batch)})"
+        result = run("scripts/scan/fresh_scan.py", "--company", row["key"],
+                     "--focus", focus, "--json")
+        if result.returncode != 0:
+            errors.append(f"{row['company']}: {_output(result) or 'scan failed'}")
+            continue
+        try:
+            payload = json.loads(result.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            errors.append(f"{row['company']}: unreadable scanner output")
+            continue
+        for entry in payload.get("companies") or []:
+            if entry.get("status") == "unreachable":
+                unreachable.append(row["company"])
+            for candidate in entry.get("candidates") or []:
+                candidates.append({"company": row["company"], **candidate})
+        scanned.append(row["company"])
+        with _SEARCH_LOCK:
+            _SEARCH_JOB["done"] = position
+            _SEARCH_JOB["scanned"] = list(scanned)
+            _SEARCH_JOB["candidates"] = _dedupe_candidates(candidates)
+
+    candidates = _dedupe_candidates(candidates)
+    plan = search_plan()
+    next_row = None
+    last_key = batch[-1]["key"]
+    for index, row in enumerate(plan):
+        if row["key"] == last_key:
+            next_row = next((item for item in plan[index + 1:]
+                             if not item["blocked"] and item["adapter"]), None)
+            break
+    saved = save_state({
+        "last_search": {
+            "at": _now(), "focus": focus, "scanned": scanned,
+            "candidate_count": len(candidates), "unreachable": unreachable,
+            "errors": errors[:5], "next_cursor": (next_row or {}).get("company", ""),
+            "candidates": candidates[:SEARCH_RESULT_LIMIT],
+        },
+    })
+    if next_row:
+        moved = save_state({
+            "search_cursor": {"company": next_row["company"], "index": next_row["index"]},
+            "sweep": {"cursor": next_row["company"]},
+        })
+        saved = {"ok": saved["ok"] and moved["ok"],
+                 "output": (saved["output"] + " " + moved["output"]).strip()}
+    with _SEARCH_LOCK:
+        _SEARCH_JOB.update({
+            "status": "done" if saved["ok"] and not errors else "error",
+            "finished_at": _now(),
+            "progress": (f"Scanned {len(scanned)} companies · {len(candidates)} candidates"
+                         + (f" · {len(errors)} errors" if errors else "")),
+            "error": (saved["output"] if not saved["ok"] else "; ".join(errors))[:400],
+            "scanned": scanned, "candidates": candidates,
+        })
 
 
 def _norm(value) -> str:
@@ -369,6 +558,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(tracker_summary())
         elif path == "/api/queue":
             self._json(queue_rows())
+        elif path == "/api/search":
+            self._json(search_snapshot())
         else:
             self._json({"ok": False, "error": "not found"}, 404)
 
@@ -390,6 +581,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(set_choice(key, str(payload.get("choice", ""))))
         elif path == "/api/focus":
             self._json(set_focus(str(payload.get("focus", ""))))
+        elif path == "/api/search/start":
+            self._json(start_search())
         elif path == "/api/validate":
             self._json(maintenance("validate"))
         elif path == "/api/dry-run":

@@ -469,6 +469,7 @@ def main() -> int:
                     help="session search focus (default: all in-scope roles)")
     ap.add_argument("--probe", action="store_true", help="only report reachable boards")
     ap.add_argument("--verbose", action="store_true", help="show filtered-out fresh roles too")
+    ap.add_argument("--json", action="store_true", help="emit machine-readable results")
     args = ap.parse_args()
 
     if not args.company and not args.probe:
@@ -477,55 +478,81 @@ def main() -> int:
     today = date.today()
     cutoff = today - timedelta(days=args.max_days)
     keys = [args.company] if args.company else list(BOARDS)
-    print(f"fresh_scan — {today} (<= {args.max_days}d, US, focus={args.focus})\n")
+    report = {"date": today.isoformat(), "focus": args.focus,
+              "max_days": args.max_days, "companies": []}
+
+    def say(text: str) -> None:
+        if not args.json:
+            print(text)
+
+    say(f"fresh_scan — {today} (<= {args.max_days}d, US, focus={args.focus})\n")
     for k in keys:
+        entry = {"key": k, "status": "no_adapter", "adapter": None,
+                 "posted_total": 0, "fresh_total": 0, "filtered": 0, "candidates": []}
         specs = BOARDS.get(k, []) + BOARD_FIXES.get(k, [])
         if not specs:
-            print(f"  {k:<14} NO AUTOMATED SCAN ADAPTER — search official career portal directly")
+            say(f"  {k:<14} NO AUTOMATED SCAN ADAPTER — search official career portal directly")
+            report["companies"].append(entry)
             continue
         jobs = None
         for spec in specs:
             jobs = fetch_board(spec)
             if jobs is not None:
+                entry["adapter"] = {"type": spec["type"],
+                                    "token": spec.get("token"), "host": spec.get("host")}
                 if args.probe:
-                    print(f"  {k:<14} OK via {spec['type']}:{spec.get('token', spec.get('host'))} ({len(jobs)} jobs)")
+                    say(f"  {k:<14} OK via {spec['type']}:{spec.get('token', spec.get('host'))} ({len(jobs)} jobs)")
                 break
         if jobs is None:
-            print(f"  {k:<14} UNREACHABLE ({', '.join(s['type'] for s in specs)})")
+            entry["status"] = "unreachable"
+            say(f"  {k:<14} UNREACHABLE ({', '.join(s['type'] for s in specs)})")
+            report["companies"].append(entry)
             continue
+        entry["status"] = "ok"
+        entry["posted_total"] = len(jobs)
+        report["companies"].append(entry)
         if args.probe:
             continue
-        hits, shown = [], 0
+        hits = []
         for j in jobs:
             try:
                 posted = date.fromisoformat(str(j["posted"])[:10])
             except ValueError:
+                entry["filtered"] += 1
                 continue
             if posted < cutoff:
+                entry["filtered"] += 1
                 continue
             age = (today - posted).days
             loc = j["location"] or ""
-            if NON_US.search(loc):
-                reason = "non-US"
-            else:
-                reason = in_scope(j["title"], args.focus)
-            if reason and not args.verbose:
-                continue
+            reason = (NON_US.search(loc) and "non-US") or in_scope(j["title"], args.focus)
             flag = "CANDIDATE" if reason is None else f"out({reason})"
+            if reason:
+                entry["filtered"] += 1
+                if not args.verbose:
+                    continue
+            else:
+                entry["candidates"].append({
+                    "company": k, "title": j["title"], "location": loc,
+                    "posted": posted.isoformat(), "url": j["url"], "age": age,
+                })
             hits.append((age, f"    {flag} [{age:>2}d] {j['title'][:78]} | {loc[:40]} | {j['url']}"))
         hits.sort()
+        entry["fresh_total"] = len(entry["candidates"])
         if not hits:
             if args.verbose:
-                print(f"  --- {k} --- 0 fresh in-scope US jobs")
+                say(f"  --- {k} --- 0 fresh in-scope US jobs")
             continue
         printed = False
         for age, line in hits:
             if not args.verbose and age > args.max_days:
                 continue
             if not printed:
-                print(f"  --- {k} ---")
+                say(f"  --- {k} ---")
                 printed = True
-            print(line)
+            say(line)
+    if args.json:
+        print(json.dumps(report, separators=(",", ":")))
     return 0
 
 

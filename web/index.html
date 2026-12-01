@@ -216,6 +216,15 @@
   .watch-chip.action{color:#92400e;background:#fef3c7}
   .watch-chip.pending{color:#1e40af;background:#dbeafe}
   .watch-chip.prepared{color:#5b21b6;background:#ede9fe}
+  .candidate-list{display:grid;gap:8px;margin-top:12px}
+  .candidate{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid var(--line);border-left:4px solid var(--indigo);border-radius:11px;padding:10px 12px;background:#f8fafc}
+  .candidate .title{font-weight:800;font-size:13px;min-width:0;overflow-wrap:anywhere}
+  .candidate .meta{font-size:11px;color:var(--muted);margin-top:2px}
+  .candidate a{color:var(--indigo);font-size:12px;font-weight:800;text-decoration:none;white-space:nowrap}
+  .candidate a:hover{text-decoration:underline}
+  .notice{border-radius:11px;padding:10px 12px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;font-size:12px;margin-top:11px}
+  .notice.warn{background:#fffbeb;border-color:#fde68a;color:#92400e}
+  .progress-label{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted);margin-top:11px}
 
   @media(max-width:900px){
     .shell{display:block}
@@ -242,6 +251,7 @@
     </div>
     <nav class="nav">
       <button class="nav-item active" data-view="overview" type="button"><span class="ico">▦</span><span>Overview</span></button>
+      <button class="nav-item" data-view="search" type="button"><span class="ico">⌕</span><span>Search</span></button>
       <button class="nav-item" data-view="tracker" type="button"><span class="ico">◫</span><span>Tracker</span></button>
       <button class="nav-item" data-view="jobs" type="button"><span class="ico">▤</span><span>Jobs</span></button>
       <button class="nav-item" data-view="checks" type="button"><span class="ico">✓</span><span>Checks</span></button>
@@ -406,6 +416,57 @@
         <p class="hint">Quick preview of the first three prepared roles.</p>
         <div id="jobsPreview" class="job-cards"><div class="muted">Loading…</div></div>
       </section>
+    </section>
+
+    <section id="view-search" class="view" hidden>
+      <section class="card hero">
+        <div>
+          <span class="eyebrow">New search</span>
+          <h2>Find fresh roles</h2>
+          <p>Scans approved career boards in order. One click checks a small batch, saves the candidates here, and moves the cursor forward. Nothing is applied automatically.</p>
+          <div class="hero-meta">
+            <span id="searchFocusChip" class="chip">Focus: —</span>
+            <span id="searchCursorChip" class="chip">Starts at: —</span>
+            <span id="searchLastChip" class="chip">Last search: —</span>
+          </div>
+        </div>
+        <div class="hero-actions">
+          <label class="focus-pick" for="searchFocusSelect">
+            <span>Search focus</span>
+            <select id="searchFocusSelect">
+              <option value="all">All in-scope roles</option>
+              <option value="ivi">IVI validation</option>
+              <option value="test">Test &amp; validation</option>
+              <option value="adas">ADAS</option>
+              <option value="autonomy">Autonomous driving</option>
+              <option value="hil">HIL / SIL / MIL</option>
+            </select>
+          </label>
+          <button id="newSearch" class="btn primary" type="button">New search</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Scan status</h2>
+        <div class="progress-label"><span id="searchStatus">No search has been run yet.</span><span id="searchCount"></span></div>
+        <div class="bar"><span id="searchBar"></span></div>
+        <div id="searchNotice" class="notice" hidden></div>
+      </section>
+
+      <div class="grid">
+        <section class="card">
+          <h2>New candidates <span id="searchCandidateCount" class="chip">0</span></h2>
+          <p class="hint">Fresh postings from the last 7 days that passed the role filter. Open a posting to review the full description.</p>
+          <div id="searchCandidates" class="candidate-list"><div class="muted">No scan has run yet.</div></div>
+        </section>
+        <section class="card">
+          <h2>Up next</h2>
+          <p class="hint">Companies the next search will check.</p>
+          <ul id="searchBatch" class="list"><li class="muted">Loading…</li></ul>
+          <h3>Board health</h3>
+          <div id="searchBoards" class="chips"><span class="muted">Unknown until a scan runs.</span></div>
+        </section>
+      </div>
     </section>
 
     <section id="view-tracker" class="view" hidden>
@@ -707,12 +768,16 @@ function kpi(icon, label, value, tone){
   card.appendChild(body);
   return card;
 }
-function renderKpis(brief, tracker, queue){
+function renderKpis(brief, tracker, queue, search){
   const box = $("kpis");
   clear(box);
   const locked = String(brief.lock || "").startsWith("held");
+  const last = (search || {}).last_run || {};
+  const age = daysAgo(last.at);
   box.appendChild(kpi("▶", "Mode", display(brief.mode), "indigo"));
   box.appendChild(kpi("🔒", "Lock", display(brief.lock, "free"), locked ? "red" : "green"));
+  box.appendChild(kpi("⌕", "Last search", last.at ? (age === 0 ? "today" : `${age}d ago`) : "never",
+    !last.at || age > 7 ? "amber" : "green"));
   box.appendChild(kpi("→", "Next company", display(brief.next), "blue"));
   box.appendChild(kpi("▤", "Queued", (queue.queue || []).length, "cyan"));
   box.appendChild(kpi("✓", "Applications", display((tracker.summary || {}).total, 0), "violet"));
@@ -783,6 +848,77 @@ function renderState(data){
   alert.hidden = !message;
   alert.className = severe ? "alert bad" : "alert";
   alert.textContent = message;
+}
+
+function daysAgo(value){
+  if(!value) return null;
+  const then = new Date(value), diff = Date.now() - then.getTime();
+  if(Number.isNaN(diff)) return null;
+  return Math.max(0, Math.floor(diff / 86400000));
+}
+function renderSearch(data){
+  const search = data || {};
+  const job = search.job || {};
+  const last = search.last_run || {};
+  const candidates = search.candidates || [];
+  const running = job.status === "running";
+  const focus = search.focus || "all";
+  if($("searchFocusSelect")) $("searchFocusSelect").value = focus;
+  setText("searchFocusChip", `Focus: ${FOCUS_LABELS[focus] || focus}`);
+  setText("searchCursorChip", `Starts at: ${display(search.cursor || search.next, "—")}`);
+  const age = daysAgo(last.at);
+  setText("searchLastChip", last.at
+    ? `Last search: ${age === 0 ? "today" : `${age}d ago`}`
+    : "Last search: never");
+  setText("searchStatus", display(job.progress, "No search has been run yet."));
+  setText("searchCount", job.total ? `${job.done || 0}/${job.total}` : "");
+  $("searchBar").style.width = `${job.total ? Math.round((job.done || 0) / job.total * 100) : running ? 5 : last.at ? 100 : 0}%`;
+  $("newSearch").disabled = running;
+
+  const notice = $("searchNotice");
+  let text = "", warn = false;
+  if(job.error && job.status === "error"){ text = job.error; warn = true; }
+  else if(!last.at && !running){ text = "No scan has run yet. Click New search to check the last 7 days."; }
+  else if(age !== null && age > 7 && !running){ text = `Results are ${age} days old. Run a new search for fresh postings.`; warn = true; }
+  else if((last.unreachable || []).length){ text = `Boards not reachable last run: ${last.unreachable.join(", ")}.`; }
+  notice.hidden = !text;
+  notice.className = `notice${warn ? " warn" : ""}`;
+  notice.textContent = text;
+
+  const list = $("searchCandidates");
+  clear(list);
+  setText("searchCandidateCount", `${candidates.length}`);
+  if(!candidates.length){ list.appendChild(el("div", "muted", "No candidates in the last search.")); }
+  else candidates.forEach(candidate => {
+    const item = el("div", "candidate");
+    const body = el("div");
+    body.appendChild(el("div", "title", display(candidate.title, "Role")));
+    body.appendChild(el("div", "meta", `${display(candidate.company, "?")} · ${display(candidate.location, "location not listed")} · ${display(candidate.posted, "")}`));
+    item.appendChild(body);
+    if(candidate.url){
+      const link = el("a", "", "Open posting ↗");
+      link.href = candidate.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      item.appendChild(link);
+    }
+    list.appendChild(item);
+  });
+
+  const batch = $("searchBatch");
+  clear(batch);
+  const upcoming = search.batch || [];
+  if(!upcoming.length) batch.appendChild(el("li", "muted", "No companies available at the cursor."));
+  else upcoming.forEach((row, index) => {
+    batch.appendChild(el("li", "", `${index + 1}. ${display(row.company)}`));
+  });
+
+  const boards = $("searchBoards");
+  clear(boards);
+  const failed = last.unreachable || [];
+  if(!last.at) boards.appendChild(el("span", "muted", "Unknown until a scan runs."));
+  else if(!failed.length) boards.appendChild(el("span", "chip good", "All scanned boards reachable"));
+  else failed.forEach(name => boards.appendChild(el("span", "chip warn", name)));
 }
 
 function renderModel(data){
@@ -941,21 +1077,24 @@ function toast(message, isError=false){
 
 let latestBrief = {};
 let latestCheckpoint = "";
+let latestSearch = null;
 
 async function refresh(){
   try{
-    const [state,jobs,tracker,queue] = await Promise.all([
-      api("/api/state"), api("/api/jobs"), api("/api/tracker"), api("/api/queue")
+    const [state,jobs,tracker,queue,search] = await Promise.all([
+      api("/api/state"), api("/api/jobs"), api("/api/tracker"), api("/api/queue"), api("/api/search")
     ]);
     latestBrief = state.brief || {};
     latestCheckpoint = state.last_checkpoint || "";
+    latestSearch = search.search || null;
     renderState(state);
+    renderSearch(latestSearch);
     renderRun(latestBrief, latestCheckpoint);
     renderModel(state);
     renderJobs(jobs);
     renderTracker(tracker);
     renderQueue(queue);
-    renderKpis(latestBrief, tracker, queue);
+    renderKpis(latestBrief, tracker, queue, latestSearch);
   }catch(error){ toast(`Refresh failed: ${error.message}`, true); }
 }
 
@@ -980,18 +1119,39 @@ async function runCheck(path,label){
 
 $("start").onclick = () => changeMode("/api/start","Start");
 $("stop").onclick = () => changeMode("/api/stop","Stop");
-$("focusSelect").onchange = async (event) => {
-  const focus = event.target.value;
+document.querySelectorAll(".focus-pick select").forEach(select => {
+  select.onchange = async (event) => {
+    const focus = event.target.value;
+    document.querySelectorAll(".focus-pick select").forEach(other => { other.value = focus; });
+    try{
+      const result = await api("/api/focus", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({focus})});
+      toast(result.ok ? `Search focus: ${FOCUS_LABELS[focus] || focus}` : `Search focus failed: ${display(result.error,"unknown error")}`, !result.ok);
+    }catch(error){ toast(`Search focus failed: ${error.message}`, true); }
+    await refresh();
+  };
+});
+$("newSearch").onclick = async () => {
+  const button = $("newSearch");
+  button.disabled = true;
+  setText("searchStatus", "Opening a scan…");
   try{
-    const result = await api("/api/focus", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({focus})});
-    toast(result.ok ? `Search focus: ${FOCUS_LABELS[focus] || focus}` : `Search focus failed: ${display(result.error,"unknown error")}`, !result.ok);
-  }catch(error){ toast(`Search focus failed: ${error.message}`, true); }
+    const result = await api("/api/search/start", {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+    toast(result.ok ? `Scanning ${result.companies.length} companies` : `Search failed: ${display(result.error,"unknown error")}`, !result.ok);
+  }catch(error){ toast(`Search failed: ${error.message}`, true); }
   await refresh();
 };
 $("refresh").onclick = refresh;
 $("validate").onclick = () => runCheck("/api/validate","Validation");
 $("dryrun").onclick = () => runCheck("/api/dry-run","Dry run");
 setInterval(() => { if($("auto").checked) refresh(); }, 15000);
+setInterval(async () => {
+  if(!latestSearch || latestSearch.job.status !== "running") return;
+  try{
+    const data = await api("/api/search");
+    latestSearch = data.search || latestSearch;
+    renderSearch(latestSearch);
+  }catch(error){ /* the next refresh will retry */ }
+}, 4000);
 setInterval(() => {
   const node = $("runElapsed");
   if(node && latestBrief.mode === "running") node.textContent = `Elapsed ${fmtElapsed(latestBrief.since)}`;

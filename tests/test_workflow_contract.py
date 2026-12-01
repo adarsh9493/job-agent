@@ -427,6 +427,23 @@ class ScannerTests(unittest.TestCase):
             "url": "https://jobs.example.com/role/123",
         }])
 
+    def test_json_mode_returns_structured_candidates_for_the_ui(self):
+        posted = date.today().isoformat()
+        output = io.StringIO()
+        with patch.object(fresh_scan, "fetch_board", return_value=[{
+            "title": "ADAS Validation Engineer", "location": "Detroit, MI",
+            "posted": posted, "url": "https://careers.example.com/job/1",
+        }]), patch.object(sys, "argv", [
+            "fresh_scan.py", "--company", "motional", "--json"
+        ]), contextlib.redirect_stdout(output):
+            self.assertEqual(fresh_scan.main(), 0)
+        payload = json.loads(output.getvalue().strip().splitlines()[-1])
+        entry = payload["companies"][0]
+        self.assertEqual(entry["key"], "motional")
+        self.assertEqual(entry["status"], "ok")
+        self.assertEqual(entry["fresh_total"], 1)
+        self.assertEqual(entry["candidates"][0]["url"], "https://careers.example.com/job/1")
+
 
 class MailReadTests(unittest.TestCase):
     """The mailbox reader must stay a one-domain + date-window query (hard rule 2)."""
@@ -688,9 +705,72 @@ class UiTests(unittest.TestCase):
 
     def test_ui_has_status_tracker_queue_and_check_endpoints(self):
         source = read(ROOT / "scripts" / "ui" / "server.py")
-        for path in ("/api/state", "/api/tracker", "/api/queue", "/api/focus",
-                     "/api/validate", "/api/dry-run"):
+        for path in ("/api/state", "/api/tracker", "/api/queue", "/api/search",
+                     "/api/search/start", "/api/focus", "/api/validate", "/api/dry-run"):
             self.assertIn(path, source)
+
+    def test_search_snapshot_reads_saved_results_and_live_progress(self):
+        last = {"at": "2026-11-30T12:00:00-05:00", "focus": "ivi",
+                "candidate_count": 1, "unreachable": ["Tula"],
+                "candidates": [{"company": "Aurora", "title": "ADAS Validation Engineer"}]}
+        rows = [{"company": "Aurora", "key": "aurora", "index": 4,
+                 "adapter": True, "blocked": False, "reason": ""}]
+        with patch.object(ui_server, "boot", return_value={
+                "brief": {"cursor": "Aurora", "next": "Aurora"}}), \
+             patch.object(ui_server, "state_value", return_value=last), \
+             patch.object(ui_server, "search_focus", return_value="ivi"), \
+             patch.object(ui_server, "search_plan", return_value=rows), \
+             patch.dict(ui_server._SEARCH_JOB, {"status": "done", "candidates": []}):
+            snapshot = ui_server.search_snapshot()["search"]
+        self.assertEqual(snapshot["last_run"]["focus"], "ivi")
+        self.assertEqual(snapshot["candidates"][0]["company"], "Aurora")
+        self.assertEqual(snapshot["batch"][0]["company"], "Aurora")
+        self.assertNotIn("candidates", snapshot["last_run"])
+
+    def test_new_search_opens_a_run_and_rejects_parallel_scans(self):
+        rows = [{"company": "Aurora", "key": "aurora", "index": 4,
+                 "adapter": True, "blocked": False, "reason": ""}]
+        with patch.object(ui_server, "boot", return_value={"brief": {"mode": "stopped"}}), \
+             patch.object(ui_server, "set_mode", return_value={"ok": True}) as opened, \
+             patch.object(ui_server, "search_focus", return_value="all"), \
+             patch.object(ui_server, "search_plan", return_value=rows), \
+             patch.object(ui_server, "threading") as threads, \
+             patch.dict(ui_server._SEARCH_JOB, {"status": "idle"}):
+            result = ui_server.start_search()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["companies"], ["Aurora"])
+        opened.assert_called_once_with("running")
+        threads.Thread.assert_called_once()
+        with patch.dict(ui_server._SEARCH_JOB, {"status": "running"}):
+            self.assertFalse(ui_server.start_search()["ok"])
+
+    def test_search_batch_persists_results_and_advances_the_cursor(self):
+        batch = [{"company": "Aurora", "key": "aurora", "index": 4,
+                  "adapter": True, "blocked": False, "reason": ""}]
+        nxt = {"company": "Rivian", "key": "rivian", "index": 5,
+               "adapter": True, "blocked": False, "reason": ""}
+        saved = []
+
+        def fake_run(*args):
+            report = {"companies": [{"status": "ok", "candidates": [{
+                "company": "aurora", "title": "ADAS Validation Engineer",
+                "location": "Mountain View, CA", "posted": "2026-11-30",
+                "url": "https://careers.example.com/1", "age": 0,
+            }]}]}
+            return subprocess.CompletedProcess(args, 0, json.dumps(report) + "\n", "")
+
+        with patch.object(ui_server, "run", side_effect=fake_run), \
+             patch.object(ui_server, "search_plan", return_value=batch + [nxt]), \
+             patch.object(ui_server, "save_state",
+                          side_effect=lambda payload: (saved.append(payload), {"ok": True, "output": "ok"})[1]), \
+             patch.dict(ui_server._SEARCH_JOB, {"status": "running", "candidates": []}):
+            ui_server._run_search_batch(batch, "all")
+            job = dict(ui_server._SEARCH_JOB)
+
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(saved[0]["last_search"]["candidate_count"], 1)
+        self.assertEqual(saved[1]["sweep"]["cursor"], "Rivian")
+        self.assertEqual(saved[1]["search_cursor"]["index"], 5)
 
     def test_start_initializes_checkpoint_and_cursor_before_running(self):
         calls = []
@@ -777,6 +857,8 @@ class UiTests(unittest.TestCase):
             'id="interviewCount"', 'id="interviewsOverview"', 'id="interviewsFull"',
             'id="pendingInterviewCount"', 'id="pendingInterviewsOverview"',
             'id="pendingInterviewsFull"', 'id="focusSelect"', 'id="jobsCount"',
+            'data-view="search"', 'id="view-search"', 'id="newSearch"',
+            'id="searchStatus"', 'id="searchCandidates"', 'id="searchFocusSelect"',
         ):
             self.assertIn(token, html)
 
