@@ -125,6 +125,16 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("flowchart TD", diagram)
         self.assertFalse((ROOT / "agent-block-diagram.html").exists())
 
+    def test_readme_embeds_the_canonical_diagram(self):
+        source = read(ROOT / "README.md")
+        canonical = read(ROOT / "agent-block-diagram.md")
+        pattern = r"```mermaid\r?\n(.*?)\r?\n```"
+        readme_match = re.search(pattern, source, re.DOTALL)
+        canonical_match = re.search(pattern, canonical, re.DOTALL)
+        self.assertIsNotNone(readme_match)
+        self.assertIsNotNone(canonical_match)
+        self.assertEqual(readme_match.group(1), canonical_match.group(1))
+
     def test_agent_diagram_has_a_local_readable_viewer(self):
         viewer = read(ROOT / "web" / "block-diagram.html")
         for token in (
