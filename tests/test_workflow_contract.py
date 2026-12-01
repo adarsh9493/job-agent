@@ -125,6 +125,20 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("flowchart TD", diagram)
         self.assertFalse((ROOT / "agent-block-diagram.html").exists())
 
+    def test_agent_diagram_has_a_local_readable_viewer(self):
+        viewer = read(ROOT / "web" / "block-diagram.html")
+        for token in (
+            "Agent block diagram", "Primary Orchestrator", "job-search",
+            "Data sub-agent", "gmail MCP", "playwright MCP",
+        ):
+            self.assertIn(token, viewer)
+        self.assertNotIn("<script", viewer)
+        self.assertNotIn("https://", viewer)
+        dashboard = read(ROOT / "web" / "index.html")
+        server = read(ROOT / "scripts" / "ui" / "server.py")
+        self.assertIn('href="/block-diagram.html"', dashboard)
+        self.assertIn('"/block-diagram.html"', server)
+
     def test_single_click_launcher_is_the_only_launcher(self):
         launcher = read(ROOT / "start-ui.cmd")
         self.assertFalse((ROOT / "start-ui.sh").exists())

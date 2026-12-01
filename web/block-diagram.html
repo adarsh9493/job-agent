@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Job Agent · Block diagram</title>
+<style>
+  :root{
+    --bg:#f5f7fb; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0;
+    --ui:#dbeafe; --ui-line:#2563eb; --ui-ink:#1e3a8a;
+    --control:#ede9fe; --control-line:#7c3aed; --control-ink:#4c1d95;
+    --agent:#cffafe; --agent-line:#0e7490; --agent-ink:#083344;
+    --gate:#fef3c7; --gate-line:#d97706; --gate-ink:#78350f;
+    --data:#e2e8f0; --data-line:#475569;
+    --ok:#dcfce7; --ok-line:#15803d; --ok-ink:#14532d;
+    --warn:#ffe4e6; --warn-line:#be123c; --warn-ink:#881337;
+    --mcp:#f3e8ff; --mcp-line:#9333ea; --mcp-ink:#581c87;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  main{max-width:1120px;margin:0 auto;padding:28px 22px 60px}
+  header{margin-bottom:22px}
+  .eyebrow{font-size:11px;font-weight:800;letter-spacing:.11em;text-transform:uppercase;color:var(--control-line)}
+  h1{margin:4px 0 4px;font-size:26px;letter-spacing:-.5px}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 12px}
+  p.subtitle{margin:0;color:var(--muted);font-size:13px}
+  code{background:#eef2ff;border-radius:5px;padding:1px 5px;font-size:12px}
+  .panel{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:0 8px 24px rgba(15,23,42,.05);margin-bottom:14px}
+  .row{display:flex;align-items:stretch;justify-content:center;gap:10px;flex-wrap:wrap}
+  .stack{display:flex;flex-direction:column;align-items:center;gap:7px;min-width:220px}
+  .card{border:1.5px solid;border-radius:12px;padding:10px 14px;text-align:center;min-width:190px;font-weight:800;font-size:13px}
+  .card small{display:block;font-weight:600;font-size:11px;opacity:.85;margin-top:3px}
+  .arrow{display:grid;place-items:center;color:#94a3b8;font-size:18px;font-weight:800;min-width:24px}
+  .arrow.label{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+  .link{border-top:1.5px dashed var(--mcp-line);color:var(--mcp-ink)}
+  .ui{background:var(--ui);border-color:var(--ui-line);color:var(--ui-ink)}
+  .control{background:var(--control);border-color:var(--control-line);color:var(--control-ink)}
+  .agent{background:var(--agent);border-color:var(--agent-line);color:var(--agent-ink)}
+  .gate{background:var(--gate);border-color:var(--gate-line);color:var(--gate-ink)}
+  .data{background:var(--data);border-color:var(--data-line);color:#0f172a}
+  .ok{background:var(--ok);border-color:var(--ok-line);color:var(--ok-ink)}
+  .warn{background:var(--warn);border-color:var(--warn-line);color:var(--warn-ink)}
+  .mcp{background:var(--mcp);border-color:var(--mcp-line);color:var(--mcp-ink)}
+  .branch{display:grid;gap:8px}
+  .branch-item{display:flex;align-items:center;gap:9px}
+  .branch-item .tag{min-width:92px;text-align:right;font-size:11px;font-weight:800;color:var(--muted);text-transform:uppercase}
+  .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;align-items:start}
+  .col{border:1px dashed var(--line);border-radius:14px;padding:12px;background:#f8fafc}
+  .col h3{font-size:12px;margin:0 0 10px;text-align:center;color:var(--muted)}
+  .foot{font-size:12px;color:var(--muted);text-align:center;margin-top:14px}
+  @media(max-width:620px){ main{padding:20px 12px 40px} .card{min-width:0;width:100%} }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="eyebrow">Architecture</div>
+    <h1>Agent block diagram</h1>
+    <p class="subtitle">Local, dependency-free view of the same flowchart kept in <code>agent-block-diagram.md</code>. <code>AGENTS.md</code> is the binding contract.</p>
+  </header>
+
+  <section class="panel">
+    <h2>Control plane</h2>
+    <div class="row">
+      <div class="card ui">User</div>
+      <div class="arrow">→</div>
+      <div class="card ui">Local Web UI<small>127.0.0.1 only · Start / Stop</small></div>
+      <div class="arrow">→</div>
+      <div class="card control">Primary Orchestrator<small>reads AGENTS.md + OpenCode agents/skills</small></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div class="card ok">One visible Playwright page<small>reused sequentially</small></div>
+      <div class="arrow">←</div>
+      <div class="card control">Atomic checkpoint<small>written through the data agent</small></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Run mode → discovery → documents</h2>
+    <div class="row">
+      <div class="card gate">Run mode</div>
+      <div class="arrow">→</div>
+      <div class="branch">
+        <div class="branch-item"><span class="tag">stopped</span><div class="card ok">Idle — no work</div></div>
+        <div class="branch-item"><span class="tag">running</span><div class="card agent">job-search<small>scanner-only discovery</small></div></div>
+      </div>
+    </div>
+    <div class="stack" style="margin:0 auto">
+      <div class="arrow">↓</div>
+      <div class="card agent">Candidate contract<small>company · title · location · posted · url · board_type · job_id · jd_url · provenance</small></div>
+      <div class="arrow">↓</div>
+      <div class="card agent">tailoring<small>Job.md + resume PDF + full-length cover letter PDF</small></div>
+      <div class="arrow">↓</div>
+      <div class="card gate">Per-job choice</div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Decision branches</h2>
+    <div class="cols">
+      <div class="col">
+        <h3>Apply manually</h3>
+        <div class="stack" style="margin:0 auto">
+          <div class="card ok">Ready for manual submission<small>tailor / queue / report · no form</small></div>
+          <div class="arrow">↓</div>
+          <div class="card data">Data sub-agent</div>
+        </div>
+      </div>
+      <div class="col">
+        <h3>Agent applies</h3>
+        <div class="stack" style="margin:0 auto">
+          <div class="card gate">guard → presubmit → two-pass review</div>
+          <div class="arrow">↓</div>
+          <div class="card gate">Eligibility / legal clear?</div>
+          <div class="branch">
+            <div class="branch-item"><span class="tag">no</span><div class="card warn">Pause + log blocker<small>inform user; skip role</small></div></div>
+            <div class="branch-item"><span class="tag">yes</span><div class="card gate">CAPTCHA + Easy Apply?</div></div>
+          </div>
+          <div class="branch">
+            <div class="branch-item"><span class="tag">yes</span><div class="card warn">Ask and wait → Manual Application Submission Needed</div></div>
+            <div class="branch-item"><span class="tag">no</span><div class="card ok">Submit on visible page → Submitted outcome</div></div>
+          </div>
+          <div class="arrow">↓</div>
+          <div class="card data">Data sub-agent</div>
+        </div>
+      </div>
+      <div class="col">
+        <h3>Profile default</h3>
+        <div class="stack" style="margin:0 auto">
+          <div class="card data">state.apply_choices<small>per-job override saved via data</small></div>
+          <div class="arrow">↓</div>
+          <div class="card data">Data sub-agent</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Support services and data ownership</h2>
+    <div class="cols">
+      <div class="col">
+        <h3>Narrow mail</h3>
+        <div class="stack" style="margin:0 auto">
+          <div class="card agent">feedback<small>narrow portal mail</small></div>
+          <div class="arrow">↓</div>
+          <div class="card agent">OTP / verification / confirmation / rejection<small>summaries only</small></div>
+          <div class="arrow">↓</div>
+          <div class="card data">Orchestrator + Data sub-agent</div>
+        </div>
+      </div>
+      <div class="col">
+        <h3>Interview prep</h3>
+        <div class="stack" style="margin:0 auto">
+          <div class="card agent">interview-prep<small>on demand</small></div>
+          <div class="arrow">↓</div>
+          <div class="card agent">screening / technical / deep-dive PDFs</div>
+          <div class="arrow">↓</div>
+          <div class="card data">Data sub-agent</div>
+        </div>
+      </div>
+      <div class="col">
+        <h3>Persisted state</h3>
+        <div class="stack" style="margin:0 auto">
+          <div class="card data">Data sub-agent<small>sole tracking writer</small></div>
+          <div class="arrow">↓</div>
+          <div class="card data">data/ state · tracker · queue<small>answers · events · archive · apply_choices</small></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>MCP scope</h2>
+    <div class="row">
+      <div class="card mcp">context7 · filesystem · github<small>sequential-thinking · general scope</small></div>
+      <div class="arrow link">⇢ orchestrator</div>
+      <div class="card mcp">gmail MCP<small>narrow job mail only</small></div>
+      <div class="arrow link">⇢ feedback</div>
+      <div class="card mcp">playwright MCP<small>apply path only · one page</small></div>
+      <div class="arrow link">⇢ visible page</div>
+    </div>
+  </section>
+
+  <p class="foot">Open <code>agent-block-diagram.md</code> on GitHub for the Mermaid source. Local view needs no internet, Node, or credentials.</p>
+</main>
+</body>
+</html>

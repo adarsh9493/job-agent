@@ -23,6 +23,7 @@ import fresh_scan  # noqa: E402
 import sweep  # noqa: E402
 
 WEB = ROOT / "web" / "index.html"
+DIAGRAM = ROOT / "web" / "block-diagram.html"
 PYTHON = sys.executable
 SEARCH_FOCI = ("all", "ivi", "test", "adas", "autonomy", "hil")
 JOB_LIMIT = 12
@@ -550,6 +551,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in {"/", "/index.html"}:
             self._send(200, WEB.read_bytes(), "text/html; charset=utf-8")
+        elif path in {"/block-diagram.html", "/agent-block-diagram"}:
+            self._send(200, DIAGRAM.read_bytes(), "text/html; charset=utf-8")
         elif path == "/api/state":
             self._json(boot())
         elif path == "/api/jobs":

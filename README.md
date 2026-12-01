@@ -7,6 +7,7 @@ All personal and generated data lives in `data/` and is **gitignored**. A clone 
 ## Start here
 
 - [agent-block-diagram.md](agent-block-diagram.md) — canonical Mermaid flowchart: orchestrator, sub-agents, gates, statuses, data ownership, and MCP scope.
+- [web/block-diagram.html](web/block-diagram.html) — same diagram as a self-contained local file; double-click it to view offline, or open **Rules → Open block diagram** in the dashboard.
 - [AGENTS.md](AGENTS.md) — binding hard rules and routing contract.
 - [SETUP.md](SETUP.md) — install, configure Gmail/mail access, and launch the UI.
 - [PREREQUISITES.md](PREREQUISITES.md) — runtime and tool requirements.
@@ -33,6 +34,7 @@ No Claude/Copilot/VS Code adapters or sync generator are used on this branch.
 AGENTS.md                 Primary orchestrator contract
 README.md                 This overview and link hub
 agent-block-diagram.md    GitHub-rendered Mermaid flowchart
+web/block-diagram.html    Local offline viewer for the same flowchart
 SETUP.md                  Install, MCP/Gmail setup, UI launch
 PREREQUISITES.md          Runtime and tool requirements
 CHANGELOG.md              Migration notes and test state
