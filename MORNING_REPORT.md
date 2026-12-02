@@ -1,7 +1,7 @@
 # Morning report — overnight overhaul
 
 Branch: `overnight-overhaul` (not merged).
-Baseline commit: `8512d48` (current-state checkpoint). Work commit: `8f54068` (code, tests, docs). Report commit: HEAD of `overnight-overhaul`.
+Baseline commit: `8512d48` (current-state checkpoint). Work commits: `8f54068` (code/tests/docs), `66c5ae5` (report), `a6cca1b` (final build marker); the latest report commit is HEAD.
 
 ## a) Status
 
