@@ -7,11 +7,11 @@ Baseline commit: `8512d48` (current-state checkpoint). Work commits: `8f54068` (
 
 | Part | Status | One line |
 |---|---|---|
-| 1. Agent apply + Tailor | Done (Torc dry run); Scout correction documented | Apply route/retry fixed, silent failures logged/visible, tailoring runs end to end, Torc dry run passed twice; Scout was already submitted and is audited below. |
+| 1. Agent apply + Tailor | Done / Torc submitted, Scout audited | Apply route/retry fixed, failures logged/visible, tailoring runs end to end; Torc dry run passed twice and was later submitted from the UI; Scout was already submitted and is audited below. |
 | 2. Strict accuracy + answer bank | Done / audited | Bank is used by meaning; sensitive answers require stored sources; citizenship/employer guards block wrong answers; per-job `answers_used.md`; audit findings below. |
 | 3. Keyword scan | Partly done / verdict: hybrid | Kept approved company boards as the discovery source and replaced role filtering with `config/search-profile.json` focuses/includes/second-tier/excludes and match reasons. No any-company crawler was added. |
-| 4. One job one screen + batch | Done / batch partly tested | Stage field drives all screens; batch button/progress/Stop implemented; orchestration unit-tested with 2 jobs, real 2–3-job dry-run not run (safety/time). |
-| 5. Email verification code | Done / real post-submit not exercised | Persistent Chrome profile, OTP detection, narrow mail read, resend once, code entry, no code logged; fake-portal test passed. Real post-submit OTP cannot be tested without submitting. |
+| 4. One job one screen + batch | Done / batch partly tested | Stage field drives all screens; batch button/progress/Stop on the Jobs page; orchestration unit-tested with 2 jobs, real 2–3-job dry-run not run (safety/time). |
+| 5. Email verification code | Done / real code domain fixed | The code email arrives from `greenhouse-mail.io`, not `greenhouse.io`; both Scout and Torc code emails are now found by the narrow lookup (unit-tested). Persistent Chrome profile, OTP detection, resend once and code entry remain. |
 | 6. Dashboard | Done | Left sidebar; Dashboard only Agent/Manual counts and applied-jobs list. |
 
 ## b) Scan verdict and reasoning
@@ -60,14 +60,14 @@ Implemented: `config/search-profile.json`, `scripts/scan/search_profile.py`, con
 ## f) Dry-run evidence
 
 - Torc Robotics dry run:
-  - `data/applications/current/TorcRobotics_8945038002/dry_run.md`
-  - `data/applications/current/TorcRobotics_8945038002/dry_run_screenshot.png`
-  - `data/applications/current/TorcRobotics_8945038002/answers_used.md`
+  - `data/applications/history/TorcRobotics_8945038002/dry_run.md`
+  - `data/applications/history/TorcRobotics_8945038002/dry_run_screenshot.png`
+  - `data/applications/history/TorcRobotics_8945038002/answers_used.md`
   - Result: form filled, two validation passes, presubmit `submit:true`, final Submit not clicked.
 - Fake-portal end-to-end submit/OTP tests:
   - `tests/test_ui_playwright.py` (UI click, cards, dashboard)
   - temporary fake portal tests run during development: submit confirmation and OTP entry passed.
-- Unit/integration: `181` tests pass, including stage transitions, batch orchestration, answer matching, citizenship/employer guards, and Playwright UI tests.
+- Unit/integration: `182` tests pass, including stage transitions, batch orchestration, answer matching, citizenship/employer guards, and Playwright UI tests.
 - Real Scout form validation after fix: `Do you currently work for Scout Motors? => No`; no missing fields. Scout was not re-submitted.
 
 ## g) NEEDS_MY_INPUT
@@ -75,12 +75,12 @@ Implemented: `config/search-profile.json`, `scripts/scan/search_profile.py`, con
 See `NEEDS_MY_INPUT.md`. Summary:
 
 1. Scout submitted with likely “currently work at Scout = Yes” — recommend contacting Scout/withdrawing.
-2. Torc is tailored and dry-run ready; confirm whether to submit it. It was not submitted.
+2. Torc was submitted from the UI after the report was written (tracker row 118); its `answers_used.md` shows non-US citizenship and the correct authorization/sponsorship answers. Review the confirmation screenshot if desired.
 3. If a U.S.-citizen claim appeared on another portal, provide the company/page so that specific form can be audited.
 
 ## h) Known issues
 
-- Real post-submit OTP was not exercised because it requires a real submission; the code path is tested against a fake OTP page and the browser stays open if no code arrives.
+- Real post-submit OTP: the missing `greenhouse-mail.io` sender domain was found and fixed; `_code_from_mail` now finds the Scout and Torc security emails. The Torc submission before this fix was completed after the code screen was handled in the browser.
 - Batch was unit-tested with two jobs; a real 2–3-job dry-run was not run because it would create multiple portal sessions and needs review time.
 - Any-company keyword discovery is not implemented; the approved company list remains the source.
 - Historical application forms have no stored snapshots, so the audit is limited to Scout/Torc evidence and the answer bank.

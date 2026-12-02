@@ -208,6 +208,7 @@
     <div class="row">
       <label for="scanFocus">Keyword focus</label>
       <select id="scanFocus">
+        <option value="all">All keyword focuses</option>
         <option value="adas" selected>ADAS validation and test</option>
         <option value="autonomy">Autonomous vehicle validation</option>
         <option value="hil">HIL / SIL / simulation validation</option>
@@ -216,9 +217,6 @@
         <option value="second_tier">Second-tier (QA / simulation / test infrastructure)</option>
       </select>
       <button id="scanNow" class="btn primary" type="button">Scan now</button>
-      <button id="batchApply" class="btn" type="button">Agent apply to remaining jobs</button>
-      <button id="batchStop" class="btn" type="button" hidden>Stop</button>
-      <span id="batchStatus" class="muted" hidden></span>
       <span id="scanStatus" class="muted">No scan has run yet.</span>
     </div>
     <div id="scanNotice" class="notice" hidden></div>
@@ -244,6 +242,11 @@
       <h2>Prepared jobs <span id="jobsCount" class="badge">0</span>
         <span id="legalBadge" class="badge warn" hidden></span></h2>
       <p class="muted">Live status updates automatically: Queued, Tailoring, Ready, Applying, Submitted or Needs my attention.</p>
+      <div class="row">
+        <button id="batchApply" class="btn primary" type="button">Agent apply to remaining jobs</button>
+        <button id="batchStop" class="btn" type="button" hidden>Stop</button>
+        <span id="batchStatus" class="muted" hidden></span>
+      </div>
       <div id="jobsList" class="list"><div class="muted">Loading…</div></div>
     </section>
     <details id="jobsDetails">
@@ -278,7 +281,7 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const FOCUS_LABELS = {
-  adas:"ADAS validation and test", autonomy:"Autonomous vehicle validation",
+  all:"All keyword focuses", adas:"ADAS validation and test", autonomy:"Autonomous vehicle validation",
   hil:"HIL / SIL / simulation validation", integration:"Software integration and validation",
   automation:"Test automation", second_tier:"Second-tier (QA / simulation / test infrastructure)"
 };

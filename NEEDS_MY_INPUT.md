@@ -16,12 +16,12 @@
 - Torc has a citizenship checkbox group; the overnight dry run selected “Citizen or Legal Permanent Resident of a different country” and logged India. The U.S.-citizen box was unchecked. Torc was **not submitted**.
 - If you saw a U.S.-citizen claim on another portal, send the company/page and I will audit that specific form before any further apply.
 
-## 3. Torc submission decision
+## 3. Torc submission
 
-- Torc is tailored and has a dry run with screenshot/log at
-  `data/applications/current/TorcRobotics_8945038002/dry_run_screenshot.png` and `dry_run.md`.
-- It was **not submitted tonight** (safety rule).
-- Recommendation: review the dry-run screenshot; if it looks correct, say “submit Torc” and I will run the real apply with the same verified form.
+- Torc was submitted from the UI after the report was written (tracker row 118).
+- Evidence: `data/applications/history/TorcRobotics_8945038002/confirmation_screenshot.png`, `answers_used.md`.
+- `answers_used.md` shows non-US citizenship, India, authorized Yes, sponsorship Yes. Review the screenshot if you want to confirm.
+- No further action is required unless you want that application reviewed/corrected.
 
 ## 4. Real OTP/security-code test
 

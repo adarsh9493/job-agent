@@ -760,11 +760,19 @@ def _validate_form(page, meta: dict, resume: Path, cover: Path,
 
 def _portal_domain(url: str) -> str:
     host = re.sub(r"^https?://", "", str(url or "")).split("/", 1)[0].lower()
-    for candidate in ("greenhouse.io", "lever.co", "ashbyhq.com", "smartrecruiters.com",
-                      "myworkdayjobs.com", "workday.com", "icims.com", "taleo.net"):
+    for candidate in ("greenhouse.io", "greenhouse-mail.io", "lever.co", "hire.lever.co",
+                      "ashbyhq.com", "smartrecruiters.com", "myworkdayjobs.com",
+                      "workday.com", "icims.com", "taleo.net"):
         if host.endswith(candidate) or f".{candidate}" in host:
             return candidate
     return host[4:] if host.startswith("www.") else host
+
+
+PORTAL_MAIL_ALIASES = {
+    "greenhouse.io": ["greenhouse-mail.io", "us.greenhouse-mail.io"],
+    "lever.co": ["hire.lever.co"],
+    "ashbyhq.com": ["ashbyhq.com"],
+}
 
 
 def _company_domain(company: str) -> str:
@@ -792,6 +800,9 @@ def _code_from_mail(meta: dict) -> tuple[str, str]:
                    _company_domain(meta.get("company", ""))):
         if domain and "." in domain and domain not in domains:
             domains.append(domain)
+        for alias in PORTAL_MAIL_ALIASES.get(domain, []):
+            if alias not in domains:
+                domains.append(alias)
     tokens = {token for token in re.findall(r"[a-z0-9]+",
                                            str(meta.get("company") or "").lower())
               if len(token) > 2}

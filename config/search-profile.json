@@ -3,6 +3,12 @@
   "default_focus": "adas",
   "focuses": [
     {
+      "key": "all",
+      "label": "All keyword focuses",
+      "titles": [],
+      "keywords": []
+    },
+    {
       "key": "adas",
       "label": "ADAS validation and test",
       "titles": ["ADAS validation engineer", "ADAS test engineer", "ADAS software validation", "driver assist validation", "driver assist test"],

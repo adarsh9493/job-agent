@@ -715,6 +715,24 @@ class DiscoveryTests(unittest.TestCase):
 
 
 class AnswerBankTests(unittest.TestCase):
+    def test_code_lookup_uses_greenhouse_mail_alias(self):
+        messages = [{"uid": "1", "from": "no-reply@us.greenhouse-mail.io",
+                     "subject": "Security code for your application to Acme",
+                     "date": "Wed, 02 Dec 2026 10:04:42 +0000"}]
+        def search(domain, since, limit=10):
+            return {"messages": messages} if domain == "greenhouse-mail.io" \
+                else {"messages": []}
+
+        with patch.object(apply_flow.mail_read, "search", side_effect=search) as lookup, \
+             patch.object(apply_flow.mail_read, "read_body",
+                          return_value={"body": "Your security code is 12345678."}):
+            code, source = apply_flow._code_from_mail(
+                {"company": "Acme", "url": "https://job-boards.greenhouse.io/acme/jobs/1"})
+        self.assertTrue(code)
+        self.assertEqual(len(code), 8)
+        self.assertEqual(source, "greenhouse-mail.io")
+        lookup.assert_any_call("greenhouse-mail.io", ANY, limit=10)
+
     def test_long_portal_label_matches_a_short_saved_question(self):
         long_label = ("Do you have any conflicts of interest that could affect your ability "
                       "to perform the duties of the role you are applying for at Scout Motors, "
@@ -1105,7 +1123,7 @@ class UiTests(unittest.TestCase):
         keys = {row["key"] for row in config["focuses"]}
         self.assertIn("adas", keys)
         self.assertIn("automation", keys)
-        self.assertNotIn("all", keys)
+        self.assertIn("all", keys)
 
     def test_search_focus_is_saved_through_the_checkpoint(self):
         calls = []
@@ -1445,20 +1463,19 @@ class VisaEligibilityTests(unittest.TestCase):
 
 
 class FocusTests(unittest.TestCase):
-    def test_the_all_roles_focus_is_gone(self):
-        self.assertNotIn("all", fresh_scan.ROLE_FOCI)
-        self.assertNotIn("all", ui_server.SEARCH_FOCI)
-        self.assertNotIn("all", checkpoint.SEARCH_FOCI)
+    def test_all_keyword_focus_is_available(self):
+        self.assertIn("all", fresh_scan.ROLE_FOCI)
+        self.assertIn("all", ui_server.SEARCH_FOCI)
+        self.assertIn("all", checkpoint.SEARCH_FOCI)
         self.assertEqual(fresh_scan.DEFAULT_FOCUS, "adas")
         self.assertEqual(ui_server.DEFAULT_FOCUS, "adas")
-        self.assertFalse(ui_server.set_focus("all")["ok"])
 
-    def test_legacy_all_focus_migrates_to_the_first_keyword(self):
+    def test_legacy_ivi_focus_migrates_to_adas(self):
         migrated, changed = __import__("migrate_state").migrate_payload(
-            {"schema_version": 1, "search_focus": "all"})
+            {"schema_version": 1, "search_focus": "ivi"})
         self.assertTrue(changed)
         self.assertEqual(migrated["search_focus"], "adas")
-        state = {"schema_version": 1, "search_focus": "all"}
+        state = {"schema_version": 1, "search_focus": "everything"}
         state["mode"] = "stopped"
         self.assertIn("search_focus", " ".join(checkpoint.validate_state(state)))
 

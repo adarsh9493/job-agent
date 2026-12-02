@@ -152,7 +152,7 @@ class PlaywrightUiTests(unittest.TestCase):
                                  "tailoring": {}, "applying": {}})))
             page.goto(f"http://127.0.0.1:{self.port}/", wait_until="domcontentloaded")
             page.get_by_role("button", name="Jobs", exact=True).click()
-            page.get_by_role("button", name="AGENT APPLY").wait_for(timeout=10000)
+            page.get_by_role("button", name="AGENT APPLY", exact=True).wait_for(timeout=10000)
             actions = page.locator(".job-actions button").all_inner_texts()
             self.assertEqual(actions, ["AGENT APPLY", "APPLIED MANUALLY"])
             for label in ("Resume", "Cover letter", "Job description", "Official posting"):

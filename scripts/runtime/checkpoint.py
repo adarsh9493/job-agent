@@ -26,7 +26,7 @@ SESSION_COUNTERS = (
     "submitted",
 )
 APPLY_CHOICES = ("manual", "agent")
-SEARCH_FOCI = ("adas", "autonomy", "hil", "integration", "automation",
+SEARCH_FOCI = ("all", "adas", "autonomy", "hil", "integration", "automation",
                "second_tier", "ivi", "test")
 
 
