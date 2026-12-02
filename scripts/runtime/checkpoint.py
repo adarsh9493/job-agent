@@ -26,7 +26,8 @@ SESSION_COUNTERS = (
     "submitted",
 )
 APPLY_CHOICES = ("manual", "agent")
-SEARCH_FOCI = ("ivi", "test", "adas", "autonomy", "hil")
+SEARCH_FOCI = ("adas", "autonomy", "hil", "integration", "automation",
+               "second_tier", "ivi", "test")
 
 
 def _is_nonnegative_integer(value):
@@ -133,7 +134,8 @@ def validate_state(state, expected_mode=None):
                 elif row.get("status") not in ("pending", "done"):
                     errors.append("regenerate_requests.status must be pending or done")
 
-    for name in ("tailoring_jobs", "apply_jobs", "application_records", "job_stages"):
+    for name in ("tailoring_jobs", "apply_jobs", "application_records",
+                 "job_stages", "batch_apply"):
         value = state.get(name)
         if value is not None and not isinstance(value, dict):
             errors.append(f"{name} must be an object")

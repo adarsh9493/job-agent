@@ -2,6 +2,15 @@
 
 All notable changes to this project. Maintenance sessions follow the phase plan in the maintenance brief; every phase records its test state here.
 
+## [Unreleased] - Overnight improvements (2026-12-02)
+
+- **Dry-run apply:** browser opens, fills the form, passes two verification checks and presubmit, then stops before final Submit; saves `dry_run.md`, `dry_run_screenshot.png` and `answers_used.md`. Real submit remains enabled.
+- **Accuracy guards:** H-1B profiles can never select U.S. Citizen/PR; employer questions use profile employers; sensitive bank matches require high confidence; per-application sources recorded.
+- **OTP:** persistent Chrome profile, email-code detection, narrow portal/company mail query, resend once, no code/body logging, page stays open if unresolved.
+- **Scan profile:** `config/search-profile.json` drives focuses, includes, second-tier and excludes; new Search options and match reasons.
+- **Batch apply:** one job at a time with progress and Stop; failures park and continue.
+- **Dashboard:** left sidebar; only Agent/Manual counts and applied jobs list.
+
 ## [Unreleased] - Apply reliability, answer bank, dashboard and stages (2026-12-01)
 
 - **Agent apply reliability:** added apply/ui logs, explicit visible errors, fixed the Retry button calling the wrong endpoint, repaired Greenhouse react-select/checkbox/file-upload filling, and added two-pass field validation against the answers bank and tailored attachments before automatic submit. CAPTCHA/login stops for the user.

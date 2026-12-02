@@ -135,7 +135,7 @@ flowchart TD
 
 The local UI has exactly three top-level tabs:
 
-- **Search**: one `Scan now` action, role-focus selector, concise run status, candidate list, targeted JD side panel, skip-reason selector, and a collapsed Scan details drawer with per-company funnel counts, rejection reasons, coverage, held roles, and ranked unscanned boards.
+- **Search**: one `Scan now` action, config-driven keyword focus selector, concise run status, candidate list with match reason, skip-reason selector, batch `Agent apply to remaining jobs` with Stop, and a collapsed Scan details drawer with per-company funnel counts, rejection reasons, coverage, held roles, and ranked unscanned boards.
 - **Jobs**: tailored roles with live status, match score, resume / cover-letter / `Job.md` links, and the official posting. Ready cards expose exactly `AGENT APPLY` and `APPLIED MANUALLY`; agent apply runs guard, two-pass review, presubmit and a visible submit, while manual records the application without opening a browser. Either action leaves Ready and updates the tracker.
 - **Dashboard**: Agent and Manual application counts plus the applied-jobs list (company, title, date applied, how applied, job link, match/status). Counts come from `tracker.py metrics`, not the workbook's raw row count. Navigation is a left sidebar.
 

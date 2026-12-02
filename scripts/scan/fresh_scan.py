@@ -33,6 +33,7 @@ if str(RUNTIME) not in sys.path:
     sys.path.append(str(RUNTIME))
 import company_policy  # noqa: E402
 import jd_gates  # noqa: E402
+import search_profile  # noqa: E402
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 REQUEST_TIMEOUT = 20
@@ -154,26 +155,12 @@ TESTER = re.compile(
     r"\b(test|testing|validation|verif\w*|integration|hils?|sils?|mils?|"
     r"simulation|sensor validation|test automation|reliability\s+(test|validation))\b", re.I)
 
-# Session-selected search focus. Every option stays inside the existing tester/validation
-# gate; it narrows the in-scope pool instead of widening it to unrelated engineering roles.
-# There is no "all roles" option: a scan always runs one selected keyword focus.
-ROLE_FOCI = ("ivi", "test", "adas", "autonomy", "hil")
-DEFAULT_FOCUS = ROLE_FOCI[0]
-FOCUS_PATTERNS = {
-    "ivi": re.compile(
-        r"(\bivi\b|in.?vehicle infotainment|infotainment|\bhmi\b|"
-        r"human machine interface|cockpit|digital cluster|instrument cluster)", re.I),
-    "test": TESTER,
-    "adas": re.compile(
-        r"(\badas\b|advanced driver assist\w*|driver assist\w*|"
-        r"collision avoidance|lane keep|adaptive cruise)", re.I),
-    "autonomy": re.compile(
-        r"(\bautonom\w*|self.?driv\w*|\bav\b|robotaxi|driverless|"
-        r"autonomous vehicle)", re.I),
-    "hil": re.compile(
-        r"(\bhils?\b|hardware.?in.?the.?loop|\bsils?\b|software.?in.?the.?loop|"
-        r"\bmils?\b|model.?in.?the.?loop)", re.I),
-}
+# Session-selected keyword focus. Config is the single source of truth; legacy
+# keys remain accepted for existing checkpoints but are not shown in the UI.
+ROLE_FOCI = search_profile.allowed(include_aliases=True)
+DEFAULT_FOCUS = search_profile.DEFAULT
+FOCUS_PATTERNS = {key: search_profile.pattern(key) for key in search_profile.KEYS}
+
 
 # Exclude all development/design/manufacturing/process/quality/supplier/calibration/controls/hardware roles
 # Also exclude operator, technician, student, co-op, intern, contract roles
@@ -537,14 +524,18 @@ def title_bucket(title: str, focus: str = DEFAULT_FOCUS) -> tuple[str, str]:
     full JD decides scope; elsewhere it stays parked for review.
     """
     if focus not in FOCUS_PATTERNS:
-        return "out", "invalid-focus"
+        if search_profile.focus(focus) is None:
+            return "out", "invalid-focus"
+    excluded = search_profile.excluded(title)
+    if excluded:
+        return "out", f"exclude:{excluded}"
     if not TESTER.search(title):
         return "out", "no-tester-keyword"
     if MGR_OUT.search(title):
         return "out", "manager"
     if JUNK_OUT.search(title):
         return "out", "junk"
-    pattern = FOCUS_PATTERNS[focus]
+    pattern = FOCUS_PATTERNS.get(focus) or search_profile.pattern(focus)
     if pattern is not None and not pattern.search(title):
         return "out", f"focus:{focus}"
     if DEV_OUT.search(title):
@@ -659,7 +650,9 @@ def scan_company(key: str, company: str, focus: str = DEFAULT_FOCUS, max_days: i
         entry["counts"]["eligible"] += 1
         entry["postings"].append(posting)
 
-        row = {**posting, "freshness": label, "freshness_rank": rank}
+        score, match_reason = search_profile.match_reason(title, focus)
+        row = {**posting, "freshness": label, "freshness_rank": rank,
+               "match_score": score, "match_reason": match_reason}
         if posting["title_bucket"] == "ambiguous":
             row["jd_required"] = jd_business
             row["jd_reason"] = "ambiguous-title" if jd_business else "ambiguous-title-review"

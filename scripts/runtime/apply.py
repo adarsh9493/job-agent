@@ -408,7 +408,7 @@ def _answer_for(label: str, context: dict, company: str) -> str:
     if "agreement" in lowered or "non-compete" in lowered or "restrict" in lowered:
         return _bank_value(question, 0.4) or "No"
 
-    return _bank_value(question, 0.5)
+    return _bank_value(question, 0.8 if _is_sensitive(question) else 0.5)
 
 
 def _combobox_text(field) -> str:
@@ -511,26 +511,33 @@ def _set_combobox(page, field, answer: str) -> bool:
 
 
 
-def _choose_citizenship(page) -> None:
+def _choose_citizenship(page) -> dict:
     us_citizen = _is_us_citizen_or_pr()
     boxes = page.locator("input[type=checkbox]")
     labels = [(_field_label(boxes.nth(i)), boxes.nth(i)) for i in range(boxes.count())]
     names = {label.lower() for label, _ in labels if label}
     if not any("u.s. citizen" in text or "legal permanent resident" in text
                for text in names):
-        return
+        return {}
+    choice = ""
     for label, box in labels:
         lowered = label.lower()
         if "u.s. citizen or legal permanent resident" in lowered:
             if us_citizen:
                 box.check()
+                choice = "U.S. Citizen or Legal Permanent Resident"
             elif box.is_checked():
                 box.uncheck()
         elif "citizen or legal permanent resident of a different country" in lowered:
             if not us_citizen:
                 box.check()
+                choice = "Citizen or Legal Permanent Resident of a different country"
             elif box.is_checked():
                 box.uncheck()
+    if choice:
+        return {"question": "Citizenship / permanent-residency status",
+                "answer": choice, "source": "profile.json work_authorization"}
+    return {}
 
 
 def _choose_sanctioned(page) -> None:
@@ -547,9 +554,10 @@ def _choose_sanctioned(page) -> None:
                 continue
 
 
-def _fill_form(page, meta: dict, resume: Path, cover: Path) -> None:
+def _fill_form(page, meta: dict, resume: Path, cover: Path) -> list[dict]:
     context = _profile_context()
     company = str(meta.get("company") or "")
+    used: list[dict] = []
     for pattern, key in FIELD_PATTERNS:
         _fill(page, pattern, _identity().get(key, ""))
 
@@ -584,11 +592,16 @@ def _fill_form(page, meta: dict, resume: Path, cover: Path) -> None:
                 _set_combobox(page, field, answer)
             else:
                 field.fill(answer)
+            if _is_sensitive(label):
+                used.append({"question": label, "answer": answer,
+                             "source": _source_for(label, answer, context)})
         except Exception:
             continue
 
     _choose_sanctioned(page)
-    _choose_citizenship(page)
+    citizenship = _choose_citizenship(page)
+    if citizenship:
+        used.append(citizenship)
 
     files = page.locator("input[type=file]")
     try:
@@ -607,6 +620,7 @@ def _fill_form(page, meta: dict, resume: Path, cover: Path) -> None:
                 page.wait_for_timeout(1200)
     except Exception:
         pass
+    return used
 
 
 def _empty_required(page) -> list[str]:
@@ -850,7 +864,9 @@ def _enter_otp(page, fields: list, code: str) -> bool:
 def _await_submission(page, folder: Path, meta: dict, timeout: int | None = None) -> dict:
     """Wait for confirmation or a verification-code screen; never close early."""
     deadline = time.time() + (OTP_TIMEOUT if timeout is None else timeout)
+    started = time.time()
     attempts = 0
+    resent = False
     while time.time() < deadline:
         page.wait_for_timeout(2500)
         try:
@@ -882,6 +898,18 @@ def _await_submission(page, folder: Path, meta: dict, timeout: int | None = None
                 _enter_otp(page, fields, code)
             else:
                 _log("otp_waiting", company=meta.get("company"))
+                if not resent and time.time() - started > 20:
+                    for name in (r"resend", r"send (a )?new code", r"send code"):
+                        try:
+                            button = page.get_by_role(
+                                "button", name=re.compile(name, re.I)).first
+                            if button.count() and button.is_visible():
+                                button.click()
+                                resent = True
+                                _log("otp_resend", company=meta.get("company"))
+                                break
+                        except Exception:
+                            continue
     return {"ok": False, "needs_attention": True,
             "reason": ("security code or login verification is required; the browser "
                        "was kept open. Enter the code in the open page, then use Retry/"
@@ -889,7 +917,46 @@ def _await_submission(page, folder: Path, meta: dict, timeout: int | None = None
             "page_open": True}
 
 
-def _browser_submit(page, folder: Path, meta: dict, resume: Path, cover: Path) -> dict:
+def _is_sensitive(label: str) -> bool:
+    text = str(label or "").lower()
+    return any(word in text for word in (
+        "citizen", "permanent resident", "work authorization", "authorized to work",
+        "visa", "sponsor", "salary", "compensation", "relocat", "start date",
+        "availability", "clearance", "export", "criminal", "disability", "veteran",
+        "gender", "race", "ethnicity", "eeo", "self-identify", "pronoun"))
+
+
+def _source_for(label: str, answer: str, context: dict) -> str:
+    for match in answers_bank.find(label, 3):
+        if match.get("score", 0) >= 0.5 and str(match.get("answer")) == answer:
+            return f"answers-bank: {match.get('question')}"
+    lowered = str(label or "").lower()
+    if "citizen" in lowered or "resident" in lowered:
+        return "profile.json work_authorization"
+    if "authorized" in lowered or "sponsor" in lowered or "visa" in lowered:
+        return "profile.json work_authorization"
+    if "salary" in lowered or "compensation" in lowered:
+        return "profile.json logistics.salary_floor"
+    if "relocat" in lowered:
+        return "profile.json logistics.relocation"
+    if "start date" in lowered or "availability" in lowered:
+        return "profile.json logistics.start_date"
+    if "employ" in lowered or "work for" in lowered:
+        return "profile.json application_basics.employment"
+    return "profile.json / derived rule"
+
+
+def _write_answers_used(folder: Path, used: list[dict]) -> None:
+    path = folder / "answers_used.md"
+    lines = ["# Answers used", "", "| Question | Answer | Source |", "| --- | --- | --- |"]
+    for row in used:
+        lines.append(f"| {row.get('question', '')} | {row.get('answer', '')} | "
+                     f"{row.get('source', '')} |")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _browser_submit(page, folder: Path, meta: dict, resume: Path, cover: Path,
+                   dry_run: bool = False) -> dict:
     _log("browser_open", company=meta.get("company"), folder=folder.name)
     page.goto(meta.get("url") or "", wait_until="domcontentloaded", timeout=60000)
     _dismiss_banners(page)
@@ -913,13 +980,16 @@ def _browser_submit(page, folder: Path, meta: dict, resume: Path, cover: Path) -
     except Exception:
         pass
     issues: list[str] = []
+    used: list[dict] = []
     try:
         require_cover = page.locator("#cover_letter").count() > 0 \
             or page.locator("input[type=file]").count() > 1
     except Exception:
         require_cover = False
     for attempt in range(2):
-        _fill_form(page, meta, resume, cover)
+        filled = _fill_form(page, meta, resume, cover)
+        if filled:
+            used = filled
         page.wait_for_timeout(600)
         issues = _validate_form(page, meta, resume, cover, require_cover=require_cover)
         _log("fill_validation", company=meta.get("company"), attempt=attempt + 1,
@@ -938,6 +1008,7 @@ def _browser_submit(page, folder: Path, meta: dict, resume: Path, cover: Path) -
         return {"ok": False, "needs_attention": True,
                 "reason": "second form verification failed: " + "; ".join(issues[:8]),
                 "questions": issues}
+    _write_answers_used(folder, used)
 
     # Re-run the final gate immediately before the visible Submit.
     gate = presubmit.evaluate(meta.get("company"), meta.get("title"), meta.get("job_id"),
@@ -946,6 +1017,26 @@ def _browser_submit(page, folder: Path, meta: dict, resume: Path, cover: Path) -
         _log("presubmit_blocked", company=meta.get("company"), reason=gate.get("reason", ""))
         return {"ok": False, "needs_attention": True,
                 "reason": f"presubmit stopped the submit: {gate.get('reason', 'unknown')}"}
+
+    if dry_run:
+        try:
+            page.screenshot(path=str(folder / "dry_run_screenshot.png"), full_page=True)
+        except Exception:
+            try:
+                page.screenshot(path=str(folder / "dry_run_screenshot.png"))
+            except Exception as error:
+                _log("dry_run_screenshot_failed", company=meta.get("company"),
+                     error=str(error)[:200])
+        (folder / "dry_run.md").write_text(
+            "# Dry run\n\n"
+            "The browser opened, the form was filled, two verification passes passed, "
+            "and presubmit returned submit=true. The final Submit was NOT clicked.\n\n"
+            f"- Company: {meta.get('company', '')}\n- Title: {meta.get('title', '')}\n"
+            f"- URL: {meta.get('url', '')}\n- Sensitive answers: {len(used)}\n",
+            encoding="utf-8")
+        _log("dry_run_stopped", company=meta.get("company"), folder=folder.name)
+        return {"ok": True, "dry_run": True, "submitted": False,
+                "reason": "dry run: form filled and verified twice; stopped before Submit"}
 
     submit_button = None
     for name in (r"submit application", r"^submit$", r"^apply$", r"send application"):
@@ -987,9 +1078,7 @@ def run(folder, match=None, dry_run: bool = False) -> dict:
                 "reason": f"presubmit failed: {gate.get('reason', 'unknown')}",
                 "check": gate.get("check", ""), "gate": gate}
     if dry_run:
-        return {"ok": True, "submitted": True, "dry_run": True,
-                "reason": "dry run: guard and presubmit passed; nothing was submitted",
-                "match": score, "folder": str(folder)}
+        _log("dry_run_browser_start", company=meta.get("company"), folder=folder.name)
 
     _close_open()
     try:
@@ -999,13 +1088,27 @@ def run(folder, match=None, dry_run: bool = False) -> dict:
                 "reason": "Playwright is not installed in this Python environment"}
 
     runtime = sync_playwright().start()
+    profile_dir = ROOT / "data" / "state" / "browser-profile"
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    browser = None
     try:
         try:
-            browser = runtime.chromium.launch(headless=False, channel="chrome")
+            context = runtime.chromium.launch_persistent_context(
+                str(profile_dir), headless=False, channel="chrome")
         except Exception:
-            browser = runtime.chromium.launch(headless=False)
-        context = browser.new_context()
-        page = context.new_page()
+            try:
+                context = runtime.chromium.launch_persistent_context(
+                    str(profile_dir), headless=False)
+            except Exception:
+                browser = runtime.chromium.launch(headless=False, channel="chrome")
+                context = browser.new_context()
+        pages = context.pages
+        page = pages[0] if pages else context.new_page()
+        for extra in pages[1:]:
+            try:
+                extra.close()
+            except Exception:
+                pass
     except Exception as error:
         try:
             runtime.stop()
@@ -1016,11 +1119,12 @@ def run(folder, match=None, dry_run: bool = False) -> dict:
     global _OPEN
     _OPEN = {"playwright": runtime, "browser": browser, "context": context, "page": page}
     try:
-        result = _browser_submit(page, folder, meta, resumes[0], covers[0])
+        result = _browser_submit(page, folder, meta, resumes[0], covers[0],
+                                 dry_run=dry_run)
     except Exception as error:
         result = {"ok": False, "needs_attention": True,
                   "reason": f"apply flow stopped: {error}"}
-    if result.get("submitted"):
+    if result.get("submitted") or result.get("dry_run"):
         _close_open()
     else:
         # Keep the browser open so the user can finish CAPTCHA/OTP/login steps.

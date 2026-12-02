@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -29,9 +30,9 @@ import sweep  # noqa: E402
 
 WEB = ROOT / "web" / "index.html"
 PYTHON = sys.executable
-SERVER_BUILD = "2026-12-01-ui12"
-SEARCH_FOCI = ("ivi", "test", "adas", "autonomy", "hil")
-DEFAULT_FOCUS = SEARCH_FOCI[0]
+SERVER_BUILD = "2026-12-01-ui13"
+SEARCH_FOCI = fresh_scan.ROLE_FOCI
+DEFAULT_FOCUS = fresh_scan.DEFAULT_FOCUS
 JOB_LIMIT = 50
 SEARCH_RESULT_LIMIT = 80
 SEARCH_SCAN_VERSION = 2
@@ -218,6 +219,15 @@ def search_plan() -> list[dict]:
             "role_check": company_policy.requires_role_check(name),
         })
     return rows
+
+
+def search_profile_payload() -> dict:
+    profile = fresh_scan.search_profile
+    return {"ok": True, "default": profile.DEFAULT,
+            "options": [{"key": row.get("key"), "label": row.get("label")}
+                        for row in profile.FOCUSES],
+            "include_keywords": profile.INCLUDES,
+            "exclude_keywords": profile.EXCLUDES}
 
 
 def search_snapshot() -> dict:
@@ -412,6 +422,106 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
             _SEARCH_JOB.update({"status": "error", "finished_at": _now(),
                                 "progress": "Scan interrupted; the next click resumes remaining boards.",
                                 "error": str(error)[:400]})
+
+
+def batch_state() -> dict:
+    value = state_value("batch_apply", {})
+    return value if isinstance(value, dict) else {}
+
+
+def _set_batch(**patch) -> dict:
+    rows = {**batch_state(), **patch, "updated_at": _now()}
+    saved = save_state({"batch_apply": rows})
+    return {"ok": bool(saved.get("ok")), **rows, "output": saved.get("output", "")}
+
+
+def _batch_candidates() -> list[dict]:
+    last = state_value("last_search", {})
+    last = last if isinstance(last, dict) else {}
+    skipped = state_value("skipped_candidates", {})
+    skipped = skipped if isinstance(skipped, dict) else {}
+    rows = []
+    for candidate in last.get("candidates") or []:
+        key = str(candidate.get("key") or "")
+        if not key or key in skipped:
+            continue
+        stage = _best_stage(key, str(candidate.get("url") or ""))
+        if stage.get("stage") in {"candidate", "tailored"}:
+            rows.append({**candidate, "stage": stage.get("stage"),
+                         "folder": stage.get("folder", "")})
+    return rows
+
+
+def _wait_batch(kind: str, key: str, targets: set[str], timeout: int = 360) -> str:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if kind == "tailor":
+            record = tailoring_state().get(key) or {}
+        elif kind == "apply":
+            record = apply_job_state().get(key) or {}
+        else:
+            record = {}
+        if str(record.get("status") or "") in targets:
+            return str(record.get("status"))
+        time.sleep(2)
+    return "timeout"
+
+
+def _run_batch(rows: list[dict]) -> None:
+    parked = []
+    total = len(rows)
+    for index, candidate in enumerate(rows, start=1):
+        if batch_state().get("stop_requested"):
+            break
+        company = str(candidate.get("company") or "")
+        title = str(candidate.get("title") or "")
+        _set_batch(running=True, index=index, total=total, current=f"{company} · {title}",
+                   parked=parked, error="")
+        record = _best_stage(str(candidate.get("key") or ""),
+                             str(candidate.get("url") or ""))
+        stage = str(record.get("stage") or "")
+        folder = str(record.get("folder") or "")
+        if stage != "tailored":
+            started = start_tailoring(candidate)
+            if not started.get("ok"):
+                parked.append({"company": company, "title": title,
+                               "reason": started.get("error", "tailoring failed")})
+                continue
+            folder = started.get("key", "")
+            if _wait_batch("tailor", folder, {"ready", "error"}) != "ready":
+                reason = (tailoring_state().get(folder) or {}).get("error", "tailoring failed")
+                parked.append({"company": company, "title": title, "reason": reason})
+                continue
+        else:
+            folder = str(candidate.get("folder") or "")
+        started = start_agent_apply(folder)
+        if not started.get("ok"):
+            parked.append({"company": company, "title": title,
+                           "reason": started.get("error", "apply could not start")})
+            continue
+        result = _wait_batch("apply", folder, {"submitted", "needs_attention"})
+        if result != "submitted":
+            reason = (apply_job_state().get(folder) or {}).get("reason", "needs attention")
+            parked.append({"company": company, "title": title, "reason": reason})
+    _set_batch(running=False, current="", stopped=bool(batch_state().get("stop_requested")),
+               parked=parked, finished_at=_now())
+
+
+def start_batch() -> dict:
+    current = batch_state()
+    if current.get("running"):
+        return {"ok": False, "error": "a batch is already running"}
+    rows = _batch_candidates()
+    if not rows:
+        return {"ok": False, "error": "no remaining candidates to apply"}
+    _set_batch(running=True, stop_requested=False, index=0, total=len(rows),
+               current="Starting batch", parked=[], error="")
+    threading.Thread(target=_run_batch, args=(rows,), daemon=True).start()
+    return {"ok": True, "total": len(rows)}
+
+
+def stop_batch() -> dict:
+    return _set_batch(stop_requested=True)
 
 
 def prepare_candidate(payload: dict) -> dict:
@@ -1267,7 +1377,8 @@ def live_payload() -> dict:
     return {"ok": True, "jobs": jobs(),
             "metrics": metrics_payload().get("metrics") or {},
             "applied_jobs": summary.get("applied_jobs") or [],
-            "tailoring": tailoring_state(), "applying": apply_job_state()}
+            "tailoring": tailoring_state(), "applying": apply_job_state(),
+            "batch": batch_state()}
 
 
 def queue_rows() -> dict:
@@ -1331,6 +1442,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(queue_rows())
         elif path == "/api/search":
             self._json(search_snapshot())
+        elif path == "/api/search/profile":
+            self._json(search_profile_payload())
         elif path.startswith("/api/file/"):
             parts = path.removeprefix("/api/file/").strip("/").split("/")
             target = job_file(unquote(parts[0]), unquote(parts[1])) if len(parts) == 2 else None
@@ -1381,6 +1494,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(set_focus(str(payload.get("focus", ""))))
         elif path == "/api/search/start":
             self._json(start_search())
+        elif path == "/api/batch/start":
+            self._json(start_batch())
+        elif path == "/api/batch/stop":
+            self._json(stop_batch())
         elif path == "/api/candidate/jd":
             self._json(prepare_candidate(payload))
         elif path == "/api/candidate/tailor":

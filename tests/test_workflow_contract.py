@@ -70,6 +70,8 @@ ALLOWED_ROOT_FILES = {
     "AGENTS.md",
     "CHANGELOG.md",
     "LICENSE",
+    "MORNING_REPORT.md",
+    "NEEDS_MY_INPUT.md",
     "PREREQUISITES.md",
     "README.md",
     "SETUP.md",
@@ -436,24 +438,25 @@ class CheckpointTests(unittest.TestCase):
 
 class ScannerTests(unittest.TestCase):
     def test_keeps_senior_individual_contributors_and_rejects_managers(self):
-        self.assertIsNone(fresh_scan.in_scope("Senior ADAS Validation Engineer", "test"))
-        self.assertEqual(fresh_scan.in_scope("ADAS Validation Manager", "test"), "manager")
+        self.assertIsNone(fresh_scan.in_scope("Senior ADAS Validation Engineer", "adas"))
+        self.assertEqual(fresh_scan.in_scope("ADAS Validation Manager", "adas"), "manager")
 
     def test_rejects_product_software_engineering(self):
-        self.assertIsNotNone(fresh_scan.in_scope("Software Engineer", "test"))
-        self.assertIsNone(fresh_scan.in_scope("Software Validation Engineer", "test"))
+        self.assertIsNotNone(fresh_scan.in_scope("Software Engineer", "integration"))
+        self.assertIsNone(fresh_scan.in_scope("Software Validation Engineer", "integration"))
 
     def test_keeps_verification_titled_roles(self):
         self.assertIsNone(fresh_scan.in_scope(
-            "Senior/Staff Systems Engineer, Autonomy Verification", "test"))
-        self.assertIsNone(fresh_scan.in_scope("Verification Engineer, ADAS", "test"))
+            "Senior/Staff Systems Engineer, Autonomy Verification", "autonomy"))
+        self.assertIsNone(fresh_scan.in_scope("Verification Engineer, ADAS", "adas"))
 
     def test_role_focus_narrows_the_in_scope_pool(self):
-        self.assertIsNone(fresh_scan.in_scope("Infotainment Software Verification Engineer", "ivi"))
+        self.assertEqual(fresh_scan.in_scope(
+            "Infotainment Software Verification Engineer", "adas"), "focus:adas")
         self.assertIsNone(fresh_scan.in_scope("Senior HIL Core Engineer", "hil"))
         self.assertIsNone(fresh_scan.in_scope("Autonomous Vehicle Test Engineer", "autonomy"))
         self.assertEqual(
-            fresh_scan.in_scope("Senior HIL Core Engineer", "ivi"), "focus:ivi"
+            fresh_scan.in_scope("Senior HIL Core Engineer", "adas"), "focus:adas"
         )
         self.assertEqual(
             fresh_scan.in_scope("ADAS Validation Engineer", "autonomy"), "focus:autonomy"
@@ -553,11 +556,11 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_title_buckets_and_jd_required_for_ambiguous_oem_role(self):
         bucket, reason = fresh_scan.title_bucket(
-            "Hardware Development and Validation Engineer", "test")
+            "ADAS Hardware Development and Validation Engineer", "adas")
         self.assertEqual((bucket, reason), ("ambiguous", "ambiguous-title"))
 
         posting = {
-            "title": "Hardware Development and Validation Engineer",
+            "title": "ADAS Hardware Development and Validation Engineer",
             "location": "Detroit, MI", "posted": date.today().isoformat(),
             "url": "https://careers.example.com/jobs/42",
         }
@@ -565,7 +568,7 @@ class DiscoveryTests(unittest.TestCase):
              patch.object(fresh_scan.company_policy, "verdict_for",
                           return_value={"verdict": "in"}), \
              patch.object(fresh_scan.company_policy, "business_line", return_value="oem"):
-            entry = fresh_scan.scan_company("generalmotors", "General Motors", "test")
+            entry = fresh_scan.scan_company("generalmotors", "General Motors", "adas")
 
         self.assertEqual(entry["candidates"], [])
         self.assertEqual(len(entry["ambiguous"]), 1)
@@ -1089,6 +1092,21 @@ class UiTests(unittest.TestCase):
             self.assertNotIn("ACME_0", [row["key"] for row in rows])
             self.assertEqual(rows[0]["key"], "ACME_1")
 
+    def test_search_config_and_batch_endpoints_are_wired(self):
+        source = read(ROOT / "scripts" / "ui" / "server.py")
+        for route in ("/api/search/profile", "/api/batch/start", "/api/batch/stop"):
+            self.assertIn(route, source)
+        html = read(ROOT / "web" / "index.html")
+        for token in ('id="batchApply"', 'id="batchStatus"', 'id="batchStop"',
+                      "Agent apply to remaining jobs", "/api/batch/start"):
+            self.assertIn(token, html)
+        config = json.loads((ROOT / "config" / "search-profile.json")
+                            .read_text(encoding="utf-8"))
+        keys = {row["key"] for row in config["focuses"]}
+        self.assertIn("adas", keys)
+        self.assertIn("automation", keys)
+        self.assertNotIn("all", keys)
+
     def test_search_focus_is_saved_through_the_checkpoint(self):
         calls = []
 
@@ -1431,23 +1449,28 @@ class FocusTests(unittest.TestCase):
         self.assertNotIn("all", fresh_scan.ROLE_FOCI)
         self.assertNotIn("all", ui_server.SEARCH_FOCI)
         self.assertNotIn("all", checkpoint.SEARCH_FOCI)
-        self.assertEqual(fresh_scan.DEFAULT_FOCUS, "ivi")
-        self.assertEqual(ui_server.DEFAULT_FOCUS, "ivi")
+        self.assertEqual(fresh_scan.DEFAULT_FOCUS, "adas")
+        self.assertEqual(ui_server.DEFAULT_FOCUS, "adas")
         self.assertFalse(ui_server.set_focus("all")["ok"])
 
     def test_legacy_all_focus_migrates_to_the_first_keyword(self):
         migrated, changed = __import__("migrate_state").migrate_payload(
             {"schema_version": 1, "search_focus": "all"})
         self.assertTrue(changed)
-        self.assertEqual(migrated["search_focus"], "ivi")
+        self.assertEqual(migrated["search_focus"], "adas")
         state = {"schema_version": 1, "search_focus": "all"}
         state["mode"] = "stopped"
         self.assertIn("search_focus", " ".join(checkpoint.validate_state(state)))
 
     def test_scan_uses_only_the_selected_keyword(self):
         self.assertEqual(
-            fresh_scan.in_scope("Senior HIL Core Engineer", "ivi"), "focus:ivi")
+            fresh_scan.in_scope("Senior HIL Core Engineer", "adas"), "focus:adas")
         self.assertIsNone(fresh_scan.in_scope("Senior HIL Core Engineer", "hil"))
+        self.assertIsNone(fresh_scan.in_scope("ADAS Validation Engineer", "adas"))
+        self.assertEqual(fresh_scan.in_scope("Powertrain Validation Engineer", "adas"),
+                         "exclude:powertrain")
+        self.assertEqual(fresh_scan.in_scope("Battery Test Engineer", "automation"),
+                         "exclude:battery")
 
 
 class TailoringFlowTests(unittest.TestCase):
@@ -1609,6 +1632,35 @@ class StageTests(unittest.TestCase):
 
 
 
+class BatchTests(unittest.TestCase):
+    def test_batch_processes_one_job_at_a_time_and_parks_failures(self):
+        rows = [
+            {"key": "acme|1", "company": "ACME", "title": "Role 1", "url": "https://x/1"},
+            {"key": "acme|2", "company": "ACME", "title": "Role 2", "url": "https://x/2"},
+        ]
+        updates = []
+        stages = {"acme|1": {"stage": "tailored", "folder": "ACME_1"},
+                  "acme|2": {"stage": "tailored", "folder": "ACME_2"}}
+        with patch.object(ui_server, "batch_state",
+                          side_effect=lambda: {"stop_requested": False}), \
+             patch.object(ui_server, "_best_stage",
+                          side_effect=lambda key, url="": stages.get(key, {})), \
+             patch.object(ui_server, "_set_batch",
+                          side_effect=lambda **patch: updates.append(patch) or {"ok": True}), \
+             patch.object(ui_server, "start_agent_apply",
+                          side_effect=[{"ok": True, "status": "applying"},
+                                       {"ok": True, "status": "applying"}]), \
+             patch.object(ui_server, "_wait_batch",
+                          side_effect=["submitted", "needs_attention"]), \
+             patch.object(ui_server, "apply_job_state", return_value={
+                 "ACME_2": {"status": "needs_attention", "reason": "captcha"}}):
+            ui_server._run_batch(rows)
+        self.assertEqual(updates[0]["current"], "ACME · Role 1")
+        self.assertEqual(updates[-1]["parked"][0]["company"], "ACME")
+        self.assertFalse(updates[-1]["running"])
+
+
+
 class ApplicationFlowTests(unittest.TestCase):
     def _job_folder(self, root: Path) -> Path:
         folder = root / "data" / "applications" / "current" / "ACME_1"
@@ -1626,11 +1678,15 @@ class ApplicationFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = self._job_folder(Path(temp_dir))
             with patch.object(apply_flow.presubmit, "evaluate",
-                              return_value={"ok": True, "submit": True}):
+                              return_value={"ok": True, "submit": True}), \
+                 patch.object(apply_flow, "_browser_submit",
+                              return_value={"ok": True, "dry_run": True,
+                                            "submitted": False,
+                                            "reason": "stopped before Submit"}):
                 result = apply_flow.run(folder, 74, dry_run=True)
             review = json.loads((folder / "review.json").read_text(encoding="utf-8"))
-            self.assertTrue(result["submitted"])
             self.assertTrue(result["dry_run"])
+            self.assertFalse(result["submitted"])
             self.assertTrue(review["pass1"])
             self.assertTrue(review["pass2"])
             self.assertEqual(review["attachments"]["resume"], "Test_User_Resume.pdf")

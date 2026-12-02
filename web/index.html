@@ -208,13 +208,17 @@
     <div class="row">
       <label for="scanFocus">Keyword focus</label>
       <select id="scanFocus">
-        <option value="ivi" selected>IVI validation</option>
-        <option value="test">Test &amp; validation</option>
-        <option value="adas">ADAS</option>
-        <option value="autonomy">Autonomous driving</option>
-        <option value="hil">HIL / SIL / MIL</option>
+        <option value="adas" selected>ADAS validation and test</option>
+        <option value="autonomy">Autonomous vehicle validation</option>
+        <option value="hil">HIL / SIL / simulation validation</option>
+        <option value="integration">Software integration and validation</option>
+        <option value="automation">Test automation</option>
+        <option value="second_tier">Second-tier (QA / simulation / test infrastructure)</option>
       </select>
       <button id="scanNow" class="btn primary" type="button">Scan now</button>
+      <button id="batchApply" class="btn" type="button">Agent apply to remaining jobs</button>
+      <button id="batchStop" class="btn" type="button" hidden>Stop</button>
+      <span id="batchStatus" class="muted" hidden></span>
       <span id="scanStatus" class="muted">No scan has run yet.</span>
     </div>
     <div id="scanNotice" class="notice" hidden></div>
@@ -274,8 +278,9 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const FOCUS_LABELS = {
-  ivi:"IVI validation", test:"Test & validation",
-  adas:"ADAS", autonomy:"Autonomous driving", hil:"HIL / SIL / MIL"
+  adas:"ADAS validation and test", autonomy:"Autonomous vehicle validation",
+  hil:"HIL / SIL / simulation validation", integration:"Software integration and validation",
+  automation:"Test automation", second_tier:"Second-tier (QA / simulation / test infrastructure)"
 };
 let toastTimer = null;
 let latest = {brief:{}, metrics:{}, jobs:[], tracker:{}, queue:[], search:{}};
@@ -385,6 +390,37 @@ $("scanNow").onclick = async () => {
   }catch(error){ toast(error.message, true); }
   await refresh();
 };
+$("batchApply").onclick = async () => {
+  try{
+    const result = await post("/api/batch/start");
+    toast(result.ok ? `Batch started: ${result.total} job(s)`
+      : `Batch failed: ${display(result.error, "unknown error")}`, !result.ok);
+  }catch(error){ toast(error.message, true); }
+  await refresh();
+};
+$("batchStop").onclick = async () => {
+  try{
+    const result = await post("/api/batch/stop");
+    toast(result.ok ? "Stop requested; current job will finish first" : "Stop failed", !result.ok);
+  }catch(error){ toast(error.message, true); }
+  await refresh();
+};
+function renderBatch(batch){
+  const node = $("batchStatus");
+  const stop = $("batchStop");
+  const start = $("batchApply");
+  if(!batch || !Object.keys(batch).length){ node.hidden = true; stop.hidden = true; return; }
+  if(batch.running){
+    node.hidden = false; stop.hidden = false; start.disabled = true;
+    node.textContent = `Applying ${display(batch.index, 0)} of ${display(batch.total, 0)}: ${display(batch.current, "")}`;
+  }else{
+    start.disabled = false; stop.hidden = true;
+    const parked = (batch.parked || []).length;
+    node.hidden = !batch.finished_at;
+    node.textContent = batch.finished_at
+      ? `Batch finished${parked ? ` · ${parked} parked for your input` : ""}` : "";
+  }
+}
 
 function renderSearch(search){
   const job = search.job || {};
@@ -422,11 +458,15 @@ function renderSearch(search){
       const label = display(tailoring.stage, tailoring.status);
       chips.appendChild(el("span", `badge ${tailoringBadge(tailoring.status)}`, label));
     }
+    if(candidate.match_score){
+      chips.appendChild(el("span", "badge good", `Match ${candidate.match_score}`));
+    }
     if(candidate.title_bucket === "ambiguous") chips.appendChild(el("span", "badge warn", "JD scope check"));
     if(candidate.possible_duplicate) chips.appendChild(el("span", "badge warn", "possible duplicate"));
     body.appendChild(chips);
     const stageError = (tailoring && tailoring.error) || candidate.stage_error;
     if(stageError) body.appendChild(el("div", "item-meta", display(stageError)));
+    if(candidate.match_reason) body.appendChild(el("div", "item-meta", `Why: ${display(candidate.match_reason)}`));
     const actions = el("div", "candidate-actions");
     if(candidate.url){
       const link = el("a", "btn small official-link", "Official posting");
@@ -803,18 +843,32 @@ function renderAppliedJobs(rows){
   });
 }
 
+async function loadFocusOptions(){
+  try{
+    const profile = await api("/api/search/profile");
+    const select = $("scanFocus");
+    clear(select);
+    (profile.options || []).forEach(row => {
+      const option = el("option", "", row.label || row.key);
+      option.value = row.key;
+      select.appendChild(option);
+    });
+    if(!select.value) select.value = profile.default || "adas";
+  }catch(error){ /* keep the static fallback options */ }
+}
 async function refresh(){
   try{
-    const [state,metricsResponse,jobResponse,tracker,queue,searchResponse] = await Promise.all([
+    const [state,metricsResponse,jobResponse,tracker,queue,searchResponse,live] = await Promise.all([
       api("/api/state"), api("/api/metrics"), api("/api/jobs"), api("/api/tracker"),
-      api("/api/queue"), api("/api/search")
+      api("/api/queue"), api("/api/search"), api("/api/live")
     ]);
     latest = {brief:state.brief || {}, metrics:metricsResponse.metrics || {},
       jobs:jobResponse.jobs || [], summary:tracker.summary || {}, queue:queue.queue || [],
-      search:searchResponse.search || {}};
+      search:searchResponse.search || {}, batch:live.batch || {}};
     renderMode(latest.brief);
     renderCounts(latest.metrics);
     renderAppliedJobs(latest.summary.applied_jobs || []);
+    renderBatch(latest.batch);
     renderSearch(latest.search);
     renderJobs(jobResponse);
   }catch(error){ toast(`Refresh failed: ${error.message}`, true); }
@@ -828,6 +882,8 @@ setInterval(async () => {
     latest.metrics = live.metrics || latest.metrics;
     renderCounts(latest.metrics);
     if(live.applied_jobs) renderAppliedJobs(live.applied_jobs);
+    latest.batch = live.batch || latest.batch;
+    renderBatch(latest.batch);
     if(!jobsEditing()) renderJobs({jobs: live.jobs || []});
     const scanActive = latest.search.job && latest.search.job.status === "running";
     if(!$("view-search").hidden || scanActive){
@@ -840,7 +896,7 @@ setInterval(async () => {
 }, 4000);
 
 showView("search");
-refresh();
+loadFocusOptions().finally(() => refresh());
 </script>
 </body>
 </html>
