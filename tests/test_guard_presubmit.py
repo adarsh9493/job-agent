@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 for sub in ("scan", "runtime", "tailoring", "maintenance"):
-    sys.path.insert(0, str(ROOT / "scripts" / sub))
+    sys.path.append(str(ROOT / "scripts" / sub))
 
 import creds
 import guard

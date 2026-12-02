@@ -1,0 +1,96 @@
+{
+  "run_id": "offline-fixture",
+  "focus": "all",
+  "baseline": false,
+  "companies": [
+    {
+      "key": "waymo",
+      "company": "Waymo",
+      "status": "ok",
+      "counts": {"found": 2, "title": 2},
+      "candidates": [
+        {
+          "title": "ADAS Validation Engineer",
+          "location": "Mountain View, CA",
+          "posted": "",
+          "age": null,
+          "url": "https://careers.example.com/jobs/unknown-1",
+          "job_id": "unknown-1",
+          "freshness": "first-seen",
+          "title_bucket": "in"
+        },
+        {
+          "title": "AV Test Engineer",
+          "location": "Mountain View, CA",
+          "posted": "2026-11-30",
+          "age": 0,
+          "url": "https://careers.example.com/jobs/held-2",
+          "job_id": "held-2",
+          "freshness": "24h",
+          "title_bucket": "in"
+        }
+      ],
+      "ambiguous": [],
+      "rejected": []
+    },
+    {
+      "key": "generalmotors",
+      "company": "General Motors",
+      "status": "ok",
+      "counts": {"found": 1, "title": 1},
+      "candidates": [],
+      "ambiguous": [
+        {
+          "title": "Hardware Development and Validation Engineer",
+          "location": "Detroit, MI",
+          "posted": "2026-11-30",
+          "age": 0,
+          "url": "https://careers.example.com/jobs/ambiguous-3",
+          "job_id": "ambiguous-3",
+          "freshness": "24h",
+          "title_bucket": "ambiguous"
+        }
+      ],
+      "rejected": []
+    },
+    {
+      "key": "aptiv",
+      "company": "Aptiv",
+      "status": "ok",
+      "counts": {"found": 1, "title": 1},
+      "candidates": [
+        {
+          "title": "ADAS Validation Engineer",
+          "location": "Troy, MI",
+          "posted": "2026-11-30",
+          "age": 0,
+          "url": "https://careers.example.com/jobs/duplicate-4",
+          "job_id": "duplicate-4",
+          "freshness": "24h",
+          "title_bucket": "in"
+        }
+      ],
+      "ambiguous": [],
+      "rejected": []
+    },
+    {
+      "key": "fixture-no-adapter",
+      "company": "Fixture No Adapter",
+      "status": "no_adapter",
+      "counts": {"found": 0, "title": 0},
+      "candidates": [],
+      "ambiguous": [],
+      "rejected": [{"reason": "no-adapter", "title": "", "url": ""}]
+    }
+  ],
+  "coverage": {
+    "approved": 4,
+    "scanned": 3,
+    "no_adapter": 1,
+    "unreachable": 0,
+    "by_adapter": {"fixture": 3},
+    "unscanned_ranked": [
+      {"company": "Fixture No Adapter", "key": "fixture-no-adapter", "status": "no_adapter", "importance": 1, "index": 4}
+    ]
+  }
+}

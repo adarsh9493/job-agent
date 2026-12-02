@@ -19,7 +19,7 @@ import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from _common import TRACKER_PATH, emit, norm, today
+from _common import DATA, TRACKER_PATH, emit, norm, today
 
 COLUMNS = (
     "Date Applied", "Company", "Job Title", "Job ID", "Job URL", "Location",
@@ -256,7 +256,7 @@ def add(company: str, title: str, path=TRACKER_PATH, **fields) -> dict:
 
 
 def update(company: str, job_id=None, url=None, title=None, status=None, match=None,
-           note=None, path=TRACKER_PATH) -> dict:
+           note=None, date=None, path=TRACKER_PATH) -> dict:
     workbook = _workbook(path)
     sheet = workbook["Applications"]
     changed = []
@@ -267,6 +267,9 @@ def update(company: str, job_id=None, url=None, title=None, status=None, match=N
             sheet.cell(row=row["row"], column=COLUMNS.index("Status") + 1, value=status)
             _style(sheet, row["row"], status)
             changed.append("Status")
+        if date is not None:
+            sheet.cell(row=row["row"], column=COLUMNS.index("Date Applied") + 1, value=date)
+            changed.append("Date Applied")
         if match is not None:
             sheet.cell(row=row["row"], column=COLUMNS.index("Match %") + 1, value=match)
             changed.append("Match %")
@@ -340,9 +343,18 @@ def summary(path=TRACKER_PATH) -> dict:
             "job_id": str(row.get("Job ID") or ""),
             "status": status,
             "date": str(applied or ""),
+            "score": row.get("Match %") or row.get("Fit Score") or 0,
             "reason": _attention_reason(row, applied),
+            "url": str(row.get("Job URL") or ""),
+            "applied_by": _applied_by(row),
+            "notes": notes[:200],
         })
 
+    applied_jobs = [
+        row for row in job_status
+        if row["applied_by"] in {"agent", "manual"}
+        and row["status"].lower() not in {"skipped", "ready for manual submission"}
+    ]
     return {"total": len(rows), "by_status": counts,
             "responses": sorted(responses, key=lambda r: r["date"], reverse=True)[:5],
             "followups_due": followups[:10],
@@ -353,7 +365,93 @@ def summary(path=TRACKER_PATH) -> dict:
                 interviews_pending, key=lambda r: (r["not_applied"], r["date"]),
                 reverse=True,
             )[:10],
+            "applied_jobs": sorted(applied_jobs, key=lambda r: r["date"], reverse=True)[:100],
             "job_status": job_status[:200]}
+
+
+PREPARED_STATUSES = {
+    "Ready for manual submission", "Manual Application Submission Needed",
+}
+NOTE_STATUS_CUES = (
+    "update on your application at", "thank you from", "referred by",
+    "application itself was not previously logged",
+)
+SUBMITTED_PREFIXES = ("applied", "interview", "offer", "rejected", "failed")
+
+
+def is_application_row(row: dict) -> bool:
+    """Distinguish application records from long mail-note text in the Status cell."""
+    status = str(row.get("Status") or "").strip()
+    if not status or len(status) > 120:
+        return False
+    lowered = status.lower()
+    if any(cue in lowered for cue in NOTE_STATUS_CUES):
+        return False
+    if status in STATUS_COLORS:
+        return True
+    return lowered.startswith(SUBMITTED_PREFIXES)
+
+
+def _applied_by(row: dict) -> str:
+    text = f"{row.get('Status') or ''}\n{row.get('Notes') or ''}".lower()
+    if "applied by agent" in text or "agent apply" in text:
+        return "agent"
+    if "applied manually" in text or "applied by manual" in text:
+        return "manual"
+    return ""
+
+
+def metrics(path=TRACKER_PATH, applications_dir=None) -> dict:
+    """Canonical dashboard counts; never derive them from raw workbook rows."""
+    rows = _rows(_workbook(path))
+    applications = [row for row in rows if is_application_row(row)]
+    prepared_tracker = sum(
+        1 for row in applications
+        if str(row.get("Status") or "").strip() in PREPARED_STATUSES
+    )
+    folder = Path(applications_dir) if applications_dir is not None else DATA / "applications" / "current"
+    prepared_folders = 0
+    if folder.is_dir():
+        for job in (item for item in folder.iterdir() if item.is_dir()):
+            has_jd = (job / "Job.md").exists() or (job / "job-description.md").exists()
+            if has_jd and list(job.glob("*_Resume.pdf")) and list(job.glob("*_CoverLetter.pdf")):
+                prepared_folders += 1
+
+    applied_rows = [
+        row for row in applications
+        if str(row.get("Status") or "").strip() not in PREPARED_STATUSES
+        and str(row.get("Status") or "").strip().lower() != "skipped"
+    ]
+    applied = len(applied_rows)
+    active = sum(
+        1 for row in applied_rows
+        if not _has_cue(f"{row.get('Status') or ''}\n{row.get('Notes') or ''}",
+                        ATTENTION_CLOSED)
+    )
+    summary_rows = summary(path).get("interviews_active") or []
+    offers = sum(
+        1 for row in applications
+        if str(row.get("Status") or "").strip().lower() == "offer"
+    )
+    skipped = sum(
+        1 for row in applications
+        if str(row.get("Status") or "").strip().lower() == "skipped"
+    )
+    return {
+        "ok": True,
+        "prepared": max(prepared_tracker, prepared_folders),
+        "ready": prepared_folders,
+        "applied": applied,
+        "agent_applied": sum(1 for row in applied_rows if _applied_by(row) == "agent"),
+        "manual_applied": sum(1 for row in applied_rows if _applied_by(row) == "manual"),
+        "active": active,
+        "interviews": len(summary_rows),
+        "offers": offers,
+        "skipped": skipped,
+        "raw_total": len(rows),
+        "valid_records": len(applications),
+        "excluded_note_rows": len(rows) - len(applications),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -371,6 +469,7 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--title")
 
     sub.add_parser("summary", help="status counts, recent responses, follow-ups due")
+    sub.add_parser("metrics", help="canonical dashboard counts from valid application records")
 
     create = sub.add_parser("add", help="append one application row")
     create.add_argument("--company", required=True)
@@ -381,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
 
     edit = sub.add_parser("update", help="change status, match score, or notes")
     edit.add_argument("--company", required=True)
-    for flag in ("--job-id", "--url", "--title", "--status", "--match", "--note"):
+    for flag in ("--job-id", "--url", "--title", "--status", "--match", "--note", "--date"):
         edit.add_argument(flag)
 
     args = parser.parse_args(argv)
@@ -395,6 +494,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "summary":
         emit(summary())
         return 0
+    if args.command == "metrics":
+        emit(metrics())
+        return 0
     if args.command == "add":
         emit(add(
             args.company, args.title, date=args.date, job_id=args.job_id, url=args.url,
@@ -402,11 +504,11 @@ def main(argv: list[str] | None = None) -> int:
             status=args.status, notes=args.notes, match=args.match,
         ))
         return 0
-    if not any((args.status, args.match, args.note)):
-        print("nothing to update: pass --status, --match, or --note", file=sys.stderr)
+    if not any((args.status, args.match, args.note, args.date)):
+        print("nothing to update: pass --status, --match, --note, or --date", file=sys.stderr)
         return 2
     result = update(args.company, args.job_id, args.url, args.title, args.status,
-                    args.match, args.note)
+                    args.match, args.note, args.date)
     emit(result)
     return 0 if result.get("ok") else 1
 

@@ -2,6 +2,29 @@
 
 All notable changes to this project. Maintenance sessions follow the phase plan in the maintenance brief; every phase records its test state here.
 
+## [Unreleased] - Apply reliability, answer bank, dashboard and stages (2026-12-01)
+
+- **Agent apply reliability:** added apply/ui logs, explicit visible errors, fixed the Retry button calling the wrong endpoint, repaired Greenhouse react-select/checkbox/file-upload filling, and added two-pass field validation against the answers bank and tailored attachments before automatic submit. CAPTCHA/login stops for the user.
+- **Employer questions:** current/previous employer questions now compare against the profile employers (`Scout Motors` and `Volkswagen` → `No`; Ford/Actalent → `Yes`), instead of low-confidence bank matches.
+- **Citizenship guard:** H-1B profiles can never select “U.S. Citizen or Legal Permanent Resident”. The filler selects “Citizen/LPR of a different country”, unchecks any US-citizen box, and validation blocks submission if one is checked. Country detail is `India`.
+- **Security codes:** after Submit the browser stays open and waits up to 150s for a verification screen; it reads only recent portal/company mail, enters the code, and verifies. If no code arrives it stops for the user without closing the page. The browser closes only after confirmed submission.
+- **Answer bank:** every form reads `data/profile/answers-bank.json` by meaning; missing answers are asked and appended in the same format; legal/EEO/sponsorship/salary are never guessed. The no-terminal UI answer form saves and retries.
+- **Dashboard:** moved navigation to a left sidebar; Dashboard now shows only Agent/Manual counts and the applied-jobs list (company, title, date, how, link, match/status). Stage filters, search, sorting, ready/skipped tiles and extra drawers were removed.
+- **Stages:** `state.job_stages` keeps one stage per job (`candidate`, `tailored`, `applied_agent`, `applied_manual`). Search shows candidates only, Jobs tailored only, Dashboard applied only; scans dedupe against the tracker and current/history/old folders.
+- **Playwright reliability:** renamed `scripts/runtime/queue.py` to `runtime_queue.py` so it no longer shadows Python's stdlib `queue`; confirmation screenshots now save reliably.
+
+## [Unreleased] - UI wiring (2026-12-01)
+
+- **Search focus:** removed the "All in-scope roles" option and its default; a scan runs one selected keyword (IVI by default). Legacy `search_focus: all` checkpoints migrate to `ivi`.
+- **Visa/eligibility screen:** scanner and JD gates drop postings that require US citizenship, permanent residency, a security clearance or ITAR/US-person status, and postings that explicitly offer no sponsorship. Silence is kept as `Visa Sponsorship: Not sure`; explicit offers are recorded as `Available`.
+- **Proceed with tailoring:** new `/api/candidate/tailor` endpoint builds one folder with `Job.md`, resume PDF and cover PDF, tracks Queued -> Tailoring -> Ready/Error, guards double clicks and archived jobs, and exposes Retry.
+- **Jobs tab:** ready cards show company, title, match score, document links and the official posting. Exactly two actions remain: `AGENT APPLY` and `APPLIED MANUALLY`.
+- **Apply backend:** `AGENT APPLY` runs guard, two-pass review evidence, presubmit and a visible Playwright submit; CAPTCHA or unknown required fields hand the page back. `APPLIED MANUALLY` never opens a browser.
+- **Tracking after either action:** tracker row (date, link, match, applied-by, status), per-job record, narrow portal-domain mail check, and folder move out of `current/`. Dashboard tiles now show applied, agent, manual, ready and skipped from canonical tracker metrics.
+- **Live refresh:** `/api/live` polling updates cards and counts without a manual reload.
+- **Needs-my-attention answers:** when Agent apply stops on required portal questions, the card now shows one input per missing question plus `SAVE ANSWERS & RETRY`. Answers are written to the answers bank and Agent apply restarts; no terminal access is needed.
+- **Stale-server 404 fixed:** duplicate UI servers could share `127.0.0.1:8765`, so a click could hit an old build without `/api/candidate/tailor`. The server now refuses a second bind, `start-ui.cmd` stops the old instance first, `/api/health` reports the build, and Playwright tests cover the real click path and the two Jobs actions.
+
 ## [Unreleased] - OpenCode orchestrator overhaul (branch `overhaul/opencode-orchestrator`)
 
 ### Architecture
@@ -18,19 +41,26 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 
 - **Kept/reinforced** native OpenCode files: `opencode.jsonc`, `.opencode/agent/*.md`, `AGENTS.md`.
 - **MCP servers:** repo declares `context7`, `filesystem`, `github`, `playwright`, `sequential-thinking`; runtime also uses a private user-level `gmail` server. Playwright only for apply path; Gmail only for narrow job verification/OTP/confirmation/rejection mail. No credentials in config/UI.
-- **Added** localhost-only `127.0.0.1` web UI with Start/Stop, prepared jobs, and per-job buttons.
-- **Single-click UI:** consolidated the launchers into one Windows double-click file, `start-ui.cmd`, which starts the server hidden and opens the local URL. The UI is now a color-coded dashboard with Overview / Jobs / Checks / Rules tabs, KPI cards, a setup-readiness meter, session status and lock state, counters, next company, working queue, tracker snapshot, document readiness, per-job choices, and fixture-only validation/dry-run buttons. macOS starts the same server manually with `python3 scripts/ui/server.py`.
+- **Added** localhost-only `127.0.0.1` web UI with Start/Stop, prepared jobs, and per-job buttons; the current UI has exactly Search, Jobs, and Dashboard tabs.
+- **Single-click UI:** consolidated the launchers into one Windows double-click file, `start-ui.cmd`, which starts the server hidden and opens the local URL. The current UI has Search / Jobs / Dashboard tabs, live tracker counts, per-job choices, and fixture-only validation/dry-run actions. macOS starts the same server manually with `python3 scripts/ui/server.py`.
 - **Fixed Start on a fresh setup:** the UI now follows the documented start sequence — create/validate the checkpoint, seed both sweep cursor fields from the approved company list, initialize the tracker, then open the run. Failed starts release the stale lease and the dashboard shows the exact runtime error in a toast. Stop always releases the lock, including when the checkpoint was already stopped.
-- **Clearer live dashboard:** added a persistent RUN ACTIVE banner with pulsing dot, elapsed time, lock/checkpoint/current-job details, and a separate Tracker tab that groups status counts and splits responses/follow-ups into compact sections. The Model card reports the configured OpenCode default without exposing credentials and points to `/models` and `/connect` for switching to OpenCode Go.
-- **Interviews in progress:** the tracker summary now returns active interview rows (excluding ended, rejected, declined, withdrawn, cancelled, and not-a-fit statuses), and the dashboard shows them as a KPI, a dedicated Overview card, and a full Tracker-tab list with company, role, status, and applied date. Recruiter-call and scheduling hints in status/notes are listed separately as pending leads, including roles with no application logged, with the saved evidence shown and no confirmed interview invented.
-- **Session search focus:** the dashboard dropdown saves `search_focus` in the checkpoint, the briefing carries it to the job-search sub-agent, and `fresh_scan.py --focus` narrows in-scope discovery to IVI validation, test & validation, ADAS, autonomous driving, or HIL / SIL / MIL while keeping the existing validation gate. The Jobs tab is capped at 12 attention-worthy roles instead of showing every prepared folder.
+- **Dashboard details:** the UI reports run state, tracker status mix, responses, follow-ups, interview leads, and configured OpenCode model without exposing credentials; secondary content is now grouped in collapsed Details drawers.
+- **Interviews in progress:** tracker summaries return active interview rows (excluding ended, rejected, declined, withdrawn, cancelled, and not-a-fit statuses) and separate pending recruiter-call/scheduling leads. The Dashboard exposes these in Details drawers with saved evidence and without inventing confirmed interviews.
+- **Session search focus:** the Search-tab selector saves `search_focus` in the checkpoint, the briefing carries it to `job-search`, and `fresh_scan.py --focus` narrows discovery to IVI validation, test & validation, ADAS, autonomous driving, or HIL / SIL / MIL without widening the validation gate. The Jobs tab is capped at 12 attention-worthy roles.
 - **Interview evidence display:** active interview rows now carry their saved evidence notes into the dashboard, and an active lead can have an empty applied date without the tracker or UI inventing one.
-- **User-facing Search tab:** a single **New search** button opens a supervised run if needed and scans a small batch of approved boards in cursor order with `fresh_scan.py --json`; the tab shows progress, last scan age, fresh candidates with official posting links, the next companies, and unreachable boards. Results and the advanced cursor are persisted through the data-owned checkpoint helper. `fresh_scan.py` gained a `--json` mode for structured results; the human-readable output is unchanged.
-- **Local block diagram:** added `web/block-diagram.html`, a self-contained offline view of the same architecture as `agent-block-diagram.md`; it is linked from the dashboard Rules tab and served at `/block-diagram.html`.
-- **README diagram:** embedded the canonical Mermaid flowchart directly in `README.md` so GitHub renders it in the overview; a contract test keeps it identical to `agent-block-diagram.md`.
+- **User-facing Search tab:** a single **Scan now** action opens a supervised run if needed and scans every approved board using `fresh_scan.py --all`; results, first-seen snapshots, and funnel records use data-owned helpers. The UI shows candidates, targeted JD review, coverage, held roles, and rejection reasons.
+- **Architecture consolidated in README:** the canonical Mermaid flowchart, block reference, handoff statuses, and MCP scope now live together in `README.md`; separate diagram files and their dashboard/server routes were removed after their content was merged.
 - **Gmail MCP:** dropped the failed Google remote OAuth path (no user Google OAuth client was available) and kept `gmail` out of repo config. The user-level `mcp-mail-server` uses IMAP/SMTP with an app password stored only in private config/secrets; SETUP documents setup, narrow checks, and troubleshooting.
-- **Documentation roles:** `agent-block-diagram.md` is the single visual architecture source; README links to it, SETUP/PREREQUISITES keep only setup-specific details, and `AGENTS.md` remains the binding contract.
+- **Documentation roles:** `README.md` is the single architecture overview; SETUP/PREREQUISITES keep only setup-specific details, and `AGENTS.md` remains the binding contract.
 - **Removed unreferenced files:** `agent/TOOLS.md`, `agent/MODEL_POLICY.md`, `scripts/maintenance/MAINTAIN.md`, and the one-off `scripts/maintenance/split_tailoring.py`. Two-pass reference/import audit found no runtime, config, test, or skill references; `AGENTS.md`, skills, and OpenCode agent files remain the active contract.
+
+### Full-board discovery and three-tab control center
+
+- **Full scan per click:** Search now visits every approved board with bounded concurrency, timeouts, retries, and polite host waits. The cursor resumes interrupted scans only; it no longer limits a normal run to a small rotating batch.
+- **First-seen freshness:** Unknown dates are preserved and qualify once through snapshots under gitignored `data/discovery/`. The first full scan without snapshots is a one-time 30-day baseline; subsequent runs use deltas with 24-hour and 7-day preferences.
+- **Auditable discovery:** Added title buckets, targeted JD gates, company verdict evidence, job-ID/URL dedupe, same-company held roles, coverage ranking, append-only funnel events, and review-only rule proposals. Candidate and rejection details are visible in Search's collapsed Scan details drawer.
+- **Three-tab UI:** Replaced the previous multi-tab dashboard with exactly Search, Jobs, and Dashboard. Dashboard count tiles use canonical tracker metrics and exclude malformed mail-note rows. Prepared jobs expose document links, regeneration requests, stage/legal badges, and explicit per-job choices.
+- **Policy correction:** Discovery prepares qualifying roles promptly, then honors the per-job choice; it does not apply immediately without the required gates and user intent.
 
 ### Tailoring and artifacts
 
@@ -57,7 +87,7 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 | `scripts/`, `tests/` | **Keep/update by dedicated changes** | This doc pass does not touch them; overhaul stabilizes baseline failures and updates budgets/contracts. |
 | `web/`, `start-ui.cmd` | **Add** | Localhost-only UI and one double-click launcher. |
 | `scripts/scan/fetch_jd.py` | **Add** | Targeted JD fetch for a specific scanner candidate only. |
-| `README.md`, `SETUP.md`, `PREREQUISITES.md`, `agent-block-diagram.md` | **Rewrite** | Document new architecture, UI, MCP scope, and live-data status; architecture diagram is a GitHub-rendered Mermaid flowchart in Markdown. `data/PROJECT_STRUCTURE.txt` is legacy local data, not tracked, and is superseded by the diagram. |
+| `README.md`, `SETUP.md`, `PREREQUISITES.md` | **Rewrite** | Document new architecture, UI, MCP scope, and live-data status; architecture diagram is a GitHub-rendered Mermaid flowchart in `README.md`. `data/PROJECT_STRUCTURE.txt` is legacy local data, not tracked, and is superseded by the diagram. |
 | `.github/`, `.claude/`, `.vscode/`, `.mcp.json`, `CLAUDE.md`, adapter sync generator | **Delete/remove from branch** | OpenCode-only branch; no Claude/Copilot/VS Code adapters or sync generator. |
 | `data/` | **Keep untouched** | Live local source of truth; gitignored; never committed. |
 

@@ -2,574 +2,295 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Job Agent · Dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Agent · Control center</title>
 <style>
   :root{
-    --bg:#f5f7fb; --card:#fff; --ink:#0f172a; --muted:#64748b; --line:#e6ebf2;
-    --indigo:#4f46e5; --blue:#2563eb; --cyan:#0891b2; --green:#16a34a;
-    --amber:#d97706; --red:#dc2626; --violet:#9333ea;
-    --shadow:0 10px 30px rgba(15,23,42,.07); --radius:16px;
+    --accent:#176b65;
+    --accent-hover:#105b56;
+    --accent-soft:#e6f3f0;
+    --bg:#f4f7f6;
+    --surface:#ffffff;
+    --line:#d7e3df;
+    --text:#20312e;
+    --muted:#5c706b;
+    --good:#21664a;
+    --good-soft:#e9f4ed;
+    --warn:#815900;
+    --warn-soft:#fff3d6;
+    --bad:#a23d39;
+    --bad-soft:#fcebea;
+    --blue:#355d9a;
+    --blue-soft:#edf3fb;
+    --purple:#6652a3;
+    --purple-soft:#f1eef9;
+    --gold:#805600;
+    --gold-soft:#fff4d8;
   }
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-  button{font:inherit}
-  [hidden]{display:none !important}
-
-  .shell{display:flex;min-height:100vh}
-  .sidebar{
-    width:232px;flex:0 0 232px;padding:22px 16px;color:#e2e8f0;
-    background:linear-gradient(170deg,#0f172a,#1e1b4b 52%,#312e81);
-    display:flex;flex-direction:column;gap:22px;position:sticky;top:0;height:100vh;
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    font-size:14px;line-height:1.45;display:flex;min-height:100vh}
+  .sidebar{width:236px;flex:0 0 236px;background:var(--surface);border-right:1px solid var(--line);
+    padding:22px 16px;display:flex;flex-direction:column;gap:22px;min-height:100vh}
+  .sidebar .brand{gap:10px}
+  .sidebar nav{display:flex;flex-direction:column;gap:4px}
+  .sidebar nav button{text-align:left;background:none;border:1px solid transparent;border-radius:5px;
+    padding:8px 12px;color:var(--muted)}
+  .sidebar nav button.active{border-color:#c4dfd9;color:var(--accent);background:var(--accent-soft);font-weight:600}
+  .sidebar .run{flex-direction:column;align-items:flex-start;gap:9px;margin-top:auto}
+  .sidebar .run-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .sidebar-foot{font-size:11px;color:var(--muted)}
+  a{color:var(--accent)}
+  button,select,input{font:inherit;color:inherit}
+  button{cursor:pointer}
+  button:disabled{cursor:not-allowed;opacity:.55}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .topbar{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;
+    padding:12px 24px;background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700}
+  .brand-mark{display:grid;place-items:center;width:36px;height:36px;border-radius:8px;
+    background:var(--accent);color:#fff;font-size:12px;letter-spacing:.04em}
+  .brand-copy{display:flex;flex-direction:column;line-height:1.2}
+  .brand-copy small{margin-top:4px;font-size:11px;font-weight:500;color:var(--muted)}
+  .tabs{display:flex;gap:4px;flex-wrap:wrap}
+  .tabs button{background:none;border:1px solid transparent;border-radius:4px;padding:7px 13px;color:var(--muted)}
+  .tabs button.active{border-color:#c4dfd9;color:var(--accent);background:var(--accent-soft);font-weight:600}
+  .run{display:flex;align-items:center;gap:9px}
+  .dot{width:9px;height:9px;border-radius:50%;background:#98a2b3;display:inline-block}
+  .dot.on{background:var(--good)}
+  .mode-text{min-width:58px;color:var(--muted)}
+  main{flex:1;min-width:0;max-width:1180px;margin:0 auto;padding:34px 40px}
+  .view[hidden]{display:none}
+  .page-heading{margin:0 0 20px}
+  .eyebrow{margin:0 0 4px;color:var(--accent);font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+  .page-heading h1{margin:0;font-size:24px;line-height:1.2;letter-spacing:-.025em}
+  .page-heading p{margin:6px 0 0;color:var(--muted);font-size:13px}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+  .row label{color:var(--muted)}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:18px;margin-bottom:14px}
+  .card h2{margin:0 0 10px;font-size:16px}
+  .card h3{margin:16px 0 8px;font-size:13px;color:var(--muted)}
+  .muted{color:var(--muted)}
+  .tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:14px}
+  .applied-summary{display:flex;gap:72px;margin:6px 0 34px}
+  .applied-summary b{display:block;font-size:40px;line-height:1;font-weight:600;color:var(--accent)}
+  .applied-summary span{display:block;margin-top:6px;color:var(--muted);font-size:12px;letter-spacing:.04em;text-transform:uppercase}
+  .applied-list{display:flex;flex-direction:column}
+  .applied-row{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 92px 76px 64px;gap:14px;
+    align-items:baseline;padding:16px 0;border-bottom:1px solid #edf2f0}
+  .applied-row:first-child{border-top:1px solid #edf2f0}
+  .applied-company{font-weight:600}
+  .applied-title{color:var(--muted)}
+  .applied-meta{color:var(--muted);font-size:12px}
+  .applied-how{color:var(--accent);font-size:12px;font-weight:600}
+  .applied-link{font-size:12px;text-decoration:none}
+  @media (max-width:820px){
+    .applied-row{grid-template-columns:1fr;gap:4px;padding:14px 0}
+    .applied-summary{gap:36px}
   }
-  .brand{display:flex;align-items:center;gap:11px}
-  .logo{
-    width:42px;height:42px;border-radius:13px;display:grid;place-items:center;
-    background:linear-gradient(135deg,#6366f1,#22d3ee);color:#fff;font-weight:800;font-size:16px;
-    box-shadow:0 8px 20px rgba(99,102,241,.45);
-  }
-  .brand b{display:block;font-size:16px;color:#fff;letter-spacing:-.2px}
-  .brand small{display:block;font-size:11px;color:#a5b4fc}
-  .nav{display:flex;flex-direction:column;gap:6px}
-  .nav-item{
-    display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border:0;border-radius:11px;
-    background:transparent;color:#cbd5e1;text-align:left;cursor:pointer;font-weight:600;font-size:13px;
-  }
-  .nav-item:hover{background:rgba(255,255,255,.08);color:#fff}
-  .nav-item.active{background:rgba(255,255,255,.15);color:#fff;box-shadow:inset 3px 0 0 #818cf8}
-  .nav-item .ico{font-size:16px;width:20px;text-align:center}
-  .side-box{margin-top:auto;border:1px solid rgba(255,255,255,.12);border-radius:13px;padding:12px;background:rgba(255,255,255,.05)}
-  .side-box .t{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#a5b4fc}
-  .side-box .v{font-size:13px;font-weight:700;color:#fff;margin-top:4px;word-break:break-word}
-  .side-safe{font-size:11px;color:#a5b4fc;margin-top:8px}
-
-  .workspace{flex:1;min-width:0;padding:22px 26px 40px}
-  .topbar{display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:18px}
-  .eyebrow{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.11em;color:var(--indigo)}
-  h1{margin:3px 0 2px;font-size:25px;letter-spacing:-.5px}
-  .subtitle{margin:0;color:var(--muted);font-size:12px}
-  .top-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .pill{
-    display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;
-    background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;font-size:11px;font-weight:800;white-space:nowrap;
-  }
-  .pill.good{background:#dcfce7;border-color:#86efac;color:#14532d}
-  .pill.warn{background:#fef3c7;border-color:#fcd34d;color:#78350f}
-  .pill.bad{background:#fee2e2;border-color:#fca5a5;color:#7f1d1d}
-  .btn{
-    display:inline-flex;align-items:center;gap:6px;text-decoration:none;
-    border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:10px;
-    padding:8px 13px;font-weight:700;cursor:pointer;box-shadow:0 2px 6px rgba(15,23,42,.04);
-  }
-  .btn:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 6px 16px rgba(15,23,42,.10)}
-  .btn:disabled{opacity:.45;cursor:not-allowed}
-  .btn.primary{background:linear-gradient(135deg,var(--indigo),var(--blue));border-color:transparent;color:#fff}
-  .btn.danger{background:linear-gradient(135deg,#ef4444,#b91c1c);border-color:transparent;color:#fff}
-  .btn.ghost{background:#f8fafc}
-  .btn.small{padding:5px 10px;font-size:12px}
-  .btn.active{background:#eef2ff;border-color:#a5b4fc;color:#3730a3}
-  .toggle{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:11px;font-weight:600}
-
-  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px}
-  .card h2{font-size:15px;margin:0 0 4px}
-  .card h3{font-size:11px;margin:16px 0 7px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
-  .hint,.muted{color:var(--muted);font-size:12px;margin:0}
-  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-
-  .hero{
-    display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap;
-    background:linear-gradient(135deg,#eef2ff,#ecfeff 62%,#f0fdf4);
-    border-color:#c7d2fe;padding:22px 24px;position:relative;overflow:hidden;
-  }
-  .hero:after{content:"";position:absolute;right:-40px;top:-60px;width:190px;height:190px;border-radius:50%;background:rgba(99,102,241,.10)}
-  .hero h2{font-size:21px;margin:3px 0 5px;letter-spacing:-.3px}
-  .hero p{position:relative;z-index:1;max-width:560px;color:#475569;font-size:13px;margin:0}
-  .hero-actions{position:relative;z-index:1;display:flex;gap:9px;flex-wrap:wrap}
-  .hero-meta{position:relative;z-index:1;display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-
-  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:13px;margin:14px 0}
-  .kpi{
-    background:#fff;border:1px solid var(--line);border-radius:15px;padding:14px;box-shadow:var(--shadow);
-    display:flex;gap:11px;align-items:flex-start;
-  }
-  .kpi .ico{
-    width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-size:17px;color:#fff;flex:0 0 38px;
-  }
-  .kpi .label{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:800}
-  .kpi .value{font-size:17px;font-weight:800;margin-top:2px;word-break:break-word}
-  .tone-indigo .ico{background:linear-gradient(135deg,#6366f1,#4338ca)}
-  .tone-blue .ico{background:linear-gradient(135deg,#38bdf8,#2563eb)}
-  .tone-cyan .ico{background:linear-gradient(135deg,#22d3ee,#0891b2)}
-  .tone-green .ico{background:linear-gradient(135deg,#4ade80,#16a34a)}
-  .tone-amber .ico{background:linear-gradient(135deg,#fbbf24,#d97706)}
-  .tone-red .ico{background:linear-gradient(135deg,#fb7185,#e11d48)}
-  .tone-violet .ico{background:linear-gradient(135deg,#c084fc,#9333ea)}
-
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:14px}
-  .kv{display:grid;grid-template-columns:minmax(116px,42%) 1fr;gap:7px 10px;margin:12px 0;font-size:13px}
-  .kv dt{color:var(--muted)}
-  .kv dd{margin:0;font-weight:700;word-break:break-word}
-  .readiness{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
-  .bar{height:9px;border-radius:999px;background:#e2e8f0;overflow:hidden}
-  .bar span{display:block;height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,#22d3ee,#6366f1);transition:width .25s ease}
-  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:9px;margin-top:11px}
-  .stat{border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center;background:#f8fafc}
-  .stat b{display:block;font-size:19px;line-height:1.2}
-  .stat span{font-size:10px;color:var(--muted);font-weight:800;text-transform:uppercase}
-  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-  .chip{padding:3px 9px;border-radius:999px;background:#f1f5f9;border:1px solid var(--line);font-size:11px;font-weight:700}
-  .chip.good{background:#dcfce7;border-color:#86efac;color:#14532d}
-  .chip.warn{background:#fef3c7;border-color:#fcd34d;color:#78350f}
-  .chip.bad{background:#fee2e2;border-color:#fca5a5;color:#7f1d1d}
-  .list{margin:8px 0 0;padding:0;list-style:none;font-size:13px}
-  .list li{padding:7px 0;border-bottom:1px solid var(--line)}
-  .list li:last-child{border-bottom:0}
-
-  .job-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:12px}
-  .job-card{border:1px solid var(--line);border-radius:13px;padding:13px;background:#f8fafc}
-  .job-card .title{font-weight:800;font-size:13px}
-  .job-card .key{font-size:11px;color:var(--muted);word-break:break-word}
-  table{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}
-  th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-  th{font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
-
-  .alert{margin-bottom:14px;padding:12px 14px;border-radius:12px;background:#fef3c7;border:1px solid #fcd34d;color:#78350f;font-weight:700}
-  .alert.bad{background:#fee2e2;border-color:#fca5a5;color:#7f1d1d}
-  pre{max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:#0f172a;color:#e2e8f0;border-radius:12px;padding:12px;font-size:11px;margin-top:12px}
-  .rules-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:12px}
-  .rule{border:1px solid var(--line);border-radius:13px;padding:13px;background:#f8fafc}
-  .rule b{display:block;font-size:13px;margin-bottom:4px}
-  .rule span{font-size:12px;color:var(--muted)}
-  .check-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:12px}
-  .check{border:1px solid var(--line);border-radius:13px;padding:14px;background:linear-gradient(135deg,#f8fafc,#eef2ff)}
-  .check b{display:block;font-size:13px}
-  .check p{font-size:12px;color:var(--muted);margin:4px 0 10px}
-
-  .footer{margin-top:20px;text-align:center;color:var(--muted);font-size:11px}
-  .toast{
-    position:fixed;right:22px;bottom:22px;max-width:360px;padding:11px 14px;border-radius:11px;
-    background:#0f172a;color:#fff;box-shadow:0 14px 34px rgba(15,23,42,.28);font-size:12px;
-    opacity:0;transform:translateY(8px);pointer-events:none;transition:.18s ease;z-index:20;
-  }
-  .toast.show{opacity:1;transform:translateY(0)}
-  .toast.bad{background:linear-gradient(135deg,#b91c1c,#7f1d1d);white-space:pre-wrap}
-
-  .run-banner{
-    display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;
-    margin-bottom:14px;padding:14px 18px;border-radius:14px;border:1px solid var(--line);background:#f8fafc;
-  }
-  .run-banner.live{
-    background:linear-gradient(120deg,#065f46,#047857 55%,#0f766e);border-color:transparent;color:#fff;
-    box-shadow:0 10px 26px rgba(4,120,87,.28);
-  }
-  .run-main{display:flex;align-items:center;gap:12px;min-width:0}
-  .live-dot{width:11px;height:11px;border-radius:50%;background:#94a3b8;flex:0 0 11px}
-  .run-banner.live .live-dot{background:#6ee7b7;animation:pulse 1.8s infinite}
-  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(110,231,183,.65)}70%{box-shadow:0 0 0 12px rgba(110,231,183,0)}100%{box-shadow:0 0 0 0 rgba(110,231,183,0)}}
-  .run-title{font-size:14px;font-weight:800;letter-spacing:.03em}
-  .run-sub{font-size:12px;opacity:.85;margin-top:2px;word-break:break-word}
-  .run-meta{display:flex;gap:8px;flex-wrap:wrap;font-size:11px;font-weight:700}
-  .run-meta span{padding:4px 9px;border-radius:999px;background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3}
-  .run-banner.live .run-meta span{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.28);color:#fff}
-  .pill.live{background:#dcfce7;border-color:#86efac;color:#14532d}
-  .pill.live .live-dot{background:#16a34a;animation:pulse-green 1.8s infinite}
-  @keyframes pulse-green{0%{box-shadow:0 0 0 0 rgba(22,163,74,.5)}70%{box-shadow:0 0 0 8px rgba(22,163,74,0)}100%{box-shadow:0 0 0 0 rgba(22,163,74,0)}}
-  .tracker-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:9px;margin:12px 0}
-  .ttile{border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center;background:#f8fafc}
-  .ttile b{display:block;font-size:19px;line-height:1.2}
-  .ttile span{font-size:10px;font-weight:800;text-transform:uppercase;color:var(--muted)}
-  .ttile.good{background:#ecfdf5;border-color:#a7f3d0;color:#065f46}
-  .ttile.warn{background:#fffbeb;border-color:#fde68a;color:#92400e}
-  .ttile.bad{background:#fef2f2;border-color:#fecaca;color:#991b1b}
-  .status-row{display:grid;grid-template-columns:minmax(0,1fr) 44px 78px;gap:8px;align-items:center;margin-top:8px;font-size:12px}
-  .status-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .status-count{text-align:right;font-weight:800}
-  .status-bar{height:7px;border-radius:999px;background:#e2e8f0;overflow:hidden}
-  .status-bar span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#22d3ee,#6366f1)}
-  .status-row.good .status-bar span{background:linear-gradient(90deg,#4ade80,#16a34a)}
-  .status-row.bad .status-bar span{background:linear-gradient(90deg,#fb7185,#e11d48)}
-  .status-row.warn .status-bar span{background:linear-gradient(90deg,#fbbf24,#d97706)}
-  .detail-row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12px}
-  .detail-row:last-child{border-bottom:0}
-  .detail-row .name{min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .detail-row .meta{color:var(--muted);white-space:nowrap}
-  .section-split{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:12px}
-  .btn-link{border:0;background:transparent;color:var(--indigo);font-weight:800;font-size:11px;cursor:pointer;padding:0}
-  .model-value{font-size:16px;font-weight:800;margin:10px 0 4px;word-break:break-word}
-  .model-steps{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:12px}
-  .model-steps li{margin-bottom:5px}
-  .model-steps code{background:#f1f5f9;padding:1px 5px;border-radius:4px;font-size:11px}
-  .interview-list{display:grid;gap:8px;margin-top:10px}
-  .interview-item{border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:10px;padding:9px 11px;background:#f8fafc}
-  .interview-item .head{display:flex;justify-content:space-between;align-items:center;gap:10px}
-  .interview-item .company{font-weight:800;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .interview-item .status{font-size:10px;font-weight:800;text-transform:uppercase;color:#1e40af;background:#dbeafe;border-radius:999px;padding:3px 8px;white-space:nowrap}
-  .interview-item .role{color:var(--muted);font-size:12px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .interview-item .date{color:var(--muted);font-size:11px;margin-top:4px}
-  .interview-item .evidence{color:#92400e;font-size:11px;margin-top:4px;overflow-wrap:anywhere}
-  .interview-item.pending{border-left-color:#f59e0b;background:#fffbeb}
-  .interview-item.pending .status{color:#92400e;background:#fef3c7}
-  .focus-pick{display:flex;flex-direction:column;gap:3px;font-size:10px;font-weight:800;text-transform:uppercase;color:var(--muted)}
-  .focus-pick select{border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:#fff;color:var(--ink);font:inherit;font-size:12px;font-weight:700;text-transform:none;cursor:pointer}
-  .focus-pick select:focus{outline:2px solid #c7d2fe;border-color:var(--indigo)}
-  .watch-chip{font-size:10px;font-weight:800;text-transform:uppercase;border-radius:999px;padding:3px 8px;display:inline-block;margin-top:4px}
-  .watch-chip.positive{color:#065f46;background:#d1fae5}
-  .watch-chip.action{color:#92400e;background:#fef3c7}
-  .watch-chip.pending{color:#1e40af;background:#dbeafe}
-  .watch-chip.prepared{color:#5b21b6;background:#ede9fe}
-  .candidate-list{display:grid;gap:8px;margin-top:12px}
-  .candidate{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid var(--line);border-left:4px solid var(--indigo);border-radius:11px;padding:10px 12px;background:#f8fafc}
-  .candidate .title{font-weight:800;font-size:13px;min-width:0;overflow-wrap:anywhere}
-  .candidate .meta{font-size:11px;color:var(--muted);margin-top:2px}
-  .candidate a{color:var(--indigo);font-size:12px;font-weight:800;text-decoration:none;white-space:nowrap}
-  .candidate a:hover{text-decoration:underline}
-  .notice{border-radius:11px;padding:10px 12px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;font-size:12px;margin-top:11px}
-  .notice.warn{background:#fffbeb;border-color:#fde68a;color:#92400e}
-  .progress-label{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted);margin-top:11px}
-
-  @media(max-width:900px){
-    .shell{display:block}
-    .sidebar{width:100%;height:auto;position:static;flex-direction:row;align-items:center;gap:12px;padding:12px;overflow:auto}
-    .sidebar .nav{flex-direction:row}
-    .side-box,.side-safe{display:none}
-    .workspace{padding:16px}
-  }
-  @media(max-width:620px){
-    .nav-item span:last-child{display:none}
-    .nav-item{padding:10px}
-    .topbar{align-items:flex-start}
-    .hero{padding:18px}
-    .kv{grid-template-columns:1fr}
+  .tile{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--line);
+    border-radius:8px;padding:15px}
+  .tile.prepared{background:var(--accent-soft);border-color:#c4dfd9;border-left-color:var(--accent)}
+  .tile.applied{background:var(--blue-soft);border-color:#d5e0f0;border-left-color:var(--blue)}
+  .tile.active{background:var(--good-soft);border-color:#d0e5d7;border-left-color:var(--good)}
+  .tile.interviews{background:var(--purple-soft);border-color:#ded8ef;border-left-color:var(--purple)}
+  .tile.offers{background:var(--gold-soft);border-color:#eee0b9;border-left-color:var(--gold)}
+  .tile.skipped{background:#f2f4f3;border-color:#e2e8e6;border-left-color:#8a9995}
+  .tile b{display:block;font-size:22px;line-height:1.2}
+  .tile span{color:var(--muted);font-size:12px}
+  .list{display:flex;flex-direction:column;gap:8px}
+  .item{border:1px solid var(--line);border-radius:7px;padding:12px;display:flex;gap:10px;
+    align-items:flex-start;justify-content:space-between;background:#fff;flex-wrap:wrap}
+  .candidate-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:5px;max-width:560px}
+  .skip-reason{font-size:11px;padding:4px 7px;max-width:190px}
+  .skip-reason.selected{border-color:var(--accent);background:var(--accent-soft)}
+  .official-link{text-decoration:none;display:inline-flex;align-items:center;width:max-content}
+  .item-title{font-weight:600}
+  .item-meta{color:var(--muted);font-size:12px;margin-top:3px}
+  .stack{display:flex;flex-direction:column;gap:4px}
+  .actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .btn{border:1px solid var(--line);background:#fff;border-radius:4px;padding:6px 10px}
+  .btn:hover:not(:disabled){background:var(--accent-soft);border-color:#c4dfd9}
+  .candidate-actions .tailor-action{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .candidate-actions .tailor-action:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover)}
+  .candidate-actions .posting-action{background:var(--blue-soft);border-color:#cddbef;color:var(--blue);font-weight:600}
+  .candidate-actions .posting-action:hover:not(:disabled){background:#e2ebf8;border-color:#b8cce8}
+  .candidate-actions .skip-action{background:var(--bad-soft);border-color:#edc9c6;color:var(--bad);font-weight:600}
+  .candidate-actions .skip-action:hover:not(:disabled){background:#f8dfdd;border-color:#e4b7b3}
+  .job-actions .agent-apply{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;letter-spacing:.02em}
+  .job-actions .agent-apply:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover)}
+  .job-actions .manual-apply{background:var(--blue-soft);border-color:#cddbef;color:var(--blue);font-weight:600;letter-spacing:.02em}
+  .job-actions .manual-apply:hover:not(:disabled){background:#e2ebf8;border-color:#b8cce8}
+  .job-actions .retry-action{background:var(--warn-soft);border-color:#ead9a9;color:var(--warn);font-weight:600}
+  .answer-form{display:flex;flex-direction:column;gap:7px;width:100%;margin:4px 0}
+  .answer-row{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
+  .answer-row input{width:100%;max-width:560px}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn.primary:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover)}
+  .btn.active{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+  .btn.small{padding:4px 8px;font-size:11px}
+  .badge{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 8px;
+    font-size:11px;color:var(--muted);background:#fff}
+  .badge.good{border-color:#c6dfcf;color:var(--good);background:var(--good-soft)}
+  .badge.warn{border-color:#ead9a9;color:var(--warn);background:var(--warn-soft)}
+  .badge.bad{border-color:#edc9c6;color:var(--bad);background:var(--bad-soft)}
+  details{background:var(--surface);border:1px solid var(--line);border-radius:6px;margin-bottom:10px}
+  summary{cursor:pointer;padding:11px 14px;font-weight:600}
+  details>div{padding:0 14px 14px;border-top:1px solid var(--line)}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;border-bottom:1px solid var(--line);padding:8px 6px;vertical-align:top}
+  th{font-size:12px;color:var(--muted)}
+  thead{background:#f7faf9}
+  tbody tr:nth-child(even){background:#fbfcfc}
+  summary:hover{color:var(--accent)}
+  input,select{border:1px solid var(--line);border-radius:5px;background:#fff;padding:6px 9px}
+  input:focus,select:focus{border-color:var(--accent)}
+  .board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px}
+  .stage{border:1px solid var(--line);border-radius:7px;padding:12px;background:#fff}
+  .stage.active{border-color:#c6dfcf;background:var(--good-soft)}
+  .stage.action{border-color:#ead9a9;background:var(--warn-soft)}
+  .stage.closed{border-color:#edc9c6;background:var(--bad-soft)}
+  .stage.other{border-color:#d5e0f0;background:var(--blue-soft)}
+  .stage b{font-size:18px;display:block}
+  .stage span{font-size:12px;color:var(--muted)}
+  .notice{border-left:3px solid var(--accent);padding:8px 10px;background:#fff;margin:8px 0}
+  .notice.warn{border-left-color:var(--warn);background:var(--warn-soft)}
+  pre{white-space:pre-wrap;overflow:auto;border:1px solid var(--line);padding:10px;background:#fff}
+  #toast{position:fixed;right:20px;bottom:20px;max-width:420px;background:#fff;
+    border:1px solid var(--line);padding:10px 13px;display:none}
+  #toast.show{display:block}
+  #toast.bad{border-color:#edc9c6;color:var(--bad);background:var(--bad-soft)}
+  @media (max-width:820px){
+    body{flex-direction:column}
+    .sidebar{width:100%;flex:0 0 auto;min-height:auto;border-right:0;border-bottom:1px solid var(--line)}
+    .sidebar nav{flex-direction:row;flex-wrap:wrap}
+    .sidebar .run{margin-top:0}
+    .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .board{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .candidate-actions{justify-content:flex-start;max-width:100%}
+    main{padding:22px 16px}
+    .page-heading h1{font-size:22px}
   }
 </style>
 </head>
 <body>
-<div class="shell">
-  <aside class="sidebar">
-    <div class="brand">
-      <div class="logo">JA</div>
-      <div><b>Job Agent</b><small>Control center</small></div>
-    </div>
-    <nav class="nav">
-      <button class="nav-item active" data-view="overview" type="button"><span class="ico">▦</span><span>Overview</span></button>
-      <button class="nav-item" data-view="search" type="button"><span class="ico">⌕</span><span>Search</span></button>
-      <button class="nav-item" data-view="tracker" type="button"><span class="ico">◫</span><span>Tracker</span></button>
-      <button class="nav-item" data-view="jobs" type="button"><span class="ico">▤</span><span>Jobs</span></button>
-      <button class="nav-item" data-view="checks" type="button"><span class="ico">✓</span><span>Checks</span></button>
-      <button class="nav-item" data-view="rules" type="button"><span class="ico">ⓘ</span><span>Rules</span></button>
-    </nav>
-    <div class="side-box">
-      <div class="t">Local only</div>
-      <div class="v" id="sideMode">Loading…</div>
-      <div class="side-safe">127.0.0.1 · no credentials stored</div>
-    </div>
-  </aside>
-
-  <div class="workspace">
-    <header class="topbar">
-      <div>
-        <div class="eyebrow" id="greeting">Local control</div>
-        <h1 id="pageTitle">Overview</h1>
-        <p class="subtitle">Supervised run control, live status, and prepared-job decisions in one place.</p>
-      </div>
-      <div class="top-actions">
-        <span id="modeBadge" class="pill">Loading…</span>
-        <span id="lockBadge" class="pill">lock unknown</span>
-        <label class="toggle"><input id="auto" type="checkbox" checked> Auto-refresh</label>
-        <button id="refresh" class="btn ghost small" type="button">Refresh</button>
-      </div>
-    </header>
-
-    <div id="alert" class="alert" hidden></div>
-
-    <div id="runBanner" class="run-banner">
-      <div class="run-main">
-        <span class="live-dot"></span>
-        <div>
-          <div id="runTitle" class="run-title">RUN NOT ACTIVE</div>
-          <div id="runSub" class="run-sub">Click Start run to open a supervised run.</div>
-        </div>
-      </div>
-      <div id="runMeta" class="run-meta"></div>
-    </div>
-
-    <section id="view-overview" class="view">
-      <div class="card hero">
-        <div>
-          <span class="eyebrow">Supervised run</span>
-          <h2 id="heroTitle">Ready when you are</h2>
-          <p id="heroText">Start opens a supervised run. Stop saves state and releases the lock. Set each job to manual or agent before starting.</p>
-          <div class="hero-meta">
-            <span id="heroNext" class="chip">Next: —</span>
-            <span id="heroSince" class="chip">No run yet</span>
-          </div>
-        </div>
-        <div class="hero-actions">
-          <label class="focus-pick" for="focusSelect">
-            <span>Search focus</span>
-            <select id="focusSelect">
-              <option value="all">All in-scope roles</option>
-              <option value="ivi">IVI validation</option>
-              <option value="test">Test &amp; validation</option>
-              <option value="adas">ADAS</option>
-              <option value="autonomy">Autonomous driving</option>
-              <option value="hil">HIL / SIL / MIL</option>
-            </select>
-          </label>
-          <button id="start" class="btn primary" type="button">Start run</button>
-          <button id="stop" class="btn danger" type="button">Stop run</button>
-          <button class="btn ghost" data-view="jobs" type="button">Review jobs</button>
-        </div>
-      </div>
-
-      <div id="kpis" class="kpis"></div>
-
-      <section class="card">
-        <h2>Interviews in progress <span id="interviewCount" class="chip">0</span></h2>
-        <p class="hint">Tracker rows with a confirmed interview status. Ended and rejected interviews are excluded.</p>
-        <div id="interviewsOverview" class="interview-list"><div class="muted">Loading…</div></div>
-        <button class="btn-link" data-view="tracker" type="button">See every interview in the Tracker tab →</button>
-      </section>
-
-      <section class="card">
-        <h2>Pending calls &amp; leads <span id="pendingInterviewCount" class="chip">0</span></h2>
-        <p class="hint">Recruiter calls or scheduling mentions saved in tracker status/notes. These are not confirmed interviews.</p>
-        <div id="pendingInterviewsOverview" class="interview-list"><div class="muted">Loading…</div></div>
-      </section>
-
-      <div class="grid">
-        <section class="card">
-          <h2>Session status</h2>
-          <p class="hint">What the agent will do next.</p>
-          <dl class="kv">
-            <dt>Mode</dt><dd id="sMode">—</dd>
-            <dt>Last change</dt><dd id="sSince">—</dd>
-            <dt>Next company</dt><dd id="sNext">—</dd>
-            <dt>Search focus</dt><dd id="sFocus">—</dd>
-            <dt>Cursor</dt><dd id="sCursor">—</dd>
-            <dt>Current job</dt><dd id="sCurrent">—</dd>
-            <dt>Readiness</dt><dd id="sReady">—</dd>
-            <dt>Legal blockers</dt><dd id="sLegal">—</dd>
-            <dt>Last checkpoint</dt><dd id="sCheckpoint">—</dd>
-            <dt>Page refreshed</dt><dd id="sUpdated">—</dd>
-          </dl>
-          <div class="readiness">
-            <div class="bar"><span id="readyBar"></span></div>
-            <p id="readyText" class="hint" style="margin-top:6px">Checking setup…</p>
-          </div>
-        </section>
-
-        <section class="card">
-          <h2>Session counters</h2>
-          <p class="hint">Saved checkpoint counters for this session.</p>
-          <div id="stats" class="stats"></div>
-          <h3>Needs attention</h3>
-          <div id="attention" class="chips"><span class="muted">Nothing flagged.</span></div>
-          <h3>Interview blocks</h3>
-          <div id="blocks" class="chips"><span class="muted">None.</span></div>
-        </section>
-
-        <section class="card">
-          <h2>Model</h2>
-          <p class="hint">Configured default from OpenCode config. The active session can override it.</p>
-          <div id="modelValue" class="model-value">Loading…</div>
-          <div id="modelStatus" class="chips"></div>
-          <h3>Change model</h3>
-          <ul class="model-steps">
-            <li>In OpenCode: <b>/models</b> picks a model for this session.</li>
-            <li>OpenCode Go: <b>/connect</b> → OpenCode Go → paste API key, then <b>/models</b>.</li>
-            <li>Permanent default: edit <code>~/.config/opencode/opencode.jsonc</code> with <code>"model": "opencode-go/&lt;id&gt;"</code>.</li>
-            <li>Limit reached: use a free model or enable Extra Usage with Console credit.</li>
-          </ul>
-          <p class="hint" style="margin-top:8px">No API keys are shown or stored here.</p>
-        </section>
-      </div>
-
-      <div class="grid">
-        <section class="card">
-          <h2>Working queue</h2>
-          <p class="hint">Roles queued in saved state.</p>
-          <div id="queueCount" class="chip">0 queued</div>
-          <ul id="queue" class="list"><li class="muted">Loading…</li></ul>
-        </section>
-
-        <section class="card">
-          <h2>Tracker snapshot</h2>
-          <p class="hint">Read-only view of the application workbook.</p>
-          <div id="trackerTiles" class="tracker-tiles"></div>
-          <h3>Status mix <button class="btn-link" data-view="tracker" type="button">Full breakdown →</button></h3>
-          <div id="statusBars"></div>
-          <div class="section-split">
-            <div>
-              <h3>Recent responses</h3>
-              <div id="responses"><div class="muted">Loading…</div></div>
-            </div>
-            <div>
-              <h3>Follow-ups due</h3>
-              <div id="followups"><div class="muted">Loading…</div></div>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <section class="card">
-        <h2>Prepared jobs</h2>
-        <p class="hint">Quick preview of the first three prepared roles.</p>
-        <div id="jobsPreview" class="job-cards"><div class="muted">Loading…</div></div>
-      </section>
-    </section>
-
-    <section id="view-search" class="view" hidden>
-      <section class="card hero">
-        <div>
-          <span class="eyebrow">New search</span>
-          <h2>Find fresh roles</h2>
-          <p>Scans approved career boards in order. One click checks a small batch, saves the candidates here, and moves the cursor forward. Nothing is applied automatically.</p>
-          <div class="hero-meta">
-            <span id="searchFocusChip" class="chip">Focus: —</span>
-            <span id="searchCursorChip" class="chip">Starts at: —</span>
-            <span id="searchLastChip" class="chip">Last search: —</span>
-          </div>
-        </div>
-        <div class="hero-actions">
-          <label class="focus-pick" for="searchFocusSelect">
-            <span>Search focus</span>
-            <select id="searchFocusSelect">
-              <option value="all">All in-scope roles</option>
-              <option value="ivi">IVI validation</option>
-              <option value="test">Test &amp; validation</option>
-              <option value="adas">ADAS</option>
-              <option value="autonomy">Autonomous driving</option>
-              <option value="hil">HIL / SIL / MIL</option>
-            </select>
-          </label>
-          <button id="newSearch" class="btn primary" type="button">New search</button>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>Scan status</h2>
-        <div class="progress-label"><span id="searchStatus">No search has been run yet.</span><span id="searchCount"></span></div>
-        <div class="bar"><span id="searchBar"></span></div>
-        <div id="searchNotice" class="notice" hidden></div>
-      </section>
-
-      <div class="grid">
-        <section class="card">
-          <h2>New candidates <span id="searchCandidateCount" class="chip">0</span></h2>
-          <p class="hint">Fresh postings from the last 7 days that passed the role filter. Open a posting to review the full description.</p>
-          <div id="searchCandidates" class="candidate-list"><div class="muted">No scan has run yet.</div></div>
-        </section>
-        <section class="card">
-          <h2>Up next</h2>
-          <p class="hint">Companies the next search will check.</p>
-          <ul id="searchBatch" class="list"><li class="muted">Loading…</li></ul>
-          <h3>Board health</h3>
-          <div id="searchBoards" class="chips"><span class="muted">Unknown until a scan runs.</span></div>
-        </section>
-      </div>
-    </section>
-
-    <section id="view-tracker" class="view" hidden>
-      <section class="card">
-        <h2>Tracker breakdown</h2>
-        <p class="hint">Grouped counts first, then every saved status. Only the rows that need a decision are listed.</p>
-        <div id="trackerTilesFull" class="tracker-tiles"></div>
-        <h3>Interviews in progress</h3>
-        <div id="interviewsFull" class="interview-list"><div class="muted">Loading…</div></div>
-        <h3>Pending calls &amp; leads</h3>
-        <div id="pendingInterviewsFull" class="interview-list"><div class="muted">Loading…</div></div>
-        <div class="section-split">
-          <div>
-            <h3>Status groups</h3>
-            <div id="statusGroups"></div>
-          </div>
-          <div>
-            <h3>All statuses</h3>
-            <div id="statusAll"></div>
-          </div>
-        </div>
-        <div class="section-split">
-          <div>
-            <h3>Recent responses</h3>
-            <div id="responsesFull"><div class="muted">Loading…</div></div>
-          </div>
-          <div>
-            <h3>Follow-ups due</h3>
-            <div id="followupsFull"><div class="muted">Loading…</div></div>
-          </div>
-        </div>
-      </section>
-    </section>
-
-    <section id="view-jobs" class="view" hidden>
-      <section class="card">
-        <h2>Prepared jobs <span id="jobsCount" class="chip">0 shown</span></h2>
-        <p class="hint">Only jobs that need a decision, have a pending response, or have a positive response are shown. Closed roles stay in the tracker.</p>
-        <table>
-          <thead><tr><th>Job</th><th>Documents</th><th>Per-job choice</th></tr></thead>
-          <tbody id="jobs"><tr><td colspan="3" class="muted">Loading…</td></tr></tbody>
-        </table>
-      </section>
-    </section>
-
-    <section id="view-checks" class="view" hidden>
-      <section class="card">
-        <h2>Safety checks</h2>
-        <p class="hint">Fixture-only checks. They never touch live applications or submit anything.</p>
-        <div class="check-grid">
-          <div class="check">
-            <b>Validation gates</b>
-            <p>Tests, OpenCode config, context budgets, and deterministic dry run.</p>
-            <button id="validate" class="btn primary small" type="button">Run validation gates</button>
-          </div>
-          <div class="check">
-            <b>Dry run</b>
-            <p>Fixture scan, scope filter, dedupe, and stubbed submit.</p>
-            <button id="dryrun" class="btn small" type="button">Run dry run</button>
-          </div>
-        </div>
-        <pre id="checkOutput">No check run yet.</pre>
-      </section>
-    </section>
-
-    <section id="view-rules" class="view" hidden>
-      <section class="card">
-        <h2>Ground rules</h2>
-        <p class="hint">The binding contract is AGENTS.md. These are the daily reminders.</p>
-        <div class="rules-grid">
-          <div class="rule"><b>Company portals only</b><span>No LinkedIn, Indeed, or Glassdoor.</span></div>
-          <div class="rule"><b>Scanner-only discovery</b><span>One visible page, reused sequentially.</span></div>
-          <div class="rule"><b>Explicit per-job choice</b><span>Apply manually or Agent applies.</span></div>
-          <div class="rule"><b>Legal gates fail closed</b><span>Unknown eligibility pauses that role.</span></div>
-          <div class="rule"><b>Start / Stop only</b><span>No unattended running.</span></div>
-          <div class="rule"><b>No secrets here</b><span>No passwords or tokens in UI or repo config.</span></div>
-        </div>
-        <div class="row" style="margin-top:14px">
-          <a class="btn ghost" href="/block-diagram.html" target="_blank" rel="noopener">Open block diagram ↗</a>
-        </div>
-      </section>
-    </section>
-
-    <p class="footer">Job Agent dashboard · reachable only from this machine</p>
+<aside class="sidebar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">JA</span>
+    <span class="brand-copy"><b>Job Agent</b><small>Private local workspace</small></span>
   </div>
-</div>
+  <nav aria-label="Views">
+    <button type="button" data-view="search" class="active">Search jobs</button>
+    <button type="button" data-view="jobs">Jobs</button>
+    <button type="button" data-view="dashboard">Dashboard</button>
+  </nav>
+  <div class="run">
+    <div class="run-row">
+      <span id="modeDot" class="dot" aria-hidden="true"></span>
+      <span id="modeText" class="mode-text">Loading…</span>
+    </div>
+    <div class="run-row">
+      <button id="modeButton" class="btn" type="button">Start</button>
+      <button id="refresh" class="btn" type="button">Refresh</button>
+    </div>
+    <div class="sidebar-foot">127.0.0.1 only · no credentials stored</div>
+  </div>
+</aside>
 
-<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<main>
+  <section id="view-search" class="view">
+    <header class="page-heading">
+      <p class="eyebrow">Discovery</p>
+      <h1>Search roles</h1>
+      <p>Scan approved company boards and review roles that match your focus.</p>
+    </header>
+    <div class="row">
+      <label for="scanFocus">Keyword focus</label>
+      <select id="scanFocus">
+        <option value="ivi" selected>IVI validation</option>
+        <option value="test">Test &amp; validation</option>
+        <option value="adas">ADAS</option>
+        <option value="autonomy">Autonomous driving</option>
+        <option value="hil">HIL / SIL / MIL</option>
+      </select>
+      <button id="scanNow" class="btn primary" type="button">Scan now</button>
+      <span id="scanStatus" class="muted">No scan has run yet.</span>
+    </div>
+    <div id="scanNotice" class="notice" hidden></div>
+
+    <section class="card">
+      <h2>Candidates <span id="candidateCount" class="badge">0</span></h2>
+      <div id="candidates" class="list"><div class="muted">No scan has run yet.</div></div>
+    </section>
+
+    <details id="scanDetails">
+      <summary>Scan details</summary>
+      <div id="scanDetailsBody"><div class="muted">No scan has run yet.</div></div>
+    </details>
+  </section>
+
+  <section id="view-jobs" class="view" hidden>
+    <header class="page-heading">
+      <p class="eyebrow">Your pipeline</p>
+      <h1>Prepared jobs</h1>
+      <p>Review the tailored documents, then let the agent apply or record a manual application.</p>
+    </header>
+    <section class="card">
+      <h2>Prepared jobs <span id="jobsCount" class="badge">0</span>
+        <span id="legalBadge" class="badge warn" hidden></span></h2>
+      <p class="muted">Live status updates automatically: Queued, Tailoring, Ready, Applying, Submitted or Needs my attention.</p>
+      <div id="jobsList" class="list"><div class="muted">Loading…</div></div>
+    </section>
+    <details id="jobsDetails">
+      <summary>How the two buttons work</summary>
+      <div>
+        <p><b>Agent apply</b> opens one visible Chrome page and runs guard, two-pass review and presubmit before the visible Submit. A CAPTCHA or an unknown required field stops the flow and hands the page to you.</p>
+        <p><b>Applied manually</b> opens no browser. It records the application as yours and runs the same tracker and job-mail update.</p>
+        <p>Either way the tracker, the dashboard counts and the job folder are updated, and the role leaves Ready so it cannot be applied twice.</p>
+      </div>
+    </details>
+  </section>
+
+  <section id="view-dashboard" class="view" hidden>
+    <header class="page-heading">
+      <p class="eyebrow">Applications</p>
+      <h1>Dashboard</h1>
+      <p>Every submitted application, with who applied and when.</p>
+    </header>
+    <div class="applied-summary">
+      <div><b id="agentCount">0</b><span>Applied by agent</span></div>
+      <div><b id="manualCount">0</b><span>Applied manually</span></div>
+    </div>
+    <section>
+      <h2 style="font-size:14px;margin:0 0 6px;font-weight:600">Applied jobs</h2>
+      <div id="appliedList" class="applied-list"><div class="muted">Loading…</div></div>
+    </section>
+  </section>
+</main>
+
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const $ = (id) => document.getElementById(id);
 const FOCUS_LABELS = {
-  all:"All in-scope roles", ivi:"IVI validation", test:"Test & validation",
+  ivi:"IVI validation", test:"Test & validation",
   adas:"ADAS", autonomy:"Autonomous driving", hil:"HIL / SIL / MIL"
 };
 let toastTimer = null;
+let latest = {brief:{}, metrics:{}, jobs:[], tracker:{}, queue:[], search:{}};
 
 async function api(path, options){
   const response = await fetch(path, options);
   const payload = await response.json().catch(() => ({}));
-  if(!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+  if(!response.ok){
+    if(response.status === 404) throw new Error("UI server route not found — restart the UI with start-ui.cmd");
+    throw new Error(payload.error || `HTTP ${response.status}`);
+  }
   return payload;
+}
+function post(path, body={}){
+  return api(path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
 }
 function el(tag, className, text){
   const node = document.createElement(tag);
@@ -588,488 +309,12 @@ function dateText(value){
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleString();
 }
-function pill(node, text, kind){
-  node.textContent = text;
-  node.className = `pill${kind ? " " + kind : ""}`;
+function button(label, className, onClick){
+  const node = el("button", `btn ${className || ""}`.trim(), label);
+  node.type = "button";
+  node.onclick = onClick;
+  return node;
 }
-function setText(id, value){ $(id).textContent = value; }
-
-function statusGroup(status){
-  const s = String(status || "").toLowerCase();
-  if(/manual|needed|action|follow|attention/.test(s)) return "action";
-  if(/reject|declin|not moving|not a fit|withdrawn|closed|ended/.test(s)) return "closed";
-  if(/applied|submit|interview|offer|screen|review|ack|received/.test(s)) return "active";
-  return "other";
-}
-function statusKind(group){
-  return group === "active" ? "good" : group === "closed" ? "bad" : group === "action" ? "warn" : "";
-}
-function trackerGroups(summary){
-  const grouped = {active:0, closed:0, action:0, other:0};
-  Object.entries(summary.by_status || {}).forEach(([status,count]) => {
-    grouped[statusGroup(status)] += Number(count) || 0;
-  });
-  return grouped;
-}
-function trackerTiles(summary, target){
-  const grouped = trackerGroups(summary);
-  const tiles = [
-    ["Total", display(summary.total, 0), ""],
-    ["Active", grouped.active, "good"],
-    ["Interviews", (summary.interviews_active || []).length, "good"],
-    ["Leads", (summary.interviews_pending || []).length, "warn"],
-    ["Responses", grouped.closed, "bad"],
-    ["Needs action", grouped.action + (summary.followups_due || []).length, "warn"],
-  ];
-  const box = $(target);
-  clear(box);
-  tiles.forEach(([label, value, kind]) => {
-    const tile = el("div", `ttile ${kind}`.trim());
-    tile.appendChild(el("b", "", value));
-    tile.appendChild(el("span", "", label));
-    box.appendChild(tile);
-  });
-  return grouped;
-}
-function statusRows(counts, limit){
-  const total = Object.values(counts).reduce((sum, count) => sum + (Number(count) || 0), 0) || 1;
-  return Object.entries(counts)
-    .sort((a, b) => (Number(b[1]) || 0) - (Number(a[1]) || 0))
-    .slice(0, limit || undefined)
-    .map(([status, count]) => ({
-      status: status || "blank",
-      count: Number(count) || 0,
-      pct: Math.round((Number(count) || 0) / total * 100),
-      group: statusGroup(status),
-    }));
-}
-function renderStatusBars(target, counts, limit){
-  const box = $(target);
-  clear(box);
-  const rows = statusRows(counts, limit);
-  if(!rows.length){ box.appendChild(el("div", "muted", "No tracker rows yet.")); return; }
-  rows.forEach(row => {
-    const line = el("div", `status-row ${statusKind(row.group)}`.trim());
-    const name = el("div", "status-name", row.status);
-    name.title = row.status;
-    line.appendChild(name);
-    line.appendChild(el("div", "status-count", row.count));
-    const bar = el("div", "status-bar");
-    const fill = el("span");
-    fill.style.width = `${row.pct}%`;
-    bar.appendChild(fill);
-    line.appendChild(bar);
-    box.appendChild(line);
-  });
-  const hidden = Object.keys(counts).length - rows.length;
-  if(hidden > 0) box.appendChild(el("div", "hint", `+ ${hidden} more status values in the Tracker tab.`));
-}
-function renderInterviewList(target, rows, limit, kind="active"){
-  const box = $(target);
-  clear(box);
-  const pending = kind === "pending";
-  if(!rows.length){
-    box.appendChild(el("div", "muted", pending ? "No pending calls or leads." : "No interviews in progress."));
-    return;
-  }
-  const shown = rows.slice(0, limit || rows.length);
-  shown.forEach(row => {
-    const item = el("div", `interview-item${pending ? " pending" : ""}`.trim());
-    const head = el("div", "head");
-    head.appendChild(el("div", "company", display(row.company, "Unknown company")));
-    head.appendChild(el("div", "status", pending
-      ? (row.not_applied ? "Not applied" : "Awaiting confirmation")
-      : display(row.status, "Interview")));
-    item.appendChild(head);
-    item.appendChild(el("div", "role", display(row.title, "Role not saved")));
-    const applied = display(row.date, "");
-    item.appendChild(el("div", "date", pending
-      ? (applied ? `Application logged ${dateText(applied)}` : "No application logged")
-      : (applied ? `Applied ${dateText(applied)}` : "Applied date not saved")));
-    const evidence = pending ? row.evidence : row.notes;
-    if(evidence) item.appendChild(el("div", "evidence", `Evidence: ${evidence}`));
-    box.appendChild(item);
-  });
-  const hidden = rows.length - shown.length;
-  if(hidden > 0) box.appendChild(el("div", "hint", `+ ${hidden} more saved in the tracker.`));
-}
-function detailRows(target, rows, formatter, emptyText){
-  const box = $(target);
-  clear(box);
-  if(!rows.length){ box.appendChild(el("div", "muted", emptyText)); return; }
-  rows.forEach(row => {
-    const [name, meta] = formatter(row);
-    const line = el("div", "detail-row");
-    const label = el("div", "name", name);
-    label.title = name;
-    line.appendChild(label);
-    line.appendChild(el("div", "meta", meta));
-    box.appendChild(line);
-  });
-}
-function fmtElapsed(since){
-  if(!since) return "";
-  const start = new Date(since);
-  if(Number.isNaN(start.getTime())) return "";
-  const secs = Math.max(0, Math.floor((Date.now() - start.getTime()) / 1000));
-  const hours = Math.floor(secs / 3600);
-  const minutes = Math.floor((secs % 3600) / 60);
-  const seconds = secs % 60;
-  return `${hours ? `${hours}h ` : ""}${minutes}m ${seconds}s`;
-}
-function fmtCurrent(current){
-  if(!current || !Object.keys(current).length) return "No active job";
-  return [current.company, current.title, current.step].filter(Boolean).join(" · ") || "Active job saved";
-}
-function renderRun(brief, checkpoint){
-  const running = brief.mode === "running";
-  const banner = $("runBanner");
-  banner.classList.toggle("live", running);
-  setText("runTitle", running ? "RUN ACTIVE" : "RUN NOT ACTIVE");
-  setText("runSub", running
-    ? `Started ${dateText(brief.since)} · ${fmtCurrent(brief.current)}`
-    : "Click Start run to open a supervised run. Stop saves state and releases the lock.");
-  const meta = $("runMeta");
-  clear(meta);
-  if(running){
-    const elapsed = el("span", "", `Elapsed ${fmtElapsed(brief.since)}`);
-    elapsed.id = "runElapsed";
-    meta.appendChild(elapsed);
-    meta.appendChild(el("span", "", `Lock ${display(brief.lock, "free")}`));
-    meta.appendChild(el("span", "", `Checkpoint ${checkpoint ? dateText(checkpoint) : "—"}`));
-    meta.appendChild(el("span", "", `Next ${display(brief.next)}`));
-    meta.appendChild(el("span", "", "Auto-refresh 15s"));
-  } else {
-    meta.appendChild(el("span", "", `Mode ${display(brief.mode)}`));
-    meta.appendChild(el("span", "", `Last checkpoint ${checkpoint ? dateText(checkpoint) : "—"}`));
-  }
-  setText("heroTitle", running ? "Run active" : "Ready when you are");
-  setText("heroText", running
-    ? "The OpenCode orchestrator is working from the saved checkpoint. Progress appears here as checkpoints are saved."
-    : "Start opens a supervised run. Stop saves state and releases the lock. Set each job to manual or agent before starting.");
-  const badge = $("modeBadge");
-  badge.className = `pill${running ? " live" : brief.mode === "missing" ? " warn" : ""}`;
-  badge.textContent = running ? "● running" : display(brief.mode);
-}
-
-function showView(name){
-  document.querySelectorAll(".view").forEach(view => { view.hidden = view.id !== `view-${name}`; });
-  document.querySelectorAll(".nav-item").forEach(button => {
-    button.classList.toggle("active", button.dataset.view === name);
-  });
-  setText("pageTitle", name.charAt(0).toUpperCase() + name.slice(1));
-}
-document.querySelectorAll("[data-view]").forEach(button => {
-  button.onclick = () => showView(button.dataset.view);
-});
-
-function kpi(icon, label, value, tone){
-  const card = el("div", `kpi tone-${tone}`);
-  card.appendChild(el("div", "ico", icon));
-  const body = el("div");
-  body.appendChild(el("div", "label", label));
-  body.appendChild(el("div", "value", value));
-  card.appendChild(body);
-  return card;
-}
-function renderKpis(brief, tracker, queue, search){
-  const box = $("kpis");
-  clear(box);
-  const locked = String(brief.lock || "").startsWith("held");
-  const last = (search || {}).last_run || {};
-  const age = daysAgo(last.at);
-  box.appendChild(kpi("▶", "Mode", display(brief.mode), "indigo"));
-  box.appendChild(kpi("🔒", "Lock", display(brief.lock, "free"), locked ? "red" : "green"));
-  box.appendChild(kpi("⌕", "Last search", last.at ? (age === 0 ? "today" : `${age}d ago`) : "never",
-    !last.at || age > 7 ? "amber" : "green"));
-  box.appendChild(kpi("→", "Next company", display(brief.next), "blue"));
-  box.appendChild(kpi("▤", "Queued", (queue.queue || []).length, "cyan"));
-  box.appendChild(kpi("✓", "Applications", display((tracker.summary || {}).total, 0), "violet"));
-  box.appendChild(kpi("🎤", "Interviews", ((tracker.summary || {}).interviews_active || []).length, "blue"));
-  box.appendChild(kpi("⚖", "Legal blockers", display(brief.legal_blockers, 0), (brief.legal_blockers || 0) > 0 ? "amber" : "green"));
-}
-
-function renderState(data){
-  const brief = data.brief || {};
-  const mode = brief.mode || "unknown";
-  const locked = String(brief.lock || "").startsWith("held");
-  pill($("lockBadge"), brief.lock || "lock unknown", locked ? "bad" : "good");
-  setText("sideMode", `${mode} · ${brief.lock || "unknown"}`);
-  setText("greeting", mode === "running" ? "Run active" : "Local control");
-  setText("sMode", mode);
-  setText("sSince", dateText(brief.since));
-  setText("sNext", display(brief.next));
-  const focus = brief.focus || "all";
-  if($("focusSelect")) $("focusSelect").value = focus;
-  setText("sFocus", FOCUS_LABELS[focus] || focus);
-  setText("sCursor", display(brief.cursor));
-  setText("sCurrent", brief.current && Object.keys(brief.current).length ? display(brief.current) : "No active job");
-  const ready = [];
-  if(brief.onboarding) ready.push("profile confirmed");
-  if(brief.companies) ready.push("companies approved");
-  setText("sReady", ready.length ? ready.join(" · ") : "Setup not confirmed");
-  setText("sLegal", display(brief.legal_blockers, "0"));
-  setText("sCheckpoint", data.last_checkpoint ? dateText(data.last_checkpoint) : "—");
-  setText("sUpdated", new Date().toLocaleTimeString());
-  setText("heroNext", `Next: ${display(brief.next)}`);
-  setText("heroSince", brief.since ? `Since ${dateText(brief.since)}` : "No run yet");
-
-  $("start").disabled = mode === "running" || locked;
-  $("stop").disabled = mode !== "running";
-
-  const checks = [Boolean(brief.onboarding), Boolean(brief.companies), !locked, !(brief.legal_blockers > 0)];
-  const pct = Math.round(checks.filter(Boolean).length / checks.length * 100);
-  $("readyBar").style.width = `${pct}%`;
-  setText("readyText", `${pct}% ready · ${checks.filter(Boolean).length} of ${checks.length} checks clear`);
-
-  const stats = $("stats");
-  clear(stats);
-  const counters = brief.session || {};
-  for(const [key,label] of [["applied","Applied"],["submitted","Submitted"],["skipped","Skipped"],["failed","Failed"],["manual_needed","Manual"]]){
-    const tile = el("div", "stat");
-    tile.appendChild(el("b", "", counters[key] || 0));
-    tile.appendChild(el("span", "", label));
-    stats.appendChild(tile);
-  }
-
-  const attention = $("attention");
-  clear(attention);
-  if(brief.needs_user) attention.appendChild(el("span", "chip warn", display(brief.needs_user)));
-  else attention.appendChild(el("span", "muted", "Nothing flagged."));
-
-  const blocks = $("blocks");
-  clear(blocks);
-  const blocked = brief.blocked || [];
-  if(blocked.length) blocked.forEach(item => blocks.appendChild(el("span", "chip warn", display(item))));
-  else blocks.appendChild(el("span", "muted", "None."));
-
-  const alert = $("alert");
-  let message = "", severe = false;
-  if(locked){ message = "A run lock is held. Wait for the active run to finish before starting another."; severe = true; }
-  else if((brief.legal_blockers || 0) > 0){ message = "Legal blockers are recorded. Those roles stay paused; other work can continue."; severe = true; }
-  else if(brief.needs_user){ message = `User action needed: ${display(brief.needs_user)}`; }
-  else if(mode === "missing"){ message = "Fresh setup detected. Confirm profile and approved companies before starting."; }
-  alert.hidden = !message;
-  alert.className = severe ? "alert bad" : "alert";
-  alert.textContent = message;
-}
-
-function daysAgo(value){
-  if(!value) return null;
-  const then = new Date(value), diff = Date.now() - then.getTime();
-  if(Number.isNaN(diff)) return null;
-  return Math.max(0, Math.floor(diff / 86400000));
-}
-function renderSearch(data){
-  const search = data || {};
-  const job = search.job || {};
-  const last = search.last_run || {};
-  const candidates = search.candidates || [];
-  const running = job.status === "running";
-  const focus = search.focus || "all";
-  if($("searchFocusSelect")) $("searchFocusSelect").value = focus;
-  setText("searchFocusChip", `Focus: ${FOCUS_LABELS[focus] || focus}`);
-  setText("searchCursorChip", `Starts at: ${display(search.cursor || search.next, "—")}`);
-  const age = daysAgo(last.at);
-  setText("searchLastChip", last.at
-    ? `Last search: ${age === 0 ? "today" : `${age}d ago`}`
-    : "Last search: never");
-  setText("searchStatus", display(job.progress, "No search has been run yet."));
-  setText("searchCount", job.total ? `${job.done || 0}/${job.total}` : "");
-  $("searchBar").style.width = `${job.total ? Math.round((job.done || 0) / job.total * 100) : running ? 5 : last.at ? 100 : 0}%`;
-  $("newSearch").disabled = running;
-
-  const notice = $("searchNotice");
-  let text = "", warn = false;
-  if(job.error && job.status === "error"){ text = job.error; warn = true; }
-  else if(!last.at && !running){ text = "No scan has run yet. Click New search to check the last 7 days."; }
-  else if(age !== null && age > 7 && !running){ text = `Results are ${age} days old. Run a new search for fresh postings.`; warn = true; }
-  else if((last.unreachable || []).length){ text = `Boards not reachable last run: ${last.unreachable.join(", ")}.`; }
-  notice.hidden = !text;
-  notice.className = `notice${warn ? " warn" : ""}`;
-  notice.textContent = text;
-
-  const list = $("searchCandidates");
-  clear(list);
-  setText("searchCandidateCount", `${candidates.length}`);
-  if(!candidates.length){ list.appendChild(el("div", "muted", "No candidates in the last search.")); }
-  else candidates.forEach(candidate => {
-    const item = el("div", "candidate");
-    const body = el("div");
-    body.appendChild(el("div", "title", display(candidate.title, "Role")));
-    body.appendChild(el("div", "meta", `${display(candidate.company, "?")} · ${display(candidate.location, "location not listed")} · ${display(candidate.posted, "")}`));
-    item.appendChild(body);
-    if(candidate.url){
-      const link = el("a", "", "Open posting ↗");
-      link.href = candidate.url;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      item.appendChild(link);
-    }
-    list.appendChild(item);
-  });
-
-  const batch = $("searchBatch");
-  clear(batch);
-  const upcoming = search.batch || [];
-  if(!upcoming.length) batch.appendChild(el("li", "muted", "No companies available at the cursor."));
-  else upcoming.forEach((row, index) => {
-    batch.appendChild(el("li", "", `${index + 1}. ${display(row.company)}`));
-  });
-
-  const boards = $("searchBoards");
-  clear(boards);
-  const failed = last.unreachable || [];
-  if(!last.at) boards.appendChild(el("span", "muted", "Unknown until a scan runs."));
-  else if(!failed.length) boards.appendChild(el("span", "chip good", "All scanned boards reachable"));
-  else failed.forEach(name => boards.appendChild(el("span", "chip warn", name)));
-}
-
-function renderModel(data){
-  const info = data.model || {};
-  setText("modelValue", info.model || "Not configured");
-  const box = $("modelStatus");
-  clear(box);
-  const good = Boolean(info.valid);
-  box.appendChild(el("span", `chip ${good ? "good" : "warn"}`.trim(),
-    good ? "Configured" : "Placeholder / invalid"));
-  if(info.source) box.appendChild(el("span", "chip", `from ${info.source}`));
-}
-
-function renderQueue(data){
-  const queue = data.queue || [];
-  setText("queueCount", `${queue.length} queued`);
-  const list = $("queue");
-  clear(list);
-  if(!queue.length){ list.appendChild(el("li", "muted", "No queued roles.")); return; }
-  queue.slice(0,8).forEach(item => {
-    list.appendChild(el("li", "", `${display(item.company,"?")} — ${display(item.title,"?")} [${display(item.status,"queued")}]`));
-  });
-  if(queue.length > 8) list.appendChild(el("li", "muted", `+ ${queue.length - 8} more`));
-}
-
-function renderTracker(data){
-  const summary = data.summary || {};
-  const counts = summary.by_status || {};
-  const interviews = summary.interviews_active || [];
-  const pending = summary.interviews_pending || [];
-  trackerTiles(summary, "trackerTiles");
-  const grouped = trackerTiles(summary, "trackerTilesFull");
-  setText("interviewCount", `${interviews.length} active`);
-  setText("pendingInterviewCount", `${pending.length} leads`);
-  renderInterviewList("interviewsOverview", interviews, 3);
-  renderInterviewList("interviewsFull", interviews, 0);
-  renderInterviewList("pendingInterviewsOverview", pending, 3, "pending");
-  renderInterviewList("pendingInterviewsFull", pending, 0, "pending");
-  renderStatusBars("statusBars", counts, 5);
-  renderStatusBars("statusAll", counts, 0);
-
-  const groupsBox = $("statusGroups");
-  clear(groupsBox);
-  const labels = {active:"Active / applied", closed:"Closed / no match", action:"Manual action", other:"Other"};
-  const total = display(summary.total, 0) || 0;
-  Object.entries(grouped).forEach(([key, value]) => {
-    const line = el("div", `status-row ${statusKind(key)}`.trim());
-    line.appendChild(el("div", "status-name", labels[key]));
-    line.appendChild(el("div", "status-count", value));
-    const bar = el("div", "status-bar");
-    const fill = el("span");
-    fill.style.width = `${total ? Math.round(value / total * 100) : 0}%`;
-    bar.appendChild(fill);
-    line.appendChild(bar);
-    groupsBox.appendChild(line);
-  });
-
-  const responseFormat = row => [`${display(row.company)} — ${display(row.status)}`, display(row.date, "")];
-  const followupFormat = row => [display(row.company), `applied ${display(row.applied)}`];
-  const responses = summary.responses || [];
-  const followups = summary.followups_due || [];
-  detailRows("responses", responses.slice(0, 3), responseFormat, "No responses yet.");
-  detailRows("followups", followups.slice(0, 3), followupFormat, "None due.");
-  detailRows("responsesFull", responses, responseFormat, "No responses yet.");
-  detailRows("followupsFull", followups, followupFormat, "None due.");
-}
-
-function choiceCell(job){
-  const cell = el("td");
-  for(const [value,label] of [["manual","Apply manually"],["agent","Agent applies"]]){
-    const button = el("button", `btn small${job.choice === value ? " active" : ""}`, label);
-    button.type = "button";
-    button.disabled = job.choice === value;
-    button.onclick = async () => {
-      try{
-        await api(`/api/jobs/${encodeURIComponent(job.key)}`, {
-          method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({choice:value})
-        });
-        toast(`${display(job.company)}: ${label}`);
-        await refresh();
-      }catch(error){ toast(`Could not save choice: ${error.message}`, true); }
-    };
-    cell.appendChild(button);
-    cell.appendChild(document.createTextNode(" "));
-  }
-  return cell;
-}
-function watchChip(job){
-  const labels = {positive:"Positive response", action:"Needs action",
-                  pending:"Pending response", prepared:"Prepared"};
-  const reason = job.watch_reason || "prepared";
-  const text = job.status && reason !== "prepared"
-    ? `${display(job.status)}` : display(labels[reason], reason);
-  return el("span", `watch-chip ${reason}`.trim(), text);
-}
-function jobStatus(job){
-  const status = job.ready ? "good" : job.has_jd ? "warn" : "bad";
-  const text = job.ready ? "Ready" : job.has_jd ? "Missing cover letter" : "JD missing";
-  return el("span", `chip ${status}`.trim(), text);
-}
-function renderJobs(data){
-  const jobs = data.jobs || [];
-  const body = $("jobs");
-  clear(body);
-  setText("jobsCount", `${jobs.length} shown`);
-  if(!jobs.length){
-    const cell = el("td", "muted", "No prepared jobs yet. Tailor a role first.");
-    cell.colSpan = 3;
-    const row = el("tr"); row.appendChild(cell); body.appendChild(row);
-  }
-  jobs.forEach(job => {
-    const row = el("tr");
-    const name = el("td");
-    name.appendChild(el("div", "", display(job.company)));
-    name.appendChild(el("div", "muted", display(job.title || job.key)));
-    name.appendChild(watchChip(job));
-    row.appendChild(name);
-    const docs = el("td");
-    docs.appendChild(jobStatus(job));
-    docs.appendChild(el("div", "muted", display(job.resume, "no resume PDF")));
-    docs.appendChild(el("div", "muted", display(job.cover, "no cover letter PDF")));
-    row.appendChild(docs);
-    row.appendChild(choiceCell(job));
-    body.appendChild(row);
-  });
-
-  const preview = $("jobsPreview");
-  clear(preview);
-  if(!jobs.length){ preview.appendChild(el("div", "muted", "No prepared jobs yet.")); return; }
-  jobs.slice(0,3).forEach(job => {
-    const card = el("div", "job-card");
-    card.appendChild(el("div", "title", display(job.company)));
-    card.appendChild(el("div", "key", display(job.key)));
-    const chips = el("div", "chips");
-    chips.appendChild(jobStatus(job));
-    chips.appendChild(watchChip(job));
-    if(job.choice) chips.appendChild(el("span", "chip good", job.choice));
-    card.appendChild(chips);
-    card.appendChild(el("div", "key", display(job.resume, "no resume PDF")));
-    card.appendChild(el("div", "key", display(job.cover, "no cover letter PDF")));
-    const actions = choiceCell(job);
-    actions.className = "row";
-    card.appendChild(actions);
-    preview.appendChild(card);
-  });
-}
-
 function toast(message, isError=false){
   const node = $("toast");
   node.textContent = message;
@@ -1078,89 +323,523 @@ function toast(message, isError=false){
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => node.classList.remove("show"), isError ? 9000 : 3200);
 }
+function showView(name){
+  document.querySelectorAll(".view").forEach(view => { view.hidden = view.id !== `view-${name}`; });
+  document.querySelectorAll(".sidebar nav button").forEach(node => {
+    node.classList.toggle("active", node.dataset.view === name);
+  });
+}
+document.querySelectorAll("[data-view]").forEach(node => {
+  node.onclick = () => showView(node.dataset.view);
+});
 
-let latestBrief = {};
-let latestCheckpoint = "";
-let latestSearch = null;
+function statusGroup(status){
+  const s = String(status || "").toLowerCase();
+  if(/manual|needed|action|follow|attention/.test(s)) return "action";
+  if(/reject|declin|not moving|not a fit|withdrawn|closed|ended|skipped|failed/.test(s)) return "closed";
+  if(/applied|submit|interview|offer|screen|review|ack|received/.test(s)) return "active";
+  return "other";
+}
+function badgeClass(group){
+  return group === "active" ? "good" : group === "closed" ? "bad" : group === "action" ? "warn" : "";
+}
+
+function renderMode(brief){
+  const running = brief.mode === "running";
+  const locked = String(brief.lock || "").startsWith("held");
+  $("modeDot").className = `dot${running ? " on" : ""}`;
+  $("modeText").textContent = running ? "Running" : "Stopped";
+  $("modeButton").textContent = running ? "Stop" : "Start";
+  $("modeButton").disabled = locked && !running;
+}
+$("modeButton").onclick = async () => {
+  const stop = $("modeButton").textContent === "Stop";
+  const node = $("modeButton");
+  node.disabled = true;
+  try{
+    const result = await post(stop ? "/api/stop" : "/api/start");
+    toast(result.ok ? `${stop ? "Stop" : "Start"}: done`
+      : `${stop ? "Stop" : "Start"} failed: ${display(result.error, "unknown error")}`, !result.ok);
+  }catch(error){ toast(error.message, true); }
+  await refresh();
+};
+$("refresh").onclick = () => refresh();
+$("scanFocus").onchange = async (event) => {
+  const focus = event.target.value;
+  try{
+    const result = await post("/api/focus", {focus});
+    toast(result.ok ? `Focus: ${FOCUS_LABELS[focus] || focus}`
+      : `Focus failed: ${display(result.error, "unknown error")}`, !result.ok);
+  }catch(error){ toast(error.message, true); }
+  await refresh();
+};
+$("scanNow").onclick = async () => {
+  const node = $("scanNow");
+  node.disabled = true;
+  $("scanStatus").textContent = "Starting full scan…";
+  try{
+    const result = await post("/api/search/start");
+    toast(result.ok
+      ? `Scanning all approved boards${result.baseline ? " · 30-day baseline" : ""}`
+      : `Scan failed: ${display(result.error, "unknown error")}`, !result.ok);
+  }catch(error){ toast(error.message, true); }
+  await refresh();
+};
+
+function renderSearch(search){
+  const job = search.job || {};
+  const last = search.last_run || {};
+  const candidates = search.candidates || [];
+  $("scanFocus").value = search.focus || "ivi";
+  $("scanNow").disabled = job.status === "running";
+  $("scanStatus").textContent = (job.status === "running" || job.status === "interrupted")
+    ? job.progress
+    : (last.at ? `Last scan ${dateText(last.at)} · ${display(last.candidate_count, 0)} candidates`
+               : job.progress || "No scan has run yet.");
+  const notice = $("scanNotice");
+  let message = "", warn = false;
+  if(job.error && job.status === "error"){ message = job.error; warn = true; }
+  else if(search.baseline){ message = "First scan uses a one-time 30-day baseline."; }
+  else if((last.unreachable || []).length){ message = `Unscanned boards: ${last.unreachable.join(", ")}.`; warn = true; }
+  notice.hidden = !message;
+  notice.className = `notice${warn ? " warn" : ""}`;
+  notice.textContent = message;
+
+  const list = $("candidates");
+  clear(list);
+  $("candidateCount").textContent = String(candidates.length);
+  if(!candidates.length){ list.appendChild(el("div", "muted", "No candidates in the last scan.")); }
+  else candidates.forEach(candidate => {
+    const item = el("div", "item");
+    const body = el("div", "stack");
+    body.appendChild(el("div", "item-title", display(candidate.title, "Role")));
+    body.appendChild(el("div", "item-meta",
+      `${display(candidate.company, "?")} · ${display(candidate.location, "location not listed")} · ${display(candidate.freshness, "date unknown")}`));
+    const chips = el("div", "actions");
+    chips.appendChild(el("span", `badge ${badgeClass("active")}`, display(candidate.status, "Ready to prepare")));
+    const tailoring = tailoringRecord(search, candidate.key);
+    if(tailoring && tailoring.status){
+      const label = display(tailoring.stage, tailoring.status);
+      chips.appendChild(el("span", `badge ${tailoringBadge(tailoring.status)}`, label));
+    }
+    if(candidate.title_bucket === "ambiguous") chips.appendChild(el("span", "badge warn", "JD scope check"));
+    if(candidate.possible_duplicate) chips.appendChild(el("span", "badge warn", "possible duplicate"));
+    body.appendChild(chips);
+    const stageError = (tailoring && tailoring.error) || candidate.stage_error;
+    if(stageError) body.appendChild(el("div", "item-meta", display(stageError)));
+    const actions = el("div", "candidate-actions");
+    if(candidate.url){
+      const link = el("a", "btn small official-link", "Official posting");
+      link.href = candidate.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.classList.add("posting-action");
+      actions.appendChild(link);
+    }
+    const tailorStatus = tailoring && tailoring.status ? tailoring.status : "";
+    const tailorLabel = tailorStatus === "queued" ? "Queued…"
+      : tailorStatus === "tailoring" ? "Tailoring…"
+      : tailorStatus === "ready" ? "Tailored"
+      : tailorStatus === "error" ? "Retry tailoring"
+      : "Proceed with tailoring";
+    const tailorButton = button(tailorLabel, "small", async () => {
+      if(tailorButton.disabled) return;
+      tailorButton.disabled = true;
+      await startTailoring(candidate);
+    });
+    tailorButton.disabled = ["queued", "tailoring", "ready"].includes(tailorStatus);
+    actions.appendChild(tailorButton);
+    actions.lastChild.classList.add("tailor-action");
+    const skipReasons = latest.search.skip_reasons || [];
+    const skipSelect = el("select", "skip-reason");
+    skipSelect.setAttribute("aria-label", `Skip reason for ${display(candidate.title, "role")}`);
+    const placeholder = el("option", "", "Choose skip reason");
+    placeholder.value = "";
+    placeholder.disabled = true;
+    placeholder.selected = true;
+    skipSelect.appendChild(placeholder);
+    skipReasons.forEach(reason => {
+      const option = el("option", "", reasonLabel(reason));
+      option.value = reason;
+      skipSelect.appendChild(option);
+    });
+    skipSelect.onchange = () => {
+      skipSelect.classList.toggle("selected", Boolean(skipSelect.value));
+    };
+    item.appendChild(body);
+    actions.appendChild(skipSelect);
+    actions.appendChild(button("Skip", "small", async () => {
+      if(!skipSelect.value){
+        toast("Choose a skip reason first", true);
+        skipSelect.focus();
+        return;
+      }
+      await skipSearchCandidate(candidate, skipSelect.value);
+    }));
+    actions.lastChild.classList.add("skip-action");
+    item.appendChild(actions);
+    list.appendChild(item);
+  });
+  renderScanDetails(search);
+}
+
+function reasonLabel(reason){
+  return ({
+    "not-ad-validation":"Not ADAS/AD validation",
+    "wrong-location":"Wrong location",
+    "title-too-broad":"Title too broad",
+    "duplicate":"Duplicate",
+    "company-excluded":"Company excluded",
+    "other":"Other"
+  })[reason] || reason;
+}
+function tailoringRecord(search, candidateKey){
+  const rows = search.tailoring || {};
+  for(const [key, row] of Object.entries(rows)){
+    if(row && row.candidate_key === candidateKey) return {...row, folder:key};
+  }
+  return null;
+}
+function tailoringBadge(status){
+  if(status === "ready") return "good";
+  if(status === "error") return "bad";
+  if(status === "queued" || status === "tailoring") return "warn";
+  return "";
+}
+
+async function skipSearchCandidate(candidate, reason){
+  try{
+    const response = await post("/api/candidate/skip", {...candidate, reason});
+    if(!response.ok) throw new Error(display(response.error, "skip could not be saved"));
+    latest.search.candidates = (latest.search.candidates || [])
+      .filter(row => row.key !== candidate.key);
+    renderSearch(latest.search);
+    toast(`Skipped: ${reasonLabel(reason)}`);
+  }catch(error){ toast(error.message, true); }
+}
+
+async function startTailoring(candidate){
+  try{
+    const response = await post("/api/candidate/tailor", candidate);
+    if(!response.ok) throw new Error(display(response.error, "tailoring could not start"));
+    const stage = response.already_tailored ? "already tailored"
+      : response.already_running ? "already running" : "queued";
+    toast(`Tailoring ${stage}: ${display(candidate.company, "role")} · ${display(candidate.title, "")}`);
+    if(!response.already_tailored) showView("jobs");
+  }catch(error){
+    toast(error.message, true);
+  }
+  await refresh();
+}
+
+function renderScanDetails(search){
+  const body = $("scanDetailsBody");
+  clear(body);
+  const coverage = search.coverage || {};
+  if(!coverage.approved && !(search.funnel || []).length && !(search.held || []).length){
+    body.appendChild(el("div", "muted", "No scan has run yet."));
+    return;
+  }
+  body.appendChild(el("p", "",
+    `${display(coverage.scanned, 0)}/${display(coverage.approved, 0)} approved boards scanned · `
+    + `${display(coverage.no_adapter, 0)} without adapter · ${display(coverage.unreachable, 0)} unreachable`));
+  const table = el("table");
+  const head = el("tr");
+  ["Company","Found","Title","Fresh","Eligible","Not dup","JD pass","Rejections"].forEach(label => {
+    head.appendChild(el("th", "", label));
+  });
+  table.appendChild(head);
+  (search.funnel || []).forEach(row => {
+    const tr = el("tr");
+    [row.company, row.found, row.title, row.fresh, row.eligible, row.not_duplicate, row.jd_pass,
+      Object.entries(row.rejections || {}).map(([key,value]) => `${key}:${value}`).join(", ") || "—"
+    ].forEach(value => tr.appendChild(el("td", "", display(value, "0"))));
+    table.appendChild(tr);
+  });
+  body.appendChild(table);
+
+  const held = search.held || [];
+  body.appendChild(el("h3", "", `Held: same company (${held.length})`));
+  if(!held.length) body.appendChild(el("div", "muted", "No parked roles."));
+  else held.forEach(row => {
+    const line = el("div", "item");
+    line.appendChild(el("div", "stack"));
+    line.firstChild.appendChild(el("div", "item-title", display(row.title, "Role")));
+    line.firstChild.appendChild(el("div", "item-meta", display(row.company, "?")));
+    if(row.status === "held"){
+      line.appendChild(button("Promote", "small", async () => {
+        try{
+          const response = await post(`/api/held/${encodeURIComponent(row.key)}`);
+          toast(response.ok ? "Held role promoted" : `Promote failed: ${display(response.error, "unknown error")}`, !response.ok);
+        }catch(error){ toast(error.message, true); }
+        await refresh();
+      }));
+    } else {
+      line.appendChild(el("span", "badge", display(row.status)));
+    }
+    body.appendChild(line);
+  });
+
+  const proposals = search.proposals || [];
+  body.appendChild(el("h3", "", "Proposed companies (not added)"));
+  if(!proposals.length) body.appendChild(el("div", "muted", "No proposals."));
+  else proposals.forEach(row => {
+    body.appendChild(el("div", "item-meta", `${display(row.name)} · ${display(row.status, "proposal_only")}`));
+  });
+
+  const unscanned = coverage.unscanned_ranked || [];
+  if(unscanned.length){
+    body.appendChild(el("h3", "", "Unscanned boards by importance"));
+    unscanned.forEach(row => body.appendChild(el("div", "item-meta",
+      `${display(row.company)} · importance ${display(row.importance, 0)} · ${display(row.status)}`)));
+  }
+}
+
+function jobStage(job){
+  const applied = job.apply_status || "";
+  if(applied === "applying") return ["Applying", "warn"];
+  if(applied === "submitted") return ["Submitted", "good"];
+  if(applied === "needs_attention") return ["Needs my attention", "bad"];
+  const status = job.status || "queued";
+  return ({
+    queued:["Queued", "warn"], tailoring:["Tailoring", "warn"],
+    ready:["Ready", "good"], error:["Error", "bad"]
+  })[status] || [display(status, "Queued"), "warn"];
+}
+function jobsEditing(){
+  const active = document.activeElement;
+  if(active && active.dataset && active.dataset.question) return true;
+  return Array.from(document.querySelectorAll("[data-question]"))
+    .some(input => input.value.trim());
+}
+
+function renderJobs(data){
+  const jobs = data.jobs || [];
+  const list = $("jobsList");
+  clear(list);
+  $("jobsCount").textContent = `${jobs.length} shown`;
+  const legalCount = Number((latest.brief || {}).legal_blockers || 0);
+  const legal = $("legalBadge");
+  legal.hidden = !legalCount;
+  legal.textContent = `${legalCount} legal blocker${legalCount === 1 ? "" : "s"} paused`;
+  if(!jobs.length){ list.appendChild(el("div", "muted", "No tailored jobs yet. Tailor a role from Search.")); return; }
+  jobs.forEach(job => {
+    const item = el("div", "item");
+    const body = el("div", "stack");
+    body.appendChild(el("div", "item-title", `${display(job.company)} · ${display(job.title || job.key)}`));
+    const [stageLabel, stageClass] = jobStage(job);
+    const chips = el("div", "actions");
+    chips.appendChild(el("span", `badge ${stageClass}`, stageLabel));
+    chips.appendChild(el("span", `badge ${job.match ? "good" : ""}`, `Match ${display(job.match, 0)}%`));
+    chips.appendChild(el("span", "badge", `Visa: ${display(job.visa, "Not sure")}`));
+    body.appendChild(chips);
+    if(job.apply_reason) body.appendChild(el("div", "item-meta", display(job.apply_reason)));
+    if(job.status === "error" && job.error) body.appendChild(el("div", "item-meta", display(job.error)));
+
+    const docs = el("div", "actions");
+    if(job.resume){
+      const link = el("a", "", "Resume");
+      link.href = `/api/file/${encodeURIComponent(job.key)}/${encodeURIComponent(job.resume)}`;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      docs.appendChild(link);
+    }
+    if(job.cover){
+      const link = el("a", "", "Cover letter");
+      link.href = `/api/file/${encodeURIComponent(job.key)}/${encodeURIComponent(job.cover)}`;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      docs.appendChild(link);
+    }
+    if(job.job_md){
+      const link = el("a", "", "Job description");
+      link.href = `/api/file/${encodeURIComponent(job.key)}/${encodeURIComponent(job.job_md)}`;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      docs.appendChild(link);
+    }
+    if(job.url){
+      const link = el("a", "", "Official posting");
+      link.href = job.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      docs.appendChild(link);
+    }
+    body.appendChild(docs);
+
+    const actions = el("div", "actions job-actions");
+    if(job.status === "ready" && job.ready && !job.apply_status){
+      const agent = button("AGENT APPLY", "small", async () => {
+        actions.querySelectorAll("button").forEach(node => { node.disabled = true; });
+        await startAgentApply(job.key);
+      });
+      agent.classList.add("agent-apply");
+      const manual = button("APPLIED MANUALLY", "small", async () => {
+        actions.querySelectorAll("button").forEach(node => { node.disabled = true; });
+        await startManualApply(job.key);
+      });
+      manual.classList.add("manual-apply");
+      actions.appendChild(agent);
+      actions.appendChild(manual);
+    } else if(job.status === "error"){
+      const retry = button("Retry", "small", async () => {
+        retry.disabled = true;
+        await retryTailoring(job.key);
+      });
+      retry.classList.add("retry-action");
+      actions.appendChild(retry);
+    } else if(job.apply_status === "needs_attention"){
+      if((job.questions || []).length){
+        const form = el("div", "answer-form");
+        job.questions.forEach(question => {
+          const row = el("label", "answer-row", question);
+          const input = el("input");
+          input.type = "text";
+          input.dataset.question = question;
+          input.placeholder = "Your answer";
+          row.appendChild(input);
+          form.appendChild(row);
+        });
+        body.appendChild(form);
+      }
+      const retry = button((job.questions || []).length ? "SAVE ANSWERS & RETRY" : "RETRY AGENT APPLY", "small", async () => {
+        const answers = {};
+        body.querySelectorAll("[data-question]").forEach(input => {
+          if(input.value.trim()) answers[input.dataset.question] = input.value.trim();
+        });
+        if((job.questions || []).length && !Object.keys(answers).length){
+          toast("Answer at least one field first", true);
+          return;
+        }
+        actions.querySelectorAll("button").forEach(node => { node.disabled = true; });
+        if((job.questions || []).length){
+          await submitAnswers(job.key, answers);
+        } else {
+          await startAgentApply(job.key);
+        }
+      });
+      retry.classList.add("agent-apply");
+      const manual = button("APPLIED MANUALLY", "small", async () => {
+        actions.querySelectorAll("button").forEach(node => { node.disabled = true; });
+        await startManualApply(job.key);
+      });
+      manual.classList.add("manual-apply");
+      actions.appendChild(retry);
+      actions.appendChild(manual);
+    }
+    body.appendChild(actions);
+    item.appendChild(body);
+    list.appendChild(item);
+  });
+}
+
+async function startAgentApply(key){
+  try{
+    const response = await post(`/api/jobs/${encodeURIComponent(key)}/apply`);
+    if(!response.ok) throw new Error(display(response.error, "agent apply could not start"));
+    toast(response.already_running ? "Agent apply is already running"
+      : "Agent apply started: visible browser, guard and presubmit first");
+  }catch(error){ toast(error.message, true); }
+  await refresh();
+}
+async function submitAnswers(key, answers){
+  try{
+    const response = await post(`/api/jobs/${encodeURIComponent(key)}/answers`, {answers});
+    if(!response.ok) throw new Error(display(response.error, "answers could not be saved"));
+    toast(`Saved ${response.saved} answer${response.saved === 1 ? "" : "s"}; retrying Agent apply`);
+  }catch(error){ toast(error.message, true); }
+  await refresh();
+}
+async function startManualApply(key){
+  try{
+    const response = await post(`/api/jobs/${encodeURIComponent(key)}/manual`);
+    if(!response.ok) throw new Error(display(response.error, "manual update failed"));
+    toast(response.already_running ? "This job is already being recorded"
+      : "Recorded as applied manually; tracker and dashboard updated");
+  }catch(error){ toast(error.message, true); }
+  await refresh();
+}
+async function retryTailoring(key){
+  try{
+    const response = await post(`/api/jobs/${encodeURIComponent(key)}/retry`);
+    if(!response.ok) throw new Error(display(response.error, "retry could not start"));
+    toast("Tailoring retry queued");
+  }catch(error){ toast(error.message, true); }
+  await refresh();
+}
+
+function renderCounts(metrics){
+  $("agentCount").textContent = display(metrics.agent_applied, 0);
+  $("manualCount").textContent = display(metrics.manual_applied, 0);
+}
+function renderAppliedJobs(rows){
+  const list = $("appliedList");
+  clear(list);
+  if(!(rows || []).length){
+    list.appendChild(el("div", "muted", "No applications recorded yet."));
+    return;
+  }
+  rows.forEach(row => {
+    const line = el("div", "applied-row");
+    const main = el("div");
+    main.appendChild(el("div", "applied-company", display(row.company)));
+    main.appendChild(el("div", "applied-title", display(row.title)));
+    line.appendChild(main);
+    const detail = el("div", "applied-meta");
+    detail.textContent = [row.score ? `Match ${row.score}%` : "",
+                          display(row.status, ""), row.applied_by === "agent" ? "Agent" : "Manual"]
+      .filter(Boolean).join(" · ");
+    line.appendChild(detail);
+    line.appendChild(el("div", "applied-meta", display(row.date, "")));
+    line.appendChild(el("div", "applied-how", row.applied_by === "agent" ? "Agent" : "Manual"));
+    if(row.url){
+      const link = el("a", "applied-link", "Job link");
+      link.href = row.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      line.appendChild(link);
+    }
+    list.appendChild(line);
+  });
+}
 
 async function refresh(){
   try{
-    const [state,jobs,tracker,queue,search] = await Promise.all([
-      api("/api/state"), api("/api/jobs"), api("/api/tracker"), api("/api/queue"), api("/api/search")
+    const [state,metricsResponse,jobResponse,tracker,queue,searchResponse] = await Promise.all([
+      api("/api/state"), api("/api/metrics"), api("/api/jobs"), api("/api/tracker"),
+      api("/api/queue"), api("/api/search")
     ]);
-    latestBrief = state.brief || {};
-    latestCheckpoint = state.last_checkpoint || "";
-    latestSearch = search.search || null;
-    renderState(state);
-    renderSearch(latestSearch);
-    renderRun(latestBrief, latestCheckpoint);
-    renderModel(state);
-    renderJobs(jobs);
-    renderTracker(tracker);
-    renderQueue(queue);
-    renderKpis(latestBrief, tracker, queue, latestSearch);
+    latest = {brief:state.brief || {}, metrics:metricsResponse.metrics || {},
+      jobs:jobResponse.jobs || [], summary:tracker.summary || {}, queue:queue.queue || [],
+      search:searchResponse.search || {}};
+    renderMode(latest.brief);
+    renderCounts(latest.metrics);
+    renderAppliedJobs(latest.summary.applied_jobs || []);
+    renderSearch(latest.search);
+    renderJobs(jobResponse);
   }catch(error){ toast(`Refresh failed: ${error.message}`, true); }
 }
-
-async function changeMode(path,label){
-  const start = $("start"), stop = $("stop");
-  start.disabled = stop.disabled = true;
-  try{
-    const result = await api(path, {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
-    toast(result.ok ? `${label}: done` : `${label} failed: ${display(result.error,"unknown error")}`, !result.ok);
-  }catch(error){ toast(`${label} failed: ${error.message}`, true); }
-  await refresh();
-}
-async function runCheck(path,label){
-  const output = $("checkOutput");
-  output.textContent = `Running ${label}…`;
-  try{
-    const result = await api(path, {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
-    output.textContent = result.output || display(result.error,"No output.");
-    toast(result.ok ? `${label}: passed` : `${label}: failed`, !result.ok);
-  }catch(error){ output.textContent = error.message; toast(`${label} failed: ${error.message}`, true); }
-}
-
-$("start").onclick = () => changeMode("/api/start","Start");
-$("stop").onclick = () => changeMode("/api/stop","Stop");
-document.querySelectorAll(".focus-pick select").forEach(select => {
-  select.onchange = async (event) => {
-    const focus = event.target.value;
-    document.querySelectorAll(".focus-pick select").forEach(other => { other.value = focus; });
-    try{
-      const result = await api("/api/focus", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({focus})});
-      toast(result.ok ? `Search focus: ${FOCUS_LABELS[focus] || focus}` : `Search focus failed: ${display(result.error,"unknown error")}`, !result.ok);
-    }catch(error){ toast(`Search focus failed: ${error.message}`, true); }
-    await refresh();
-  };
-});
-$("newSearch").onclick = async () => {
-  const button = $("newSearch");
-  button.disabled = true;
-  setText("searchStatus", "Opening a scan…");
-  try{
-    const result = await api("/api/search/start", {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
-    toast(result.ok ? `Scanning ${result.companies.length} companies` : `Search failed: ${display(result.error,"unknown error")}`, !result.ok);
-  }catch(error){ toast(`Search failed: ${error.message}`, true); }
-  await refresh();
-};
-$("refresh").onclick = refresh;
-$("validate").onclick = () => runCheck("/api/validate","Validation");
-$("dryrun").onclick = () => runCheck("/api/dry-run","Dry run");
-setInterval(() => { if($("auto").checked) refresh(); }, 15000);
+let pollBusy = false;
 setInterval(async () => {
-  if(!latestSearch || latestSearch.job.status !== "running") return;
+  if(document.hidden || pollBusy) return;
+  pollBusy = true;
   try{
-    const data = await api("/api/search");
-    latestSearch = data.search || latestSearch;
-    renderSearch(latestSearch);
-  }catch(error){ /* the next refresh will retry */ }
+    const live = await api("/api/live");
+    latest.metrics = live.metrics || latest.metrics;
+    renderCounts(latest.metrics);
+    if(live.applied_jobs) renderAppliedJobs(live.applied_jobs);
+    if(!jobsEditing()) renderJobs({jobs: live.jobs || []});
+    const scanActive = latest.search.job && latest.search.job.status === "running";
+    if(!$("view-search").hidden || scanActive){
+      const response = await api("/api/search");
+      latest.search = response.search || latest.search;
+      renderSearch(latest.search);
+    }
+  }catch(error){ /* the next poll retries */ }
+  finally{ pollBusy = false; }
 }, 4000);
-setInterval(() => {
-  const node = $("runElapsed");
-  if(node && latestBrief.mode === "running") node.textContent = `Elapsed ${fmtElapsed(latestBrief.since)}`;
-}, 1000);
-showView("overview");
+
+showView("search");
 refresh();
 </script>
 </body>

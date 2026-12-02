@@ -16,24 +16,36 @@ from urllib.parse import unquote, urlparse
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = Path(__file__).resolve().parents[1]
-for _helper in (SCRIPTS / "runtime", SCRIPTS / "scan"):
+for _helper in (SCRIPTS / "runtime", SCRIPTS / "scan", SCRIPTS / "tailoring"):
     if str(_helper) not in sys.path:
-        sys.path.insert(0, str(_helper))
+        sys.path.append(str(_helper))
+import company_policy  # noqa: E402
+import discovery  # noqa: E402
+import fetch_jd  # noqa: E402
 import fresh_scan  # noqa: E402
+import jd_gates  # noqa: E402
+import prepare_job  # noqa: E402
 import sweep  # noqa: E402
 
 WEB = ROOT / "web" / "index.html"
-DIAGRAM = ROOT / "web" / "block-diagram.html"
 PYTHON = sys.executable
-SEARCH_FOCI = ("all", "ivi", "test", "adas", "autonomy", "hil")
-JOB_LIMIT = 12
-SEARCH_BATCH_SIZE = 8
-SEARCH_RESULT_LIMIT = 40
+SERVER_BUILD = "2026-12-01-ui12"
+SEARCH_FOCI = ("ivi", "test", "adas", "autonomy", "hil")
+DEFAULT_FOCUS = SEARCH_FOCI[0]
+JOB_LIMIT = 50
+SEARCH_RESULT_LIMIT = 80
+SEARCH_SCAN_VERSION = 2
 WATCH_ORDER = {"positive": 0, "action": 1, "pending": 2, "prepared": 3}
+TAILOR_ORDER = {"ready": 0, "tailoring": 1, "queued": 2, "needs_attention": 3, "error": 4}
+_SKIP_REASONS = ("not-ad-validation", "wrong-location", "title-too-broad",
+                 "duplicate", "company-excluded", "other")
 _SEARCH_LOCK = threading.Lock()
+_TAILOR_LOCK = threading.RLock()
+_APPLY_LOCK = threading.Lock()
 _SEARCH_JOB = {"status": "idle", "started_at": "", "finished_at": "",
                "progress": "No search has been run yet.", "done": 0, "total": 0,
-               "error": "", "scanned": [], "candidates": []}
+               "error": "", "run_id": "", "baseline": False, "scanned": [],
+               "remaining": [], "candidates": [], "held": [], "funnel": []}
 
 
 def run(*args: str) -> subprocess.CompletedProcess:
@@ -82,6 +94,8 @@ def configured_model() -> dict:
 
 
 def boot() -> dict:
+    # Keep a live checkpoint valid across the removed "all roles" focus.
+    run("scripts/runtime/migrate_state.py", "--apply")
     result = run("scripts/runtime/boot.py")
     if result.returncode != 0:
         return {"ok": False, "error": result.stderr.strip() or "boot failed"}
@@ -107,12 +121,12 @@ def apply_choices() -> dict:
 def search_focus() -> str:
     result = run("scripts/runtime/state.py", "get", "search_focus")
     if result.returncode != 0:
-        return "all"
+        return DEFAULT_FOCUS
     try:
         value = json.loads(result.stdout.strip() or '""')
     except ValueError:
         value = ""
-    return value if value in SEARCH_FOCI else "all"
+    return value if value in SEARCH_FOCI else DEFAULT_FOCUS
 
 
 def set_focus(focus: str) -> dict:
@@ -140,15 +154,16 @@ def _now() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
-def state_value(path: str):
+def state_value(path: str, default=None):
     """Read one checkpoint field through the runtime helper (never directly)."""
     result = run("scripts/runtime/state.py", "get", path)
     if result.returncode != 0:
-        return None
+        return default
     try:
-        return json.loads(result.stdout.strip() or "null")
+        value = json.loads(result.stdout.strip() or "null")
+        return default if value is None else value
     except ValueError:
-        return None
+        return default
 
 
 def save_state(payload: dict) -> dict:
@@ -165,53 +180,101 @@ def save_state(payload: dict) -> dict:
         Path(name).unlink(missing_ok=True)
 
 
-def search_plan() -> list[dict]:
-    """Ordered companies from the saved cursor, with scanner and interview flags."""
+def runtime_payload(script: str, command: str, payload: dict) -> dict:
+    """Send a small JSON slice to a data-owned runtime helper."""
+    state_dir = ROOT / "data" / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(prefix=f"{command}-", suffix=".json", dir=str(state_dir))
     try:
-        entries = sweep.plan()
-    except (OSError, ValueError, TypeError):
-        return []
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream, ensure_ascii=False)
+        result = run(f"scripts/runtime/{script}.py", command, "--file", name)
+        try:
+            return json.loads(result.stdout.strip().splitlines()[-1] or "{}")
+        except (ValueError, IndexError):
+            return {"ok": result.returncode == 0, "output": _output(result)}
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def search_plan() -> list[dict]:
+    """Every approved company, with adapter and interview-block information."""
+    brief = boot().get("brief", {})
+    blocked = {}
+    for name in brief.get("blocked") or []:
+        blocked[sweep.key(str(name))] = str(name)
     rows = []
-    for entry in entries:
-        company = str(entry.get("company") or "")
-        key = sweep.key(company)
+    for company in fresh_scan.approved_companies():
+        key = str(company.get("key") or "")
+        name = str(company.get("name") or key)
+        specs = fresh_scan.BOARDS.get(key, []) + fresh_scan.BOARD_FIXES.get(key, [])
         rows.append({
-            "company": company,
-            "key": key,
-            "index": int(entry.get("idx") or 0),
-            "adapter": bool(fresh_scan.BOARDS.get(key)),
-            "blocked": bool(entry.get("interview_blocked")),
-            "reason": str(entry.get("interview_reason") or ""),
+            "company": name, "key": key, "index": int(company.get("index") or 0),
+            "adapter": bool(specs), "blocked": key in blocked,
+            "reason": blocked.get(key, ""),
+            "importance": company_policy.importance(name),
+            "business_line": company_policy.business_line(name),
+            "verdict": str(company_policy.verdict_for(name).get("verdict") or "unverified"),
+            "role_check": company_policy.requires_role_check(name),
         })
     return rows
 
 
 def search_snapshot() -> dict:
-    """Read-only view of the last search, the live scan job, and the next batch."""
+    """Read-only view of the last full scan, the live job, and the coverage report."""
     brief = boot().get("brief", {})
     last = state_value("last_search")
     last = last if isinstance(last, dict) else {}
     with _SEARCH_LOCK:
         job = dict(_SEARCH_JOB)
     candidates = job.get("candidates") or last.get("candidates") or []
-    summary = {key: value for key, value in last.items() if key != "candidates"}
-    plan = [row for row in search_plan() if not row["blocked"] and row["adapter"]]
+    skipped = state_value("skipped_candidates", {})
+    skipped = skipped if isinstance(skipped, dict) else {}
+    visible = []
+    for row in candidates:
+        key = str(row.get("key") or "")
+        if key in skipped:
+            continue
+        stage = _best_stage(key, str(row.get("url") or ""))
+        if stage.get("stage") in {"tailored", "applied_agent", "applied_manual"}:
+            continue
+        visible.append({**row, "stage": stage.get("stage") or "candidate",
+                        "stage_error": stage.get("error") or ""})
+    candidates = visible
+    if job.get("status") == "idle" and last.get("status") == "running":
+        job["status"] = "interrupted"
+        job["progress"] = (
+            "Previous scan interrupted; Scan now resumes unfinished boards."
+            if last.get("scan_version") == SEARCH_SCAN_VERSION
+            else "Previous scan interrupted; Scan now restarts the full board scan."
+        )
+    held = state_value("held_roles", [])
+    funnel = discovery.funnel_summary(limit=120).get("events", [])
+    summary = {key: value for key, value in last.items() if key not in ("candidates", "funnel")}
+    plan = search_plan()
     return {
         "ok": True,
         "search": {
-            "focus": search_focus(),
+            "mode": "all-boards", "focus": search_focus(), "baseline": discovery.needs_baseline(),
             "cursor": str(brief.get("cursor") or ""),
             "next": str(brief.get("next") or ""),
             "last_run": summary or None,
             "candidates": candidates[:SEARCH_RESULT_LIMIT],
             "job": job,
-            "batch": plan[:SEARCH_BATCH_SIZE],
+            "plan": plan,
+            "batch": plan[:SEARCH_RESULT_LIMIT],
+            "coverage": last.get("coverage") or {},
+            "funnel": funnel[-120:],
+            "held": held if isinstance(held, list) else [],
+            "proposals": company_policy.proposals(),
+            "skip_reasons": list(_SKIP_REASONS),
+            "tailoring": tailoring_state(),
         },
     }
 
 
 def start_search() -> dict:
-    """Open a supervised run if needed, then scan one batch in the background."""
+    """Open a supervised run if needed, then scan every approved board in the background."""
     with _SEARCH_LOCK:
         if _SEARCH_JOB["status"] == "running":
             return {"ok": False, "error": "A search is already running."}
@@ -221,93 +284,481 @@ def start_search() -> dict:
         if not opened.get("ok"):
             return opened
     focus = search_focus()
-    batch = [row for row in search_plan() if not row["blocked"] and row["adapter"]]
-    batch = batch[:SEARCH_BATCH_SIZE]
-    if not batch:
-        return {"ok": False, "error": "No scannable company is available at the cursor."}
+    plan = search_plan()
+    if not plan:
+        return {"ok": False, "error": "No approved companies are available to scan."}
+    last = state_value("last_search")
+    last = last if isinstance(last, dict) else {}
+    resume_from = []
+    if (str(last.get("status") or "") in {"running", "interrupted"}
+            and last.get("scan_version") == SEARCH_SCAN_VERSION):
+        resume_from = [str(value) for value in last.get("resume_from") or [] if str(value)]
+    baseline = discovery.needs_baseline()
+    run_id = _now().replace(":", "-")
+    selected = [row for row in plan if not resume_from or row["key"] in resume_from]
+    blocked_map = {row["key"]: row["reason"] for row in plan if row["blocked"]}
     with _SEARCH_LOCK:
         _SEARCH_JOB.update({
             "status": "running", "started_at": _now(), "finished_at": "",
-            "progress": f"Starting {len(batch)} companies…", "done": 0,
-            "total": len(batch), "error": "", "scanned": [], "candidates": [],
+            "progress": ("One-time 30-day baseline…" if baseline else "Full board scan…"),
+            "done": 0, "total": len(selected), "error": "", "run_id": run_id,
+            "baseline": baseline, "scanned": [], "remaining": [r["key"] for r in selected],
+            "candidates": [], "held": [], "funnel": [],
         })
-    threading.Thread(target=_run_search_batch, args=(batch, focus), daemon=True).start()
-    return {"ok": True, "focus": focus,
-            "companies": [row["company"] for row in batch]}
+    save_state({"last_search": {
+        "at": _now(), "status": "running", "run_id": run_id, "focus": focus,
+        "baseline": baseline, "resume_from": [r["key"] for r in selected],
+        "done": 0, "total": len(selected), "scan_version": SEARCH_SCAN_VERSION,
+    }})
+    threading.Thread(target=_run_full_scan,
+                     args=(run_id, focus, baseline, resume_from, blocked_map), daemon=True).start()
+    return {"ok": True, "run_id": run_id, "focus": focus, "baseline": baseline,
+            "companies": [row["company"] for row in selected]}
 
 
-def _dedupe_candidates(rows: list[dict]) -> list[dict]:
-    seen, out = set(), []
-    for row in rows:
-        url = str(row.get("url") or "").strip()
-        fingerprint = (url or f"{row.get('company')}|{row.get('title')}").lower()
-        if fingerprint in seen:
-            continue
-        seen.add(fingerprint)
-        out.append(row)
-    return out
+def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[str],
+                   blocked_map: dict[str, str]) -> None:
+    """Scanner-only full scan; all data writes go through the discovery helper."""
+    max_days = 30 if baseline else 7
+    plan = fresh_scan.approved_companies()
+    completed: list[dict] = []
+    candidates: list[dict] = []
+    held: list[dict] = []
+    funnel: list[dict] = []
+    recorded_ok = True
 
-
-def _run_search_batch(batch: list[dict], focus: str) -> None:
-    """Scanner-only batch; no browser page, no applications, no direct data writes."""
-    scanned, unreachable, errors, candidates = [], [], [], []
-    for position, row in enumerate(batch, 1):
+    def progress(done: int, total: int, remaining: list[str], entry: dict) -> None:
+        nonlocal recorded_ok
+        record = runtime_payload("discovery", "record-scan", {
+            "run_id": run_id, "focus": focus, "baseline": baseline,
+            "baseline_complete": baseline and not remaining,
+            "interview_blocked": blocked_map, "companies": [entry],
+        })
+        if not record.get("ok"):
+            recorded_ok = False
+            raise RuntimeError(record.get("state_output") or "discovery record failed")
+        completed.append(entry)
+        candidates.extend(record.get("candidates") or [])
+        held.extend(record.get("held") or [])
+        funnel.extend(record.get("funnel") or [])
+        scanned = [row.get("company") or row.get("key")
+                   for row in completed if row.get("status") == "ok"]
+        status = "running" if remaining else "done"
         with _SEARCH_LOCK:
-            _SEARCH_JOB["progress"] = f"Scanning {row['company']} ({position}/{len(batch)})"
-        result = run("scripts/scan/fresh_scan.py", "--company", row["key"],
-                     "--focus", focus, "--json")
-        if result.returncode != 0:
-            errors.append(f"{row['company']}: {_output(result) or 'scan failed'}")
-            continue
-        try:
-            payload = json.loads(result.stdout.strip().splitlines()[-1])
-        except (ValueError, IndexError):
-            errors.append(f"{row['company']}: unreadable scanner output")
-            continue
-        for entry in payload.get("companies") or []:
-            if entry.get("status") == "unreachable":
-                unreachable.append(row["company"])
-            for candidate in entry.get("candidates") or []:
-                candidates.append({"company": row["company"], **candidate})
-        scanned.append(row["company"])
-        with _SEARCH_LOCK:
-            _SEARCH_JOB["done"] = position
-            _SEARCH_JOB["scanned"] = list(scanned)
-            _SEARCH_JOB["candidates"] = _dedupe_candidates(candidates)
+            _SEARCH_JOB["done"] = done
+            _SEARCH_JOB["total"] = total
+            _SEARCH_JOB["progress"] = (f"Scanning approved boards ({done}/{total})"
+                                       + (" · baseline" if baseline else ""))
+            _SEARCH_JOB["remaining"] = remaining
+            _SEARCH_JOB["scanned"] = scanned
+            _SEARCH_JOB["candidates"] = candidates[-SEARCH_RESULT_LIMIT:]
+            _SEARCH_JOB["held"] = held
+            _SEARCH_JOB["funnel"] = funnel[-120:]
+        saved = save_state({"last_search": {
+            "at": _now(), "status": status, "run_id": run_id, "focus": focus,
+            "baseline": baseline, "resume_from": remaining, "done": done, "total": total,
+            "scan_version": SEARCH_SCAN_VERSION, "scanned": scanned,
+            "candidate_count": len(candidates), "candidates": candidates[-SEARCH_RESULT_LIMIT:],
+            "held": held, "funnel": funnel[-120:],
+        }})
+        if not saved.get("ok"):
+            raise RuntimeError(saved.get("output") or "checkpoint progress save failed")
 
-    candidates = _dedupe_candidates(candidates)
-    plan = search_plan()
-    next_row = None
-    last_key = batch[-1]["key"]
-    for index, row in enumerate(plan):
-        if row["key"] == last_key:
-            next_row = next((item for item in plan[index + 1:]
-                             if not item["blocked"] and item["adapter"]), None)
-            break
-    saved = save_state({
-        "last_search": {
-            "at": _now(), "focus": focus, "scanned": scanned,
+    try:
+        report = fresh_scan.scan_all(focus, max_days, baseline, resume_from, progress=progress)
+        if not recorded_ok:
+            raise RuntimeError("discovery record failed")
+        scanned = [row.get("company") or row.get("key")
+                   for row in report.get("companies") or [] if row.get("status") == "ok"]
+        unreachable = [row.get("company") or row.get("key")
+                       for row in report.get("companies") or []
+                       if row.get("status") in {"no_adapter", "unreachable"}]
+        stages = job_stages()
+        for candidate in candidates:
+            key = str(candidate.get("key") or "")
+            url = str(candidate.get("url") or "")
+            current = _best_stage(key, url)
+            if key and _stage_rank(current.get("stage")) < _stage_rank("tailored"):
+                stages[key] = {
+                    "stage": "candidate", "company": candidate.get("company"),
+                    "title": candidate.get("title"), "url": url,
+                    "updated_at": _now(),
+                }
+        saved = save_state({"last_search": {
+            "at": _now(), "status": "done" if recorded_ok else "error",
+            "run_id": run_id, "focus": focus, "baseline": baseline, "scanned": scanned,
             "candidate_count": len(candidates), "unreachable": unreachable,
-            "errors": errors[:5], "next_cursor": (next_row or {}).get("company", ""),
-            "candidates": candidates[:SEARCH_RESULT_LIMIT],
-        },
+            "errors": [] if recorded_ok else ["record failed"],
+            "resume_from": [], "coverage": report.get("coverage") or {},
+            "candidates": candidates[:SEARCH_RESULT_LIMIT], "funnel": funnel[-120:],
+            "held": held, "scan_version": SEARCH_SCAN_VERSION,
+        }, "job_stages": stages})
+        with _SEARCH_LOCK:
+            _SEARCH_JOB.update({
+                "status": "done" if saved["ok"] and recorded_ok else "error",
+                "finished_at": _now(),
+                "progress": (f"Scanned {len(scanned)} companies · {len(candidates)} candidates "
+                             f"· {len(held)} held"
+                             + (" · baseline" if baseline else "")),
+                 "error": saved.get("output", "")[:400] if not saved["ok"] else "",
+                "scanned": scanned, "remaining": [], "candidates": candidates,
+                "held": held, "funnel": funnel[-120:],
+            })
+    except Exception as error:  # keep the checkpoint resumable
+        save_state({"last_search": {"at": _now(), "status": "interrupted", "run_id": run_id,
+                                    "focus": focus, "baseline": baseline,
+                                    "scan_version": SEARCH_SCAN_VERSION, "error": str(error)}})
+        with _SEARCH_LOCK:
+            _SEARCH_JOB.update({"status": "error", "finished_at": _now(),
+                                "progress": "Scan interrupted; the next click resumes remaining boards.",
+                                "error": str(error)[:400]})
+
+
+def prepare_candidate(payload: dict) -> dict:
+    """Fetch one specific JD, then apply JD-only gates. No browsing or submit."""
+    url = str(payload.get("url") or "")
+    if not url:
+        return {"ok": False, "error": "candidate has no posting URL"}
+    jd = fetch_jd.fetch(url, payload.get("adapter") or None)
+    if not jd.get("ok"):
+        return {"ok": False, "error": jd.get("error", "JD fetch failed"), "jd": jd}
+    gates = jd_gates.evaluate(jd.get("text", ""),
+                              title_bucket=str(payload.get("title_bucket") or "in"))
+    recorded = runtime_payload("discovery", "record-jd", {
+        "run_id": payload.get("run_id", ""), "company": payload.get("company", ""),
+        "key": payload.get("key", ""), "title": payload.get("title", ""),
+        "pass": gates["pass"], "reason": gates["reason"],
     })
-    if next_row:
-        moved = save_state({
-            "search_cursor": {"company": next_row["company"], "index": next_row["index"]},
-            "sweep": {"cursor": next_row["company"]},
-        })
-        saved = {"ok": saved["ok"] and moved["ok"],
-                 "output": (saved["output"] + " " + moved["output"]).strip()}
-    with _SEARCH_LOCK:
-        _SEARCH_JOB.update({
-            "status": "done" if saved["ok"] and not errors else "error",
-            "finished_at": _now(),
-            "progress": (f"Scanned {len(scanned)} companies · {len(candidates)} candidates"
-                         + (f" · {len(errors)} errors" if errors else "")),
-            "error": (saved["output"] if not saved["ok"] else "; ".join(errors))[:400],
-            "scanned": scanned, "candidates": candidates,
-        })
+    queued = False
+    if gates["pass"] and not gates["legal_block"]:
+        existing = state_value("preparation_requests", [])
+        rows = [row for row in existing if isinstance(row, dict)] if isinstance(existing, list) else []
+        rows = [row for row in rows if row.get("key") != payload.get("key")]
+        rows.append({"key": payload.get("key", ""), "company": payload.get("company", ""),
+                     "title": payload.get("title", ""), "url": url,
+                     "status": "pending", "at": _now()})
+        queued = save_state({"preparation_requests": rows})["ok"]
+    return {
+        "ok": True,
+        "jd": {"title": jd.get("title", ""), "url": jd.get("url", url)},
+        "gates": gates, "recorded": recorded.get("ok", False), "queued": queued,
+    }
+
+
+def _tailoring_payload(payload: dict) -> dict:
+    return {
+        "company": str(payload.get("company") or "").strip(),
+        "title": str(payload.get("title") or "").strip(),
+        "url": str(payload.get("url") or "").strip(),
+        "job_id": str(payload.get("job_id") or "").strip(),
+        "location": str(payload.get("location") or "").strip(),
+        "adapter": payload.get("adapter") or None,
+        "title_bucket": str(payload.get("title_bucket") or "in"),
+        "description": str(payload.get("description") or ""),
+        "visa_sponsorship": str(payload.get("visa_sponsorship") or ""),
+        "key": str(payload.get("key") or ""),
+    }
+
+
+def start_tailoring(payload: dict) -> dict:
+    """Start the tailoring worker for one scan candidate; safe to click twice."""
+    data = _tailoring_payload(payload)
+    if not data["company"] or not data["title"] or not data["url"]:
+        return {"ok": False, "error": "candidate needs a company, title and posting URL"}
+    folder = prepare_job.folder_name(data["company"], data["job_id"], data["url"])
+
+    with _TAILOR_LOCK:
+        rows = tailoring_state()
+        record = rows.get(folder) or {}
+        status = str(record.get("status") or "")
+        if status in {"queued", "tailoring"}:
+            return {"ok": True, "key": folder, "status": status, "already_running": True}
+        if status == "ready":
+            docs = _ready_docs(_current() / folder) if (_current() / folder).is_dir() else {}
+            if docs.get("ready"):
+                return {"ok": True, "key": folder, "status": "ready", "already_tailored": True}
+        if _already_tailored(folder, data["url"]):
+            return {"ok": True, "key": folder, "status": "ready", "already_tailored": True}
+        rows[folder] = {
+            **record, "status": "queued", "stage": "Queued", "error": "",
+            "company": data["company"], "title": data["title"], "url": data["url"],
+            "job_id": data["job_id"], "location": data["location"],
+            "candidate_key": data["key"], "queued_at": _now(), "started_at": "",
+        }
+        saved = save_state({"tailoring_jobs": rows})
+        if not saved.get("ok"):
+            return {"ok": False, "error": saved.get("output") or "could not queue tailoring"}
+        _set_stage(candidate_key=data["key"], folder=folder, stage="candidate",
+                   company=data["company"], title=data["title"], url=data["url"],
+                   error="")
+
+    threading.Thread(target=_run_tailoring, args=(folder, data), daemon=True).start()
+    return {"ok": True, "key": folder, "status": "queued"}
+
+
+def _run_tailoring(folder: str, data: dict) -> None:
+    _set_tailoring(folder, {"status": "tailoring", "stage": "Tailoring",
+                            "started_at": _now(), "error": ""})
+    try:
+        description = data.get("description", "")
+        visa = data.get("visa_sponsorship", "")
+        if not description:
+            jd = fetch_jd.fetch(data["url"], data.get("adapter"))
+            if not jd.get("ok"):
+                raise RuntimeError(jd.get("error") or "JD fetch failed")
+            description = jd.get("text") or ""
+            visa = jd.get("visa_sponsorship") or visa
+        gates = jd_gates.evaluate(description, title_bucket=data.get("title_bucket") or "in")
+        visa = gates.get("visa_sponsorship") or visa or "Not sure"
+        if not gates.get("pass"):
+            raise RuntimeError(f"eligibility gate blocked this posting: {gates.get('reason')}")
+        job_payload = {
+            "company": data["company"], "title": data["title"], "url": data["url"],
+            "job_id": data["job_id"], "location": data["location"],
+            "description": description, "visa_sponsorship": visa, "folder": folder,
+        }
+        handle, name = tempfile.mkstemp(prefix="tailor-", suffix=".json",
+                                         dir=str(ROOT / "data" / "state"))
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                json.dump(job_payload, stream, ensure_ascii=False)
+            result = run("scripts/tailoring/prepare_job.py", "--file", name)
+            output = (result.stdout + result.stderr).strip()
+            try:
+                prepared = json.loads(output.splitlines()[-1] or "{}")
+            except (ValueError, IndexError):
+                prepared = {}
+            if result.returncode != 0 or not prepared.get("ok"):
+                raise RuntimeError(prepared.get("error") or output[-400:] or "tailoring failed")
+            extras = [item for item in prepared.get("extras") or [] if item != "review.json"]
+            if extras:
+                raise RuntimeError("unexpected files in the job folder: " + ", ".join(extras))
+            _set_tailoring(folder, {
+                "status": "ready", "stage": "Ready", "error": "",
+                "score": prepared.get("score", 0),
+                "resume": prepared.get("resume", ""), "cover": prepared.get("cover", ""),
+                "job_md": prepared.get("job_md", "Job.md"), "visa": visa,
+                "finished_at": _now(),
+            })
+            _set_stage(candidate_key=data.get("key", ""), folder=folder, stage="tailored",
+                       company=data.get("company"), title=data.get("title"),
+                       url=data.get("url"), error="")
+        finally:
+            Path(name).unlink(missing_ok=True)
+    except Exception as error:
+        _set_tailoring(folder, {"status": "error", "stage": "Error",
+                                "error": str(error)[:600], "finished_at": _now()})
+        _set_stage(candidate_key=data.get("key", ""), folder=folder, stage="candidate",
+                   company=data.get("company"), title=data.get("title"),
+                   url=data.get("url"), error=str(error)[:600])
+
+
+def retry_tailoring(key: str) -> dict:
+    record = tailoring_state().get(key)
+    if not isinstance(record, dict):
+        return {"ok": False, "error": "tailoring job not found"}
+    status = str(record.get("status") or "")
+    if status == "ready":
+        docs = _ready_docs(_current() / key) if (_current() / key).is_dir() else {}
+        if docs.get("ready"):
+            return {"ok": False, "error": "this job is already tailored"}
+    elif status not in {"error", "needs_attention"}:
+        return {"ok": False, "error": "this job is not in an error state"}
+    return start_tailoring({
+        "company": record.get("company"), "title": record.get("title"),
+        "url": record.get("url"), "job_id": record.get("job_id"),
+        "location": record.get("location"), "candidate_key": record.get("candidate_key"),
+        "key": record.get("candidate_key"), "description": "", "visa_sponsorship": "",
+    })
+
+
+def _ensure_running() -> dict:
+    brief = boot().get("brief", {})
+    if brief.get("mode") == "running":
+        return {"ok": True}
+    return set_mode("running")
+
+
+def _ui_log(event: str, **fields) -> None:
+    try:
+        path = ROOT / "data" / "state" / "ui.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"at": _now(), "event": event, **fields},
+                                    ensure_ascii=False, separators=(",", ":")) + "\n")
+    except OSError:
+        pass
+
+
+def start_agent_apply(key: str) -> dict:
+    """Start the visible-browser apply flow; guard/presubmit run inside the worker."""
+    job = _find_job(key)
+    if job is None:
+        _ui_log("apply_not_found", key=key)
+        return {"ok": False, "error": "job not found"}
+    if not job.get("ready"):
+        docs = _ready_docs(_current() / key)
+        if not docs.get("ready"):
+            _ui_log("apply_docs_missing", key=key)
+            return {"ok": False, "error": "tailored documents are not ready"}
+        job = {**job, **docs}
+    with _APPLY_LOCK:
+        current = apply_job_state().get(key) or {}
+        if current.get("status") in {"applying", "submitted"}:
+            _ui_log("apply_ignored", key=key, status=current.get("status"))
+            return {"ok": True, "status": current.get("status"), "already_running": True}
+        opened = _ensure_running()
+        if not opened.get("ok"):
+            _set_apply(key, {"status": "needs_attention", "error": opened.get("error", ""),
+                             "reason": opened.get("error") or "could not start the run"})
+            return {"ok": False, "error": opened.get("error") or "could not start the run"}
+        _set_apply(key, {"status": "applying", "stage": "Applying", "reason": "",
+                         "questions": [],
+                         "company": job.get("company"), "title": job.get("title"),
+                         "url": job.get("url"), "match": job.get("match"),
+                         "started_at": _now(), "applied_by": "Agent"})
+    _ui_log("agent_apply_start", key=key)
+    threading.Thread(target=_run_agent_apply, args=(key,), daemon=True).start()
+    return {"ok": True, "status": "applying", "browser": "visible"}
+
+
+def _run_agent_apply(key: str) -> None:
+    folder = _current() / key
+    job = apply_job_state().get(key) or {}
+    dry_run = os.environ.get("JOB_AGENT_APPLY_DRY_RUN") == "1"
+    try:
+        import apply as apply_flow
+        result = apply_flow.run(folder, job.get("match"), dry_run=dry_run)
+    except Exception as error:
+        _ui_log("agent_apply_exception", key=key, error=str(error)[:300])
+        _set_apply(key, {"status": "needs_attention", "stage": "Needs my attention",
+                         "reason": str(error)[:600], "finished_at": _now()})
+        return
+    if result.get("submitted"):
+        reason = "Dry run: guard and presubmit passed; nothing was submitted" \
+            if dry_run else "Submitted; tracker updated"
+        if not dry_run:
+            try:
+                import finalize as finalizer
+                recorded = finalizer.finalize(folder, "Agent")
+                if not recorded.get("ok"):
+                    reason = f"Submitted, but tracking failed: {recorded.get('error')}"
+                _set_stage(candidate_key="", folder=key, stage="applied_agent",
+                           company=job.get("company"), title=job.get("title"),
+                           url=job.get("url"))
+            except Exception as error:
+                reason = f"Submitted, but tracking failed: {error}"
+        _set_apply(key, {"status": "submitted", "stage": "Submitted",
+                         "reason": reason, "dry_run": dry_run,
+                         "finished_at": _now()})
+        _ui_log("agent_apply_submitted", key=key, dry_run=dry_run)
+        return
+    _ui_log("agent_apply_needs_attention", key=key,
+            reason=str(result.get("reason") or "")[:300])
+    _set_apply(key, {"status": "needs_attention", "stage": "Needs my attention",
+                     "reason": result.get("reason") or "apply flow needs a human",
+                     "questions": result.get("questions") or [],
+                     "finished_at": _now()})
+
+
+def save_answers(key: str, payload: dict) -> dict:
+    """Persist UI answers to the answers bank, then retry Agent apply."""
+    job = _find_job(key)
+    if job is None:
+        return {"ok": False, "error": "job not found"}
+    answers = payload.get("answers")
+    if not isinstance(answers, dict):
+        return {"ok": False, "error": "answers must be an object"}
+    cleaned = {}
+    for question, answer in answers.items():
+        question = re.sub(r"\s+", " ", str(question or "")).strip().rstrip("*").strip()
+        answer = str(answer or "").strip()
+        if question and answer and len(question) <= 300 and len(answer) <= 300:
+            cleaned[question] = answer
+    if not cleaned:
+        return {"ok": False, "error": "no answers supplied"}
+    for question, answer in cleaned.items():
+        result = run("scripts/runtime/answers.py", "add", question, answer)
+        if result.returncode != 0:
+            return {"ok": False, "error": (result.stdout + result.stderr).strip()[-300:]
+                    or "could not save answer"}
+    started = start_agent_apply(key)
+    return {"ok": bool(started.get("ok")), "saved": len(cleaned),
+            "status": started.get("status", ""),
+            "error": started.get("error", "")}
+
+
+def applied_manually(key: str) -> dict:
+    """Mark the job applied by the user; no browser, then run the data step."""
+    job = _find_job(key)
+    if job is None:
+        return {"ok": False, "error": "job not found"}
+    with _APPLY_LOCK:
+        current = apply_job_state().get(key) or {}
+        if current.get("status") in {"applying", "submitted"}:
+            return {"ok": True, "status": current.get("status"), "already_running": True}
+        _set_apply(key, {"status": "applying", "stage": "Recording",
+                         "company": job.get("company"), "title": job.get("title"),
+                         "url": job.get("url"), "match": job.get("match"),
+                         "started_at": _now(), "applied_by": "Manual"})
+    folder = _current() / key
+    try:
+        import finalize as finalizer
+        result = finalizer.finalize(folder, "Manual")
+    except Exception as error:
+        result = {"ok": False, "error": str(error)}
+    if result.get("ok"):
+        _set_apply(key, {"status": "submitted", "stage": "Submitted",
+                         "reason": "Recorded as applied manually; tracker updated",
+                         "finished_at": _now()})
+        _set_stage(candidate_key="", folder=key, stage="applied_manual",
+                   company=job.get("company"), title=job.get("title"),
+                   url=job.get("url"))
+        _ui_log("manual_applied", key=key)
+    else:
+        _set_apply(key, {"status": "needs_attention", "stage": "Needs my attention",
+                         "reason": result.get("error") or "tracking failed",
+                         "finished_at": _now()})
+    return {"ok": bool(result.get("ok")), "status": "submitted" if result.get("ok")
+            else "needs_attention", "result": result}
+
+
+def skip_candidate(payload: dict) -> dict:
+    reason = str(payload.get("reason") or "")
+    if reason not in _SKIP_REASONS:
+        return {"ok": False, "error": "invalid skip reason"}
+    result = runtime_payload("discovery", "record-skip", payload)
+    if result.get("ok"):
+        key = str(payload.get("key") or "")
+        with _SEARCH_LOCK:
+            _SEARCH_JOB["candidates"] = [
+                row for row in _SEARCH_JOB.get("candidates", [])
+                if str(row.get("key") or "") != key
+            ]
+        last = state_value("last_search")
+        if isinstance(last, dict):
+            last_candidates = [row for row in last.get("candidates", [])
+                               if str(row.get("key") or "") != key]
+            saved = save_state({"last_search": {
+                **last, "candidates": last_candidates,
+                "candidate_count": len(last_candidates),
+            }})
+            if not saved.get("ok"):
+                return {"ok": False, "error": saved.get("output") or
+                        "skip saved, but the candidate list could not be refreshed"}
+    return result
+
+
+def review_candidate(payload: dict) -> dict:
+    return runtime_payload("discovery", "review-proposal", payload)
+
+
+def promote_held(key: str) -> dict:
+    result = run("scripts/runtime/discovery.py", "promote-held", "--key", key)
+    try:
+        return json.loads(result.stdout.strip().splitlines()[-1] or "{}")
+    except (ValueError, IndexError):
+        return {"ok": result.returncode == 0, "output": _output(result)}
 
 
 def _norm(value) -> str:
@@ -315,17 +766,26 @@ def _norm(value) -> str:
 
 
 def _job_title(folder: Path) -> str:
+    return str(_job_meta(folder).get("title") or "")
+
+
+def _job_meta(folder: Path) -> dict:
+    """Read the Job.md header written by the tailoring flow (small slice only)."""
     jd = folder / "Job.md"
     if not jd.exists():
         legacy = folder / "job-description.md"
         jd = legacy if legacy.exists() else jd
+    meta = {}
     try:
-        for line in jd.read_text(encoding="utf-8", errors="replace").splitlines()[:40]:
-            if line.startswith("# "):
-                return line[2:].strip()
+        for line in jd.read_text(encoding="utf-8", errors="replace").splitlines()[:60]:
+            if line.startswith("# ") and "title" not in meta:
+                meta["title"] = line[2:].strip()
+            match = re.match(r"-\s*([A-Za-z ]+):\s*(.*)", line.strip())
+            if match:
+                meta[match.group(1).strip().lower()] = match.group(2).strip()
     except OSError:
         pass
-    return ""
+    return meta
 
 
 def _status_lookup(summary: dict) -> dict:
@@ -343,48 +803,268 @@ def _status_lookup(summary: dict) -> dict:
     return lookup
 
 
+def tailoring_state() -> dict:
+    value = state_value("tailoring_jobs", {})
+    return value if isinstance(value, dict) else {}
+
+
+def job_stages() -> dict:
+    value = state_value("job_stages", {})
+    return value if isinstance(value, dict) else {}
+
+
+def _stage_rank(stage: str) -> int:
+    return {"candidate": 0, "tailored": 1, "applied_agent": 2,
+            "applied_manual": 2}.get(str(stage), -1)
+
+
+def _best_stage(candidate_key: str = "", url: str = "") -> dict:
+    rows = job_stages()
+    matches = []
+    for key, row in rows.items():
+        if not isinstance(row, dict):
+            continue
+        if candidate_key and key == candidate_key:
+            matches.append(row)
+        elif url and str(row.get("url") or "").strip() == url:
+            matches.append(row)
+    return max(matches, key=lambda row: _stage_rank(row.get("stage")),
+               default={})
+
+
+def _stage_record(candidate_key: str = "", folder: str = "") -> tuple[str, dict]:
+    rows = job_stages()
+    if candidate_key and isinstance(rows.get(candidate_key), dict):
+        return candidate_key, rows[candidate_key]
+    for key, row in rows.items():
+        if not isinstance(row, dict):
+            continue
+        if folder and (row.get("folder") == folder or key == folder):
+            return key, row
+    return "", {}
+
+
+def _set_stage(candidate_key: str = "", folder: str = "", stage: str = "",
+               **fields) -> dict:
+    if stage not in {"candidate", "tailored", "applied_agent", "applied_manual"}:
+        return {"ok": False, "error": "invalid stage"}
+    with _TAILOR_LOCK:
+        rows = job_stages()
+        url = str(fields.get("url") or "")
+        keys = []
+        for name, row in rows.items():
+            if not isinstance(row, dict):
+                continue
+            if (candidate_key and name == candidate_key) \
+                    or (folder and (row.get("folder") == folder or name == folder)) \
+                    or (url and str(row.get("url") or "").strip() == url):
+                keys.append(name)
+        key = keys[0] if keys else (candidate_key or folder)
+        if not key:
+            return {"ok": False, "error": "job key or folder is required"}
+        if not keys:
+            keys = [key]
+        for name in keys:
+            rows[name] = {**rows.get(name, {}), **fields, "stage": stage,
+                          "updated_at": _now()}
+        saved = save_state({"job_stages": rows})
+    return {"ok": bool(saved.get("ok")), "key": key, "state": rows[key],
+            "output": saved.get("output", "")}
+
+
+def ensure_stages() -> dict:
+    """Seed one stage per existing job from current folders, scans and records."""
+    try:
+        rows = job_stages()
+        changed = False
+
+        def add(key: str, stage: str, **fields) -> None:
+            nonlocal changed
+            if not key:
+                return
+            url = str(fields.get("url") or "")
+            if url:
+                higher = max(
+                    (row for row in rows.values()
+                     if isinstance(row, dict)
+                     and str(row.get("url") or "").strip() == url),
+                    key=lambda row: _stage_rank(row.get("stage")), default={})
+                if _stage_rank(higher.get("stage")) > _stage_rank(stage):
+                    stage = higher.get("stage")
+                    fields = {**higher, **fields}
+            folder = str(fields.get("folder") or key)
+            existing_key, current = _stage_record(key, folder)
+            key = existing_key or key
+            if isinstance(current, dict):
+                if current.get("stage") in {"tailored", "applied_agent", "applied_manual"} \
+                        and stage == "candidate":
+                    return
+                if current.get("stage") == stage and current.get("folder") == folder:
+                    return
+            rows[key] = {**current, **fields, "stage": stage, "updated_at": _now()}
+            changed = True
+
+        for record in tailoring_state().values():
+            if not isinstance(record, dict):
+                continue
+            key = record.get("candidate_key") or record.get("folder")
+            if record.get("status") == "ready":
+                add(key, "tailored", folder=record.get("folder") or key,
+                    candidate_key=record.get("candidate_key"),
+                    company=record.get("company"), title=record.get("title"),
+                    url=record.get("url"))
+            elif record.get("status") in {"queued", "tailoring", "error"}:
+                add(key, "candidate", folder=record.get("folder") or key,
+                    candidate_key=record.get("candidate_key"),
+                    company=record.get("company"), title=record.get("title"),
+                    url=record.get("url"), error=record.get("error", ""))
+
+        current = _current()
+        if current.is_dir():
+            for folder in (item for item in current.iterdir() if item.is_dir()):
+                docs = _ready_docs(folder)
+                if docs.get("ready"):
+                    add(folder.name, "tailored", folder=folder.name,
+                        company=docs.get("company"), title=docs.get("title"),
+                        url=docs.get("url"))
+
+        for key, record in apply_job_state().items():
+            if not isinstance(record, dict) or record.get("dry_run"):
+                continue
+            if record.get("status") == "submitted":
+                stage = "applied_manual" if record.get("applied_by") == "Manual" \
+                    else "applied_agent"
+                add(key, stage, folder=key, company=record.get("company"),
+                    title=record.get("title"), url=record.get("url"))
+
+        last = state_value("last_search", {})
+        if isinstance(last, dict):
+            for candidate in last.get("candidates") or []:
+                if isinstance(candidate, dict):
+                    add(str(candidate.get("key") or ""), "candidate",
+                        company=candidate.get("company"), title=candidate.get("title"),
+                        url=candidate.get("url"))
+
+        if changed:
+            save_state({"job_stages": rows})
+        return {"ok": True, "changed": changed, "stages": rows}
+    except Exception:
+        return {"ok": False}
+
+
+
+def apply_job_state() -> dict:
+    value = state_value("apply_jobs", {})
+    return value if isinstance(value, dict) else {}
+
+
+def _set_tailoring(key: str, patch: dict) -> dict:
+    with _TAILOR_LOCK:
+        rows = tailoring_state()
+        rows[key] = {**rows.get(key, {}), **patch}
+        saved = save_state({"tailoring_jobs": rows})
+    return {"ok": bool(saved.get("ok")), "state": rows[key],
+            "output": saved.get("output", "")}
+
+
+def _set_apply(key: str, patch: dict) -> dict:
+    rows = apply_job_state()
+    rows[key] = {**rows.get(key, {}), **patch}
+    saved = save_state({"apply_jobs": rows})
+    return {"ok": bool(saved.get("ok")), "state": rows[key],
+            "output": saved.get("output", "")}
+
+
+def _current() -> Path:
+    return ROOT / "data" / "applications" / "current"
+
+
+def _application_dirs() -> list[Path]:
+    return [ROOT / "data" / "applications" / "current",
+            ROOT / "data" / "applications" / "history",
+            ROOT / "data" / "applications_old"]
+
+
+def _already_tailored(key: str, url: str = "") -> bool:
+    """A job is done if its folder already holds documents or sits in an archive."""
+    wanted_url = str(url or "").strip()
+    for base in _application_dirs():
+        if not base.is_dir():
+            continue
+        folders = (item for item in base.iterdir() if item.is_dir()) if base.name == "current" \
+            else (item for item in base.rglob("*") if item.is_dir())
+        for folder in folders:
+            complete = bool((folder / "Job.md").exists()
+                            and list(folder.glob("*_Resume.pdf"))
+                            and list(folder.glob("*_CoverLetter.pdf")))
+            if base.name != "current" and folder.name == key:
+                return True
+            if base.name == "current" and folder.name == key and complete:
+                return True
+            if wanted_url:
+                meta = _job_meta(folder)
+                if str(meta.get("job link") or "").strip() == wanted_url:
+                    if base.name != "current" or complete:
+                        return True
+    return False
+
+
+def _ready_docs(folder: Path) -> dict:
+    meta = _job_meta(folder)
+    pdfs = sorted(folder.glob("*_Resume.pdf"))
+    covers = sorted(folder.glob("*_CoverLetter.pdf"))
+    jd = folder / "Job.md"
+    if not jd.exists():
+        legacy = folder / "job-description.md"
+        jd = legacy if legacy.exists() else jd
+    score = re.search(r"\d+", str(meta.get("match score") or ""))
+    return {
+        "company": meta.get("company") or folder.name.split("_")[0],
+        "title": meta.get("title") or "",
+        "job_id": meta.get("job id") or "",
+        "url": meta.get("job link") or "",
+        "location": meta.get("location") or "",
+        "visa": meta.get("visa sponsorship") or "Not sure",
+        "match": int(score.group()) if score else 0,
+        "resume": pdfs[0].name if pdfs else None,
+        "cover": covers[0].name if covers else None,
+        "job_md": jd.name if jd.exists() else None,
+        "ready": bool(jd.exists() and pdfs and covers),
+    }
+
+
 def jobs() -> list[dict]:
-    """Prepared jobs that still need attention, capped so the UI stays readable."""
-    choices = apply_choices()
-    tracker = tracker_summary().get("summary") or {}
-    lookup = _status_lookup(tracker)
-    current = ROOT / "data" / "applications" / "current"
-    rows = []
+    """Tailored jobs only; an applied job leaves Jobs for the Dashboard."""
+    applying = apply_job_state()
+    lookup = _status_lookup(tracker_summary().get("summary") or {})
+    rows: list[dict] = []
+    current = _current()
     if not current.is_dir():
         return rows
     for folder in sorted(p for p in current.iterdir() if p.is_dir()):
-        jd = folder / "Job.md"
-        if not jd.exists():
-            legacy = folder / "job-description.md"
-            jd = legacy if legacy.exists() else jd
-        pdfs = sorted(folder.glob("*_Resume.pdf"))
-        covers = sorted(folder.glob("*_CoverLetter.pdf"))
-        resume = pdfs[0].name if pdfs else None
-        cover = covers[0].name if covers else None
-        company = folder.name.split("_")[0]
-        title = _job_title(folder)
-        job_id = folder.name.split("_", 1)[1] if "_" in folder.name else ""
-        match = lookup.get((_norm(company), job_id)) or lookup.get(
-            (_norm(company), _norm(title)))
-        reason = str((match or {}).get("reason") or "prepared")
-        if reason not in WATCH_ORDER:
+        docs = _ready_docs(folder)
+        if not docs["ready"]:
             continue
-        rows.append({
-            "key": folder.name,
-            "company": company,
-            "title": title,
-            "status": (match or {}).get("status") or "",
-            "watch_reason": reason,
-            "has_jd": jd.exists(),
-            "resume": resume,
-            "cover": cover,
-            "ready": bool(jd.exists() and resume and cover),
-            "choice": choices.get(folder.name),
-        })
-    rows.sort(key=lambda row: (WATCH_ORDER.get(row["watch_reason"], 9),
-                               _norm(row["company"]), _norm(row["key"])))
+        _key, stage = _stage_record(folder.name, folder.name)
+        if stage.get("stage") != "tailored":
+            continue
+        match = lookup.get((_norm(docs["company"]), str(docs["job_id"]))) or lookup.get(
+            (_norm(docs["company"]), _norm(docs["title"])))
+        if str((match or {}).get("reason") or "") == "closed":
+            continue
+        row = {
+            "key": folder.name, **docs,
+            "candidate_key": stage.get("candidate_key") or "",
+            "status": "ready", "stage": "Ready", "error": "",
+        }
+        applied_now = applying.get(folder.name) or {}
+        if applied_now.get("status") in {"applying", "needs_attention"}:
+            row["apply_status"] = applied_now["status"]
+            row["apply_reason"] = applied_now.get("reason", "")
+            row["questions"] = applied_now.get("questions") or []
+        rows.append(row)
+    rows.sort(key=lambda row: (_norm(row.get("company")), _norm(row.get("key"))))
     return rows[:JOB_LIMIT]
-
 
 def _output(result: subprocess.CompletedProcess) -> str:
     return (result.stdout + result.stderr).strip()
@@ -496,6 +1176,64 @@ def set_choice(key: str, choice: str) -> dict:
         Path(name).unlink(missing_ok=True)
 
 
+def _find_job(key: str) -> dict | None:
+    if not key or "/" in key or "\\" in key or ".." in key:
+        return None
+    return next((row for row in jobs() if row["key"] == key), None)
+
+
+def job_file(key: str, filename: str) -> Path | None:
+    """Serve one PDF or Job.md from the current job folder; never expose arbitrary paths."""
+    job = _find_job(key)
+    if job is None or not filename or Path(filename).name != filename:
+        return None
+    if not filename.lower().endswith((".pdf", ".md")):
+        return None
+    current = (ROOT / "data" / "applications" / "current").resolve()
+    target = (current / key / filename).resolve()
+    if not target.is_relative_to(current) or not target.is_file():
+        return None
+    return target
+
+
+def job_action(key: str, action: str) -> dict:
+    """Record a user decision through the data-owned tracker/checkpoint helpers."""
+    job = _find_job(key)
+    if job is None:
+        return {"ok": False, "error": "prepared job not found"}
+    if action in {"applied", "skipped"}:
+        status = "Applied" if action == "applied" else "Skipped"
+        title = job.get("title") or job["key"]
+        update_args = ["scripts/runtime/tracker.py", "update", "--company", job["company"],
+                       "--title", title, "--status", status]
+        if action == "applied":
+            update_args.extend(("--date", _now().split("T", 1)[0]))
+        updated = run(*update_args)
+        try:
+            result = json.loads(updated.stdout.strip().splitlines()[-1] or "{}")
+        except (ValueError, IndexError):
+            result = {}
+        if not result.get("ok"):
+            result = run("scripts/runtime/tracker.py", "add", "--company", job["company"],
+                         "--title", title, "--status", status)
+            try:
+                result = json.loads(result.stdout.strip().splitlines()[-1] or "{}")
+            except (ValueError, IndexError):
+                result = {}
+        return {"ok": bool(result.get("ok")), "action": action, "result": result}
+    if action in {"resume", "cover"}:
+        existing = state_value("regenerate_requests", [])
+        rows = [row for row in existing if isinstance(row, dict)] if isinstance(existing, list) else []
+        rows = [row for row in rows
+                if not (row.get("key") == key and row.get("document") == action
+                        and row.get("status") == "pending")]
+        rows.append({"key": key, "company": job["company"], "document": action,
+                     "status": "pending", "at": _now()})
+        saved = save_state({"regenerate_requests": rows})
+        return {"ok": saved["ok"], "action": action, "output": saved.get("output", "")}
+    return {"ok": False, "error": "invalid job action"}
+
+
 def tracker_summary() -> dict:
     result = run("scripts/runtime/tracker.py", "summary")
     if result.returncode != 0:
@@ -506,6 +1244,30 @@ def tracker_summary() -> dict:
     except ValueError:
         payload = {}
     return {"ok": True, "summary": payload}
+
+
+def metrics_payload() -> dict:
+    """Dashboard counts from the data-owned canonical metrics helper."""
+    result = run("scripts/runtime/tracker.py", "metrics")
+    if result.returncode != 0:
+        return {"ok": False, "metrics": {"prepared": 0, "ready": 0, "applied": 0,
+                                         "agent_applied": 0, "manual_applied": 0,
+                                         "active": 0, "interviews": 0, "offers": 0,
+                                         "skipped": 0}}
+    try:
+        payload = json.loads(result.stdout.strip() or "{}")
+    except ValueError:
+        payload = {}
+    return {"ok": True, "metrics": payload}
+
+
+def live_payload() -> dict:
+    """Small polling payload so cards and dashboard counts update automatically."""
+    summary = tracker_summary().get("summary") or {}
+    return {"ok": True, "jobs": jobs(),
+            "metrics": metrics_payload().get("metrics") or {},
+            "applied_jobs": summary.get("applied_jobs") or [],
+            "tailoring": tailoring_state(), "applying": apply_job_state()}
 
 
 def queue_rows() -> dict:
@@ -551,18 +1313,33 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in {"/", "/index.html"}:
             self._send(200, WEB.read_bytes(), "text/html; charset=utf-8")
-        elif path in {"/block-diagram.html", "/agent-block-diagram"}:
-            self._send(200, DIAGRAM.read_bytes(), "text/html; charset=utf-8")
+        elif path == "/favicon.ico":
+            self._send(204, b"", "image/x-icon")
         elif path == "/api/state":
             self._json(boot())
         elif path == "/api/jobs":
             self._json({"ok": True, "jobs": jobs()})
+        elif path == "/api/live":
+            self._json(live_payload())
+        elif path == "/api/health":
+            self._json({"ok": True, "build": SERVER_BUILD, "pid": os.getpid()})
         elif path == "/api/tracker":
             self._json(tracker_summary())
+        elif path == "/api/metrics":
+            self._json(metrics_payload())
         elif path == "/api/queue":
             self._json(queue_rows())
         elif path == "/api/search":
             self._json(search_snapshot())
+        elif path.startswith("/api/file/"):
+            parts = path.removeprefix("/api/file/").strip("/").split("/")
+            target = job_file(unquote(parts[0]), unquote(parts[1])) if len(parts) == 2 else None
+            if target is None:
+                self._json({"ok": False, "error": "file not found"}, 404)
+            elif target.suffix.lower() == ".md":
+                self._send(200, target.read_bytes(), "text/markdown; charset=utf-8")
+            else:
+                self._send(200, target.read_bytes(), "application/pdf")
         else:
             self._json({"ok": False, "error": "not found"}, 404)
 
@@ -579,6 +1356,24 @@ class Handler(BaseHTTPRequestHandler):
             self._json(set_mode("running"))
         elif path == "/api/stop":
             self._json(set_mode("stopped"))
+        elif path.startswith("/api/jobs/") and path.endswith("/status"):
+            key = unquote(path.removeprefix("/api/jobs/").removesuffix("/status")).strip("/")
+            self._json(job_action(key, str(payload.get("status", ""))))
+        elif path.startswith("/api/jobs/") and path.endswith("/regenerate"):
+            key = unquote(path.removeprefix("/api/jobs/").removesuffix("/regenerate")).strip("/")
+            self._json(job_action(key, str(payload.get("document", ""))))
+        elif path.startswith("/api/jobs/") and path.endswith("/apply"):
+            key = unquote(path.removeprefix("/api/jobs/").removesuffix("/apply")).strip("/")
+            self._json(start_agent_apply(key))
+        elif path.startswith("/api/jobs/") and path.endswith("/manual"):
+            key = unquote(path.removeprefix("/api/jobs/").removesuffix("/manual")).strip("/")
+            self._json(applied_manually(key))
+        elif path.startswith("/api/jobs/") and path.endswith("/answers"):
+            key = unquote(path.removeprefix("/api/jobs/").removesuffix("/answers")).strip("/")
+            self._json(save_answers(key, payload))
+        elif path.startswith("/api/jobs/") and path.endswith("/retry"):
+            key = unquote(path.removeprefix("/api/jobs/").removesuffix("/retry")).strip("/")
+            self._json(retry_tailoring(key))
         elif path.startswith("/api/jobs/"):
             key = unquote(path.removeprefix("/api/jobs/")).strip("/")
             self._json(set_choice(key, str(payload.get("choice", ""))))
@@ -586,6 +1381,17 @@ class Handler(BaseHTTPRequestHandler):
             self._json(set_focus(str(payload.get("focus", ""))))
         elif path == "/api/search/start":
             self._json(start_search())
+        elif path == "/api/candidate/jd":
+            self._json(prepare_candidate(payload))
+        elif path == "/api/candidate/tailor":
+            self._json(start_tailoring(payload))
+        elif path == "/api/candidate/skip":
+            self._json(skip_candidate(payload))
+        elif path == "/api/candidate/review":
+            self._json(review_candidate(payload))
+        elif path.startswith("/api/held/"):
+            key = unquote(path.removeprefix("/api/held/")).strip("/")
+            self._json(promote_held(key))
         elif path == "/api/validate":
             self._json(maintenance("validate"))
         elif path == "/api/dry-run":
@@ -594,10 +1400,21 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": False, "error": "not found"}, 404)
 
 
+class LocalServer(ThreadingHTTPServer):
+    """One server per port: a stale instance must not answer for a new build."""
+    allow_reuse_address = False
+
+
 def main() -> int:
     port = int(os.environ.get("JOB_AGENT_UI_PORT", "8765"))
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    print(f"job-agent UI: http://127.0.0.1:{port}/")
+    ensure_stages()
+    try:
+        server = LocalServer(("127.0.0.1", port), Handler)
+    except OSError as error:
+        print(f"job-agent UI: port {port} is already in use ({error}). "
+              f"Close the other UI server or restart with start-ui.cmd.")
+        return 1
+    print(f"job-agent UI: http://127.0.0.1:{port}/ (build {SERVER_BUILD})")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

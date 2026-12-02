@@ -1,0 +1,520 @@
+{
+  "version": 1,
+  "updated_at": "2026-11-30",
+  "purpose": "One recorded company verdict with evidence; mixed businesses require a role-level business-line check.",
+  "excluded_companies": [
+    "Ford Motor Company"
+  ],
+  "business_lines": {
+    "Waymo": "on-road-av",
+    "Zoox (Amazon)": "on-road-av",
+    "Motional": "on-road-av",
+    "Nuro": "on-road-av",
+    "Aurora": "on-road-av",
+    "Rivian": "oem",
+    "Lucid Motors": "oem",
+    "NVIDIA (Automotive)": "mixed",
+    "Mobileye": "mixed",
+    "Applied Intuition": "mixed",
+    "Woven by Toyota": "automotive-tech",
+    "Kodiak Robotics": "on-road-av",
+    "Gatik": "on-road-av",
+    "May Mobility": "on-road-av",
+    "Torc Robotics": "on-road-av",
+    "Aptiv": "mixed",
+    "General Motors": "oem",
+    "Stellantis": "oem",
+    "Toyota (TMNA / TRI)": "oem",
+    "Honda": "oem",
+    "Hyundai America": "oem",
+    "Kia America": "oem",
+    "Nissan": "oem",
+    "BMW of North America": "oem",
+    "Mercedes-Benz USA": "oem",
+    "Volkswagen Group of America": "oem",
+    "Volvo Cars USA": "oem",
+    "Polestar": "oem",
+    "PACCAR": "tier1",
+    "Navistar (VW)": "tier1",
+    "Cummins": "tier1",
+    "Bosch": "mixed",
+    "Continental": "automotive-tech",
+    "Magna International": "mixed",
+    "ZF Group": "tier1",
+    "Valeo": "mixed",
+    "Lear Corporation": "tier1",
+    "Visteon": "tier1",
+    "Harman (Samsung)": "mixed",
+    "Panasonic Automotive": "mixed",
+    "DENSO": "tier1",
+    "BorgWarner": "tier1",
+    "Qualcomm (Automotive)": "mixed",
+    "Harbinger Motors": "mixed",
+    "ChargePoint": "automotive-tech",
+    "Geotab": "mixed",
+    "Scout Motors": "oem",
+    "Gentex": "tier1",
+    "Adient": "tier1",
+    "Redwood Materials": "mixed"
+  },
+  "verdicts": {
+    "Waymo": {
+      "key": "waymo",
+      "verdict": "in",
+      "business_line": "on-road-av",
+      "evidence": "Waymo's official [About page](https://waymo.com/about/) describes the Waymo Driver and its fully autonomous ride-hailing service on public roads. Its [October 30, 2026 update](https://waymo.com/blog/2026/10/toyota-bz4x-partnership) documents an autonomous-driving collaboration with Toyota. The neutral [Wikipedia profile](https://en.wikipedia.org/wiki/Waymo) identifies Waymo as an autonomous-car technology company under Alphabet. Checked 2026-11-10.",
+      "role_level_check": false
+    },
+    "Zoox (Amazon)": {
+      "key": "zoox",
+      "verdict": "in",
+      "business_line": "on-road-av",
+      "evidence": "Zoox describes a purpose-built, fully autonomous, all-electric robotaxi for public roads; its official journal reports Las Vegas service, 2026 city testing expansion, and a multi-year Uber ride-hailing partnership. The neutral Wikipedia profile identifies Zoox as an American driverless mobility company owned by Amazon. Checked 2026-11-10.",
+      "role_level_check": true
+    },
+    "Motional": {
+      "key": "motional",
+      "verdict": "unverified",
+      "business_line": "on-road-av",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Nuro": {
+      "key": "nuro",
+      "verdict": "unverified",
+      "business_line": "on-road-av",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Aurora": {
+      "key": "aurora",
+      "verdict": "in",
+      "business_line": "on-road-av",
+      "evidence": "Aurora's [official site](https://aurora.tech/) describes self-driving freight and the Aurora Driver's proprietary FirstLight lidar; its [July 22, 2026 newsroom release](https://ir.aurora.tech/news-events/press-releases/detail/144/aurora-launches-second-generation-driverless-trucks-in-u-s-to-meet-customer-demand) reports second-generation driverless trucks. The neutral [Wikipedia profile](https://en.wikipedia.org/wiki/Aurora_Innovation) identifies Aurora as a self-driving truck company. Checked 2026-10-28.",
+      "role_level_check": true
+    },
+    "Rivian": {
+      "key": "rivian",
+      "verdict": "unverified",
+      "business_line": "oem",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Lucid Motors": {
+      "key": "lucid",
+      "verdict": "in",
+      "business_line": "oem",
+      "evidence": "Lucid's official [Company page](https://www.lucidmotors.com/company) describes its vehicle and electric-mobility business. Its [November 9, 2026 results](https://ir.lucidmotors.com/news-releases/news-release-details/lucid-announces-third-quarter-2026-results-reduces-cash/) report progress on its Uber/Nuro autonomy and robotaxi program. The neutral [Wikipedia profile](https://en.wikipedia.org/wiki/Lucid_Motors) identifies Lucid Group as an automotive company producing EVs and powertrain systems. Checked 2026-11-10.",
+      "role_level_check": true
+    },
+    "NVIDIA (Automotive)": {
+      "key": "nvidia",
+      "verdict": "unverified",
+      "business_line": "mixed",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": true
+    },
+    "Mobileye": {
+      "key": "mobileye",
+      "verdict": "in",
+      "business_line": "mixed",
+      "evidence": "Mobileye's [official site](https://www.mobileye.com/) describes a modular automotive portfolio from ADAS to autonomous driving. Its [July 21, 2026 Stellantis release](https://www.mobileye.com/news/mobileye-to-supply-cloud-enhanced-adas-for-select-future-stellantis-vehicles/) confirms ADAS technology for future on-road vehicles. The neutral [Wikipedia profile](https://en.wikipedia.org/wiki/Mobileye) identifies Mobileye as an automotive and autonomous-car technology company. Mobileye also acquired Mentee Robotics in 2026; humanoid robotics remains outside scope. Checked 2026-10-28.",
+      "role_level_check": true
+    },
+    "Applied Intuition": {
+      "key": "applied",
+      "verdict": "in",
+      "business_line": "mixed",
+      "evidence": "Its official [site](https://www.appliedintuition.com/) describes physical-AI tools spanning automotive, defense, trucking, mining, construction, agriculture, drones, and robotics, with Toyota and Stellantis among its partners. Its [October 6 Honda](https://www.appliedintuition.com/press-releases/applied-intuition-honda-sdv-partnership) and [Nissan](https://www.appliedintuition.com/press-releases/applied-intuition-nissan-aidv-development) releases confirm automotive SDV work; its [October 22 Navy item](https://www.appliedintuition.com/blog/navy-data-engine-maritime-autonomy) covers defense/maritime autonomy. The neutral [Wikipedia profile](https://en.wikipedia.org/wiki/Qasar_Younis#Applied_Intuition) describes the company's software platforms for automotive and other physical-AI industries. Checked 2026-11-10.",
+      "role_level_check": true
+    },
+    "Woven by Toyota": {
+      "key": "woven",
+      "verdict": "in",
+      "business_line": "automotive-tech",
+      "evidence": "Toyota's **software + AD/ADAS** subsidiary (Arene software-defined-vehicle platform, AD/ADAS organisation, Woven City test course, Cloud & AI). Product is on-road AV/ADAS software integrated into Toyota vehicles. Checked 2026-10-16.",
+      "role_level_check": true
+    },
+    "Kodiak Robotics": {
+      "key": "kodiak",
+      "verdict": "unverified",
+      "business_line": "on-road-av",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Gatik": {
+      "key": "gatik",
+      "verdict": "in",
+      "business_line": "on-road-av",
+      "evidence": "Its official [About page](https://archive.gatik.ai/about/) describes autonomous freight deliveries in North America and documents Walmart, Loblaw, Isuzu, Ryder, and Goodyear partnerships. The official [news page](https://archive.gatik.ai/news/) reports an August 25, 2026 Series D and a June 2026 PepsiCo deployment; the neutral [Wikipedia profile](https://en.wikipedia.org/wiki/Gatik) identifies Gatik as a Level 4 middle-mile autonomous-trucking company. Checked 2026-10-28.",
+      "role_level_check": true
+    },
+    "May Mobility": {
+      "key": "maymobility",
+      "verdict": "in",
+      "business_line": "on-road-av",
+      "evidence": "Its official [site](https://maymobility.com/) describes autonomous ride-hail services and highlights a Lyft deployment; the September 16, 2026 [company announcement](https://maymobility.com/posts/may-mobility-first-publicly-listed-pure-play-autonomous-ride-hail-technology-company-acp-holdings-acquisition-corp/) identifies May as an autonomous ride-hail technology company. The neutral [Wikipedia profile](https://en.wikipedia.org/wiki/May_Mobility) identifies it as an autonomous-vehicle company headquartered in Ann Arbor. Checked 2026-10-28.",
+      "role_level_check": false
+    },
+    "Torc Robotics": {
+      "key": "torc",
+      "verdict": "in",
+      "business_line": "on-road-av",
+      "evidence": "Torc's [official site](https://torc.ai/) describes commercializing self-driving long-haul trucks, identifies Daimler Truck as its parent, and names Freightliner Cascadia and trucking partners. Its official [news page](https://torc.ai/knowledge-center/news/) includes an August 2026 Auto-ISAC announcement and a February 2026 Michigan public-road testing update; the neutral [Wikipedia profile](https://en.wikipedia.org/wiki/Torc_Robotics) identifies Torc as a Daimler Truck subsidiary focused on autonomous trucks. Checked 2026-10-28.",
+      "role_level_check": false
+    },
+    "Aptiv": {
+      "key": "aptiv",
+      "verdict": "in",
+      "business_line": "mixed",
+      "evidence": "Aptiv's official [automotive industry page](https://www.aptiv.com/en/industries/automotive) describes supplying safe, connected technologies to automotive OEMs; its [solutions page](https://www.aptiv.com/en/solutions) covers vehicle software, hardware, and intelligent systems. Aptiv's September 10, 2026 investor-relations release reported mass production of a next-generation ADAS smart camera for a global vehicle program (listed in this [news feed](https://news.google.com/rss/search?q=site%3Aaptiv.com+2026+ADAS&hl=en-US&gl=US&ceid=US%3Aen)); the neutral [Wikipedia profile](https://en.wikipedia.org/wiki/Aptiv) identifies Aptiv PLC as a public automotive electronics/components company. Aptiv also supplies aerospace, industrial, and telecommunications markets, so role-specific business line must be verified. Checked 2026-10-28.",
+      "role_level_check": true
+    },
+    "General Motors": {
+      "key": "generalmotors",
+      "verdict": "in",
+      "business_line": "oem",
+      "evidence": "GM's official [About Us](https://www.gm.com/company/about-us) identifies Chevrolet, Buick, GMC, and Cadillac as its vehicle brands and describes designing and building vehicles; its [technology page](https://www.gm.com/innovation/av-safe-deployment) covers advanced driver-assistance systems. The neutral [Wikipedia profile](https://en.wikipedia.org/wiki/General_Motors) identifies GM as a Detroit-based multinational automaker. Checked 2026-11-10.",
+      "role_level_check": false
+    },
+    "Stellantis": {
+      "key": "stellantis",
+      "verdict": "in",
+      "business_line": "oem",
+      "evidence": "Its [official About Us page](https://www.stellantis.com/en/company/about-us) describes 14 vehicle brands, two mobility brands, and the design, engineering, manufacture, and sale of vehicles in more than 130 markets. Its [official press-release list](https://www.stellantis.com/en/news/press-releases) includes Q3 2026 financial results dated October 28. The neutral [Wikipedia profile](https://en.wikipedia.org/wiki/Stellantis) identifies Stellantis N.V. as a multinational automaker. Checked 2026-11-10.",
+      "role_level_check": true
+    },
+    "Toyota (TMNA / TRI)": {
+      "key": "toyota",
+      "verdict": "unverified",
+      "business_line": "oem",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Honda": {
+      "key": "honda",
+      "verdict": "unverified",
+      "business_line": "oem",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Hyundai America": {
+      "key": "hyundai",
+      "verdict": "unverified",
+      "business_line": "oem",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Kia America": {
+      "key": "kia",
+      "verdict": "in",
+      "business_line": "oem",
+      "evidence": "Official Kia America careers page describes its vehicle-manufacturing history, nearly 800 dealers across all 50 states, and electrification/mobility plans; Kia Media announced 2027 Sorento pricing on 2026-10-01; neutral Wikipedia identifies Kia Corp as a South Korean automobile manufacturer. Checked 2026-11-11.",
+      "role_level_check": true
+    },
+    "Nissan": {
+      "key": "nissan",
+      "verdict": "unverified",
+      "business_line": "oem",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "BMW of North America": {
+      "key": "bmw",
+      "verdict": "unverified",
+      "business_line": "oem",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Mercedes-Benz USA": {
+      "key": "mercedesbenzusa",
+      "verdict": "in",
+      "business_line": "oem",
+      "evidence": "The official [MBUSA careers page](https://www.mbusa.com/en/careers) directs corporate applicants to the Mercedes-Benz Group careers portal. The Group's official page describes Mercedes-Benz AG as a leading supplier of premium/luxury cars and vans; the neutral [Wikipedia profile](https://en.wikipedia.org/wiki/Mercedes-Benz_Group) identifies Mercedes-Benz Group AG as a German multinational automotive company. Checked 2026-11-11.",
+      "role_level_check": true
+    },
+    "Volkswagen Group of America": {
+      "key": "volkswagengroupofamerica",
+      "verdict": "unverified",
+      "business_line": "oem",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Volvo Cars USA": {
+      "key": "volvo",
+      "verdict": "unverified",
+      "business_line": "oem",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Polestar": {
+      "key": "polestar",
+      "verdict": "unverified",
+      "business_line": "oem",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "PACCAR": {
+      "key": "paccar",
+      "verdict": "unverified",
+      "business_line": "tier1",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Navistar (VW)": {
+      "key": "navistar",
+      "verdict": "unverified",
+      "business_line": "tier1",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Cummins": {
+      "key": "cummins",
+      "verdict": "unverified",
+      "business_line": "tier1",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Bosch": {
+      "key": "bosch",
+      "verdict": "unverified",
+      "business_line": "mixed",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": true
+    },
+    "Continental": {
+      "key": "continental",
+      "verdict": "unverified",
+      "business_line": "automotive-tech",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Magna International": {
+      "key": "magna",
+      "verdict": "unverified",
+      "business_line": "mixed",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": true
+    },
+    "ZF Group": {
+      "key": "zf",
+      "verdict": "unverified",
+      "business_line": "tier1",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Valeo": {
+      "key": "valeo",
+      "verdict": "in",
+      "business_line": "mixed",
+      "evidence": "Tier-1 automotive supplier (electrification/powertrain, ADAS, thermal systems) Checked 2026-10-14.",
+      "role_level_check": true
+    },
+    "Lear Corporation": {
+      "key": "lear",
+      "verdict": "unverified",
+      "business_line": "tier1",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Visteon": {
+      "key": "visteon",
+      "verdict": "unverified",
+      "business_line": "tier1",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Harman (Samsung)": {
+      "key": "harman",
+      "verdict": "unverified",
+      "business_line": "mixed",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": true
+    },
+    "Panasonic Automotive": {
+      "key": "panasonic",
+      "verdict": "unverified",
+      "business_line": "mixed",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": true
+    },
+    "DENSO": {
+      "key": "denso",
+      "verdict": "unverified",
+      "business_line": "tier1",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "BorgWarner": {
+      "key": "borgwarner",
+      "verdict": "unverified",
+      "business_line": "tier1",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Qualcomm (Automotive)": {
+      "key": "qualcomm",
+      "verdict": "unverified",
+      "business_line": "mixed",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": true
+    },
+    "Harbinger Motors": {
+      "key": "harbinger",
+      "verdict": "in",
+      "business_line": "mixed",
+      "evidence": "Class 4–6 **electric commercial truck** OEM (Garden Grove, CA) Checked 2026-10-14.",
+      "role_level_check": true
+    },
+    "ChargePoint": {
+      "key": "chargepoint",
+      "verdict": "unverified",
+      "business_line": "automotive-tech",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": false
+    },
+    "Geotab": {
+      "key": "geotab",
+      "verdict": "unverified",
+      "business_line": "mixed",
+      "evidence": "Approved-list row; verdict evidence not yet recorded.",
+      "role_level_check": true
+    },
+    "Scout Motors": {
+      "key": "scout",
+      "verdict": "in",
+      "business_line": "oem",
+      "evidence": "Its [official site](https://www.scoutmotors.com/) describes the planned Traveler SUV and Terra pickup, electric and range-extended powertrains, and Volkswagen Group manufacturing support; the [neutral profile](https://en.wikipedia.org/wiki/Scout_Motors) identifies it as an American automaker and VW Group subsidiary. Recent [Automotive News coverage](https://www.autonews.com/volkswagen/scout/an-california-dealer-association-scout-lawsuit-1026/) reports that a California dealer lawsuit against Scout and VW will continue. The official [careers portal](https://www.scoutmotors.com/careers) links to Greenhouse. Checked 2026-10-27.",
+      "role_level_check": true
+    },
+    "Gentex": {
+      "key": "gentex",
+      "verdict": "in",
+      "business_line": "tier1",
+      "evidence": "Tier-1 automotive supplier (Zeeland, MI; founded 1974; the world leader in automatic-dimming mirrors and a supplier of camera/sensor + connected-vehicle electronics to virtually every major automaker; ~5,000 staff; automotive is essentially the whole business — the dimmable-aircraft-window line is small and the queued role sits in the automotive plant). Checked 2026-10-16.",
+      "role_level_check": false
+    },
+    "Adient": {
+      "key": "adient",
+      "verdict": "in",
+      "business_line": "tier1",
+      "evidence": "Tier-1 automotive supplier — world's largest **automotive seating** company (Plymouth, MI; spun off from Johnson Controls seating in 2016; seat systems + components supplied to the global OEMs, incl. Ford/GM/Stellantis/Toyota/VW). Product is vehicle interiors, not off-highway. Checked 2026-10-16.",
+      "role_level_check": false
+    },
+    "Redwood Materials": {
+      "key": "redwood",
+      "verdict": "in",
+      "business_line": "mixed",
+      "evidence": "Circular battery-materials + energy-storage company (Carson City NV, 2017; founder JB Straubel, ex-Tesla CTO; ~1,100 staff; ~$6B valuation; Series E Jan 2026). **Critical Materials:** North America's largest Li-ion battery recycler — recovers lithium/nickel/cobalt/copper, makes anode copper foil + cathode active materials for **EV batteries**; partners GM/Ultium Cells, Ford, Toyota, VW Group of America, Volvo, BMW of North America, Panasonic → automotive supply chain (Tier-2/3). **Redwood Energy:** separate product line — \"Pack Manager\" BESS built from retired EV packs, sold for **grid / microgrid / AI-data-centre** power (Crusoe, Southern Company); own site lists data centres, renewables, industrial facilities, utilities & grid operators. Checked 2026-11-10.",
+      "role_level_check": true
+    }
+  },
+  "importance": {
+    "Waymo": 10,
+    "Zoox (Amazon)": 10,
+    "Motional": 10,
+    "Nuro": 10,
+    "Aurora": 10,
+    "Rivian": 8,
+    "Lucid Motors": 8,
+    "NVIDIA (Automotive)": 8,
+    "Mobileye": 8,
+    "Applied Intuition": 8,
+    "Woven by Toyota": 5,
+    "Kodiak Robotics": 10,
+    "Gatik": 10,
+    "May Mobility": 10,
+    "Torc Robotics": 10,
+    "Aptiv": 8,
+    "General Motors": 8,
+    "Stellantis": 8,
+    "Toyota (TMNA / TRI)": 8,
+    "Honda": 8,
+    "Hyundai America": 8,
+    "Kia America": 8,
+    "Nissan": 8,
+    "BMW of North America": 8,
+    "Mercedes-Benz USA": 8,
+    "Volkswagen Group of America": 8,
+    "Volvo Cars USA": 8,
+    "Polestar": 8,
+    "PACCAR": 7,
+    "Navistar (VW)": 7,
+    "Cummins": 7,
+    "Bosch": 8,
+    "Continental": 5,
+    "Magna International": 8,
+    "ZF Group": 7,
+    "Valeo": 8,
+    "Lear Corporation": 7,
+    "Visteon": 7,
+    "Harman (Samsung)": 8,
+    "Panasonic Automotive": 8,
+    "DENSO": 7,
+    "BorgWarner": 7,
+    "Qualcomm (Automotive)": 8,
+    "Harbinger Motors": 8,
+    "ChargePoint": 5,
+    "Geotab": 8,
+    "Scout Motors": 8,
+    "Gentex": 7,
+    "Adient": 7,
+    "Redwood Materials": 8
+  },
+  "proposed_companies": [
+    {
+      "name": "Waabi",
+      "status": "proposal_only",
+      "adapter": "greenhouse/lever",
+      "note": "Already has a scanner adapter but is not on the approved list; approve before scanning."
+    },
+    {
+      "name": "Stack AV",
+      "status": "proposal_only",
+      "adapter": "greenhouse",
+      "note": "Already has a scanner adapter but is not on the approved list; approve before scanning."
+    },
+    {
+      "name": "Wayve",
+      "status": "proposal_only",
+      "adapter": "greenhouse/lever",
+      "note": "Already has a scanner adapter but is not on the approved list; approve before scanning."
+    },
+    {
+      "name": "Sonatus",
+      "status": "proposal_only",
+      "adapter": "greenhouse",
+      "note": "Already has a scanner adapter but is not on the approved list; approve before scanning."
+    },
+    {
+      "name": "Tesla",
+      "status": "proposal_only",
+      "adapter": "needs-verification",
+      "note": "Proposed only; verify official board and automotive verdict before approval."
+    },
+    {
+      "name": "Luminar",
+      "status": "proposal_only",
+      "adapter": "needs-verification",
+      "note": "Proposed only; verify official board and automotive verdict before approval."
+    },
+    {
+      "name": "Ambarella",
+      "status": "proposal_only",
+      "adapter": "needs-verification",
+      "note": "Proposed only; verify official board and automotive verdict before approval."
+    },
+    {
+      "name": "PlusAI",
+      "status": "proposal_only",
+      "adapter": "needs-verification",
+      "note": "Proposed only; verify official board and automotive verdict before approval."
+    },
+    {
+      "name": "Autoliv",
+      "status": "proposal_only",
+      "adapter": "needs-verification",
+      "note": "Proposed only; verify official board and automotive verdict before approval."
+    }
+  ]
+}

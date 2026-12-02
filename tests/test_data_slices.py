@@ -4,6 +4,7 @@ Every large data file must be reachable through a small JSON slice so a session 
 read it whole. These tests pin the slice budgets and the read/write behaviour of each script.
 """
 import contextlib
+import importlib.util
 import io
 import json
 import sys
@@ -14,16 +15,23 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 for sub in ("scan", "runtime", "tailoring", "maintenance"):
-    sys.path.insert(0, str(ROOT / "scripts" / sub))
+    sys.path.append(str(ROOT / "scripts" / sub))
 
 import answers
 import boot
 import companies
 import mail
-import queue
 import state
 import sweep
 import tracker
+
+# The runtime slice is loaded by path; it no longer shadows the stdlib `queue`
+# module used by Playwright and concurrent scans.
+_queue_spec = importlib.util.spec_from_file_location(
+    "runtime_queue", ROOT / "scripts" / "runtime" / "runtime_queue.py"
+)
+queue = importlib.util.module_from_spec(_queue_spec)
+_queue_spec.loader.exec_module(queue)
 
 AGENTS_BUDGET = 5120
 SKILL_BUDGET = 5120
@@ -169,14 +177,17 @@ class TrackerSliceTests(unittest.TestCase):
             self.assertFalse(tracker.has_applied("Lucid Motors", job_id="999", path=path)["applied"])
 
             updated = tracker.update("Lucid Motors", job_id="4009378007", status="Interview",
-                                     match=81, note="Recruiter screen booked", path=path)
+                                     match=81, note="Recruiter screen booked",
+                                     date="2026-11-30", path=path)
             self.assertTrue(updated["ok"])
-            self.assertEqual(set(updated["changed"]), {"Status", "Match %", "Notes"})
+            self.assertEqual(set(updated["changed"]),
+                             {"Status", "Match %", "Notes", "Date Applied"})
 
             summary = tracker.summary(path=path)
             self.assertEqual(summary["total"], 1)
             self.assertEqual(summary["by_status"], {"Interview": 1})
             self.assertEqual(summary["responses"][0]["status"], "Interview")
+            self.assertEqual(summary["interviews_active"][0]["date"], "2026-11-30")
             self.assertEqual(
                 [row["company"] for row in summary["interviews_active"]],
                 ["Lucid Motors"],

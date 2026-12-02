@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 for sub in ("scan", "runtime", "tailoring", "maintenance"):
-    sys.path.insert(0, str(ROOT / "scripts" / sub))
+    sys.path.append(str(ROOT / "scripts" / sub))
 
 import boot
 import checkpoint
@@ -118,7 +118,7 @@ class RunLockTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             lock = Path(temp_dir) / "run.lock"
             snippet = (
-                "import json,sys; sys.path.insert(0,sys.argv[1]); import checkpoint; "
+                "import json,sys; sys.path.append(sys.argv[1]); import checkpoint; "
                 "print(json.dumps(checkpoint.acquire_lock(sys.argv[2])))"
             )
             processes = [

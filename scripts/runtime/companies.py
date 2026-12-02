@@ -5,6 +5,7 @@
     python scripts/runtime/companies.py show "Waymo"
     python scripts/runtime/companies.py list
     python scripts/runtime/companies.py stale          # classifications needing a re-check
+    python scripts/runtime/companies.py remove "Company"  # data-owned removal from the approved list
 
 `show` returns the company row plus its cached industry classification, so the agent reads a few
 hundred bytes instead of the whole 113-row markdown table. A verdict older than 180 days (or
@@ -16,7 +17,9 @@ import argparse
 import os
 import re
 import sys
+import tempfile
 from datetime import date
+from pathlib import Path
 
 from _common import COMPANIES_JSON, COMPANIES_MD, emit, read_json, today, write_json
 
@@ -68,6 +71,51 @@ def _classification_rows(path: str) -> dict[str, dict]:
                 "checked": cells[4],
             }
     return found
+
+
+def remove(name: str, path=None) -> dict:
+    """Remove one company from the local approved list and rebuild its index.
+
+    This is a data-owned mutation: the agent never edits companies.md directly.
+    Numbered rows are renumbered so the sweep order stays contiguous.
+    """
+    from sweep import key as company_key
+
+    path = Path(path) if path is not None else COMPANIES_MD
+    lines = path.read_text(encoding="utf-8-sig").splitlines(keepends=True)
+    wanted = company_key(name)
+    kept, number = [], 0
+    removed = ""
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("|"):
+            cells = _cells(stripped)
+            if len(cells) >= 2 and re.fullmatch(r"\d+", cells[0]) and cells[1]:
+                if company_key(cells[1]) == wanted or cells[1].lower() == name.lower():
+                    removed = cells[1]
+                    continue
+                number += 1
+                line = re.sub(r"^(\s*\|\s*)\d+(\s*\|)", rf"\g<1>{number}\g<2>", line, count=1)
+        kept.append(line)
+    if not removed:
+        return {"ok": False, "error": f"not in the approved list: {name}"}
+
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n", dir=path.parent,
+            prefix=f".{path.name}.", suffix=".tmp", delete=False,
+        ) as handle:
+            handle.write("".join(kept))
+            handle.flush()
+            os.fsync(handle.fileno())
+            temporary = Path(handle.name)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+    built = build()
+    return {"ok": True, "removed": removed, "companies": built["companies"]}
 
 
 def build(path=None, out=None) -> dict:
@@ -138,6 +186,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("stale")
     shower = sub.add_parser("show")
     shower.add_argument("name")
+    remover = sub.add_parser("remove")
+    remover.add_argument("name")
     args = parser.parse_args(argv)
 
     if args.command == "build":
@@ -149,6 +199,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "stale":
         emit({"stale": stale()})
+        return 0
+    if args.command == "remove":
+        emit(remove(args.name))
         return 0
     found = show(args.name)
     if not found:

@@ -12,17 +12,36 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from email.utils import parsedate_to_datetime
 import json
 import re
+import subprocess
 import sys
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+RUNTIME = ROOT / "scripts" / "runtime"
+if str(RUNTIME) not in sys.path:
+    sys.path.append(str(RUNTIME))
+import company_policy  # noqa: E402
+import jd_gates  # noqa: E402
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+REQUEST_TIMEOUT = 20
+RETRY_ATTEMPTS = 2
+RETRY_DELAY = 0.4
+MAX_WORKERS = 4
+HOST_MIN_INTERVAL = 0.20
+_HOST_LOCK = threading.Lock()
+_HOST_LAST: dict[str, float] = {}
 
 # company key -> list of board specs. Multiple candidates = probe until one works.
 BOARDS: dict[str, list[dict]] = {
@@ -137,9 +156,10 @@ TESTER = re.compile(
 
 # Session-selected search focus. Every option stays inside the existing tester/validation
 # gate; it narrows the in-scope pool instead of widening it to unrelated engineering roles.
-ROLE_FOCI = ("all", "ivi", "test", "adas", "autonomy", "hil")
+# There is no "all roles" option: a scan always runs one selected keyword focus.
+ROLE_FOCI = ("ivi", "test", "adas", "autonomy", "hil")
+DEFAULT_FOCUS = ROLE_FOCI[0]
 FOCUS_PATTERNS = {
-    "all": None,
     "ivi": re.compile(
         r"(\bivi\b|in.?vehicle infotainment|infotainment|\bhmi\b|"
         r"human machine interface|cockpit|digital cluster|instrument cluster)", re.I),
@@ -198,23 +218,51 @@ US_OK = re.compile(
     r"madison|indianapolis|columbus|nashville|raleigh|charlotte|buffalo|rochester)", re.I)
 
 
-def http_json(url: str, payload: dict | None = None) -> dict | None:
+def _polite_wait(url: str) -> None:
+    """Keep a small gap between calls to the same host; scan workers stay bounded."""
+    host = urllib.parse.urlparse(url).netloc.lower()
+    with _HOST_LOCK:
+        last = _HOST_LAST.get(host, 0.0)
+        wait = max(0.0, HOST_MIN_INTERVAL - (time.monotonic() - last))
+        _HOST_LAST[host] = time.monotonic() + wait
+    if wait:
+        time.sleep(wait)
+
+
+def _request(url: str, payload: dict | None = None) -> bytes | None:
     data = json.dumps(payload).encode() if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers={**UA, "Content-Type": "application/json"})
+    headers = {**UA, "Content-Type": "application/json"} if data else dict(UA)
+    request = urllib.request.Request(url, data=data, headers=headers)
+    for attempt in range(RETRY_ATTEMPTS):
+        _polite_wait(url)
+        try:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if 400 <= error.code < 500:
+                return None
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            pass
+        if attempt + 1 < RETRY_ATTEMPTS:
+            time.sleep(RETRY_DELAY * (attempt + 1))
+    return None
+
+
+def http_json(url: str, payload: dict | None = None) -> dict | None:
+    body = _request(url, payload)
+    if body is None:
+        return None
     try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            return json.loads(resp.read().decode("utf-8", "replace"))
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, OSError):
+        return json.loads(body.decode("utf-8", "replace"))
+    except (ValueError, UnicodeError):
         return None
 
 
 def http_text(url: str) -> str | None:
-    req = urllib.request.Request(url, headers=UA)
-    try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            return resp.read().decode("utf-8", "replace")
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, OSError):
+    body = _request(url)
+    if body is None:
         return None
+    return body.decode("utf-8", "replace")
 
 
 def parse_successfactors_rss(xml_text: str) -> list[dict]:
@@ -262,6 +310,46 @@ def _workday_posted(text: str) -> str:
         if m:
             return (today - delta(int(m.group(1)))).isoformat()
     return ""  # '30+ Days Ago' etc. -> unparsable -> skipped by the freshness filter
+
+
+def job_id_from(url: str, raw: dict | None = None) -> str:
+    """Best-effort ATS job ID; the URL is still kept as the secondary dedupe key."""
+    raw = raw or {}
+    for key in ("id", "job_id", "jobId", "requisitionId", "req_id", "externalId"):
+        value = raw.get(key)
+        if value:
+            return str(value).strip()
+    link = str(url or "").split("?", 1)[0].rstrip("/")
+    for pattern in (
+        r"/jobs?/([^/]+)", r"/postings?/[^/]+/([^/]+)", r"/job/[^/]+/([^/]+)",
+        r"(_JR\d+)", r"/([A-Za-z0-9_-]{6,})$",
+    ):
+        match = re.search(pattern, link, re.I)
+        if match:
+            return match.group(1).strip()
+    return ""
+
+
+def normalize_posting(raw: dict, company: str, key: str, adapter: str) -> dict:
+    """One stable posting shape for funnel counting, snapshots, and JD fetch."""
+    title = str(raw.get("title") or "").strip()
+    url = str(raw.get("url") or "").strip()
+    posted = str(raw.get("posted") or "")[:10]
+    try:
+        age = (date.today() - date.fromisoformat(posted)).days if posted else None
+    except ValueError:
+        posted, age = "", None
+    return {
+        "company": company,
+        "company_key": key,
+        "adapter": adapter,
+        "job_id": job_id_from(url, raw),
+        "title": title,
+        "location": str(raw.get("location") or "").strip(),
+        "posted": posted,
+        "age": age,
+        "url": url,
+    }
 
 
 def fetch_board(spec: dict) -> list[dict] | None:
@@ -441,118 +529,295 @@ def fetch_board(spec: dict) -> list[dict] | None:
     return None
 
 
-def in_scope(title: str, focus: str = "all") -> str | None:
+def title_bucket(title: str, focus: str = DEFAULT_FOCUS) -> tuple[str, str]:
+    """Classify a title as in / ambiguous / out without reading the full JD.
+
+    A title with a tester keyword plus a conflicting development/hardware word is
+    ambiguous, not automatically out. At on-road AV and OEM/Tier-1 companies the
+    full JD decides scope; elsewhere it stays parked for review.
+    """
     if focus not in FOCUS_PATTERNS:
-        return "invalid-focus"
+        return "out", "invalid-focus"
     if not TESTER.search(title):
-        return "no-tester-keyword"
+        return "out", "no-tester-keyword"
     if MGR_OUT.search(title):
-        return "manager"
+        return "out", "manager"
     if JUNK_OUT.search(title):
-        return "junk"
-    # Exclude all development/design/hardware/manufacturing/process/quality/supplier/calibration/controls roles
-    # even if they have "validation" or "test" in the title (e.g., "Hardware Development and Validation Engineer")
-    # Only allow titles where PRIMARY role is explicitly test/validation/verification/HIL/SIL/MIL
-    if DEV_OUT.search(title):
-        return "dev"
+        return "out", "junk"
     pattern = FOCUS_PATTERNS[focus]
     if pattern is not None and not pattern.search(title):
-        return f"focus:{focus}"
-    return None
+        return "out", f"focus:{focus}"
+    if DEV_OUT.search(title):
+        return "ambiguous", "ambiguous-title"
+    return "in", "title-pass"
+
+
+def in_scope(title: str, focus: str = DEFAULT_FOCUS) -> str | None:
+    """Backward-compatible wrapper: None = in, any string = out or ambiguous."""
+    bucket, reason = title_bucket(title, focus)
+    if bucket == "in":
+        return None
+    return reason
+
+
+def approved_companies() -> list[dict]:
+    """Approved companies through the data-owned slice helper, minus config exclusions."""
+    helper = ROOT / "scripts" / "runtime" / "companies.py"
+    result = subprocess.run([sys.executable, str(helper), "list"], cwd=ROOT,
+                            capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        return []
+    try:
+        rows = json.loads(result.stdout.strip() or "[]")
+    except ValueError:
+        return []
+    excluded = company_policy.excluded_names()
+    return [row for row in rows
+            if isinstance(row, dict) and str(row.get("name") or "").strip() not in excluded]
+
+
+def freshness_label(posted: str, max_days: int, baseline: bool) -> tuple[str, int]:
+    """24h first, then 7d/30d baseline; unknown dates are first-seen candidates."""
+    if not posted:
+        return "first-seen", 2
+    try:
+        age = (date.today() - date.fromisoformat(posted[:10])).days
+    except ValueError:
+        return "first-seen", 2
+    if age < 0:
+        age = 0
+    if age <= 1:
+        return "24h", 0
+    if age <= max_days:
+        return "baseline" if baseline else "7d", 1 if not baseline else 3
+    return "stale", 9
+
+
+def scan_company(key: str, company: str, focus: str = DEFAULT_FOCUS, max_days: int = 7,
+                 baseline: bool = False, blocked: bool = False) -> dict:
+    """Scan one approved board. No JD fetch, application, or direct data write."""
+    entry = {
+        "key": key, "company": company, "status": "no_adapter", "adapter": None,
+        "posted_total": 0, "fresh_total": 0, "filtered": 0,
+        "candidates": [], "ambiguous": [], "postings": [], "rejected": [],
+        "blocked": blocked,
+        "counts": {"found": 0, "title": 0, "fresh": 0, "eligible": 0,
+                   "not_duplicate": 0, "jd_pass": 0},
+    }
+    specs = BOARDS.get(key, []) + BOARD_FIXES.get(key, [])
+    if not specs:
+        entry["rejected"].append({"reason": "no-adapter", "title": "", "url": ""})
+        return entry
+
+    jobs = None
+    used = None
+    for spec in specs:
+        jobs = fetch_board(spec)
+        if jobs is not None:
+            used = spec
+            break
+    if jobs is None:
+        entry["status"] = "unreachable"
+        entry["rejected"].append({"reason": "board-unreachable", "title": "", "url": ""})
+        return entry
+
+    entry["status"] = "ok"
+    entry["posted_total"] = len(jobs)
+    entry["adapter"] = {"type": used["type"], "token": used.get("token"),
+                        "host": used.get("host"), "base": used.get("base")}
+    entry["counts"]["found"] = len(jobs)
+    line = company_policy.business_line(company)
+    jd_business = line in {"on-road-av", "oem", "tier1"} or company_policy.requires_role_check(company)
+
+    for raw in jobs:
+        posting = normalize_posting(raw, company, key, str(used["type"]))
+        title = posting["title"]
+        loc = posting["location"]
+        screen = jd_gates.posting_screen(f"{title}\n{loc}")
+        posting["visa_sponsorship"] = screen["visa_sponsorship"]
+        if NON_US.search(loc) and not US_OK.search(loc):
+            reason = "non-US"
+        elif not screen["pass"]:
+            reason = "visa-ineligible"
+        else:
+            bucket, title_reason = title_bucket(title, focus)
+            reason = "" if bucket != "out" else title_reason
+            posting["title_bucket"] = bucket
+            posting["title_reason"] = title_reason
+        if reason:
+            entry["rejected"].append({"reason": reason, "title": title, "url": posting["url"]})
+            continue
+        entry["counts"]["title"] += 1
+
+        label, rank = freshness_label(posting["posted"], max_days, baseline)
+        posting["freshness"] = label
+        posting["freshness_rank"] = rank
+        if rank == 9:
+            entry["rejected"].append({"reason": "stale", "title": title, "url": posting["url"]})
+            continue
+        entry["counts"]["fresh"] += 1
+        entry["counts"]["eligible"] += 1
+        entry["postings"].append(posting)
+
+        row = {**posting, "freshness": label, "freshness_rank": rank}
+        if posting["title_bucket"] == "ambiguous":
+            row["jd_required"] = jd_business
+            row["jd_reason"] = "ambiguous-title" if jd_business else "ambiguous-title-review"
+            entry["ambiguous"].append(row)
+        else:
+            entry["candidates"].append(row)
+    entry["fresh_total"] = len(entry["candidates"]) + len(entry["ambiguous"])
+    entry["rejected"] = entry["rejected"][:40]
+    return entry
+
+
+def coverage_report(companies: list[dict], entries: list[dict]) -> dict:
+    """Coverage is honest: no adapter or unreachable means genuinely unscanned."""
+    by_key = {row["key"]: row for row in companies}
+    by_adapter: dict[str, int] = {}
+    unscanned = []
+    for entry in entries:
+        adapter = (entry.get("adapter") or {}).get("type")
+        if adapter:
+            by_adapter[str(adapter)] = by_adapter.get(str(adapter), 0) + 1
+        if entry.get("status") in {"no_adapter", "unreachable"}:
+            row = by_key.get(entry["key"], {})
+            unscanned.append({
+                "company": entry.get("company") or row.get("name") or entry["key"],
+                "key": entry["key"], "status": entry["status"],
+                "importance": company_policy.importance(row.get("name") or entry.get("company", "")),
+                "index": row.get("index", 999),
+            })
+    unscanned.sort(key=lambda row: (-row["importance"], row["index"]))
+    return {
+        "approved": len(companies),
+        "scanned": sum(1 for row in entries if row.get("status") == "ok"),
+        "no_adapter": sum(1 for row in entries if row.get("status") == "no_adapter"),
+        "unreachable": sum(1 for row in entries if row.get("status") == "unreachable"),
+        "by_adapter": by_adapter,
+        "unscanned_ranked": unscanned,
+        "proposed_companies": company_policy.proposals(),
+    }
+
+
+def scan_all(focus: str = DEFAULT_FOCUS, max_days: int = 7, baseline: bool = False,
+             resume_from: list[str] | None = None, progress=None) -> dict:
+    """Full approved-board scan with bounded concurrency and per-host politeness."""
+    companies = approved_companies()
+    entries_by_key: dict[str, dict] = {}
+    resume = set(resume_from or [])
+    selected = [row for row in companies if not resume or row["key"] in resume] if resume else companies
+    pending = {row["key"] for row in selected}
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        futures = {
+            pool.submit(scan_company, str(row["key"]), str(row["name"]), focus, max_days,
+                        baseline, bool(row.get("blocked"))): row
+            for row in selected
+        }
+        for future in as_completed(futures):
+            row = futures[future]
+            try:
+                entry = future.result()
+            except Exception as error:  # a failed company must not abort the full scan
+                entry = {"key": row["key"], "company": row["name"], "status": "unreachable",
+                         "adapter": None, "posted_total": 0, "fresh_total": 0, "filtered": 0,
+                         "candidates": [], "ambiguous": [], "postings": [],
+                         "rejected": [{"reason": f"scan-error: {error}", "title": "", "url": ""}],
+                         "counts": {"found": 0, "title": 0, "fresh": 0, "eligible": 0,
+                                    "not_duplicate": 0, "jd_pass": 0}, "blocked": False}
+            entry["index"] = row.get("index", 999)
+            entries_by_key[entry["key"]] = entry
+            pending.discard(entry["key"])
+            if progress is not None:
+                progress(len(entries_by_key), len(selected), sorted(pending), entry)
+    ordered = [entries_by_key[row["key"]] for row in companies if row["key"] in entries_by_key]
+    return {
+        "date": date.today().isoformat(), "focus": focus, "max_days": max_days,
+        "baseline": baseline, "mode": "all", "concurrency": MAX_WORKERS,
+        "companies": ordered, "coverage": coverage_report(companies, ordered),
+    }
+
+
+def _print_report(report: dict, verbose: bool) -> None:
+    for entry in report["companies"]:
+        name = entry.get("company") or entry["key"]
+        status = entry["status"]
+        if status == "no_adapter":
+            print(f"  {name:<28} NO AUTOMATED SCAN ADAPTER")
+        elif status == "unreachable":
+            print(f"  {name:<28} UNREACHABLE")
+        else:
+            adapter = (entry.get("adapter") or {}).get("type", "?")
+            print(f"  {name:<28} {adapter:<18} found={entry['counts']['found']} "
+                  f"title={entry['counts']['title']} fresh={entry['counts']['fresh']}")
+        if verbose:
+            for row in entry.get("rejected", []):
+                print(f"    out({row['reason']}): {row['title'][:70]} {row['url']}")
+    coverage = report.get("coverage") or {}
+    print(f"\ncoverage: {coverage.get('scanned', 0)}/{coverage.get('approved', 0)} scanned · "
+          f"{coverage.get('no_adapter', 0)} no adapter · {coverage.get('unreachable', 0)} unreachable")
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--max-days", type=int, default=7)
     ap.add_argument("--company", choices=sorted(BOARDS), help="scan one approved company board")
-    ap.add_argument("--focus", choices=ROLE_FOCI, default="all",
-                    help="session search focus (default: all in-scope roles)")
+    ap.add_argument("--all", action="store_true", help="scan every approved board with bounded concurrency")
+    ap.add_argument("--baseline", action="store_true", help="one-time 30-day baseline when no snapshot exists")
+    ap.add_argument("--resume-from", default="",
+                    help="comma-separated company keys to resume after an interrupted full scan")
+    ap.add_argument("--focus", choices=ROLE_FOCI, default=DEFAULT_FOCUS,
+                    help="selected keyword focus (default: ivi)")
     ap.add_argument("--probe", action="store_true", help="only report reachable boards")
     ap.add_argument("--verbose", action="store_true", help="show filtered-out fresh roles too")
     ap.add_argument("--json", action="store_true", help="emit machine-readable results")
     args = ap.parse_args()
 
-    if not args.company and not args.probe:
-        ap.error("--company is required for a job scan; use --probe only to check board availability")
+    if not args.company and not args.all and not args.probe:
+        ap.error("--company is required for a single scan; use --all for a full scan or --probe for board availability")
+    if args.baseline and not args.all:
+        ap.error("--baseline applies only to --all")
 
-    today = date.today()
-    cutoff = today - timedelta(days=args.max_days)
-    keys = [args.company] if args.company else list(BOARDS)
-    report = {"date": today.isoformat(), "focus": args.focus,
-              "max_days": args.max_days, "companies": []}
+    if args.all:
+        max_days = 30 if args.baseline else args.max_days
+        resume = [item.strip() for item in args.resume_from.split(",") if item.strip()]
+        report = scan_all(args.focus, max_days, args.baseline, resume)
+    else:
+        max_days = args.max_days
+        keys = [args.company] if args.company else sorted(BOARDS)
+        entries = []
+        for key in keys:
+            entry = scan_company(key, key, args.focus, max_days, False)
+            if args.probe:
+                entry["candidates"] = []
+                entry["ambiguous"] = []
+                entry["postings"] = []
+            entries.append(entry)
+        report = {
+            "date": date.today().isoformat(), "focus": args.focus, "max_days": max_days,
+            "baseline": False, "mode": "company" if args.company else "probe",
+            "companies": entries,
+        }
 
-    def say(text: str) -> None:
-        if not args.json:
-            print(text)
-
-    say(f"fresh_scan — {today} (<= {args.max_days}d, US, focus={args.focus})\n")
-    for k in keys:
-        entry = {"key": k, "status": "no_adapter", "adapter": None,
-                 "posted_total": 0, "fresh_total": 0, "filtered": 0, "candidates": []}
-        specs = BOARDS.get(k, []) + BOARD_FIXES.get(k, [])
-        if not specs:
-            say(f"  {k:<14} NO AUTOMATED SCAN ADAPTER — search official career portal directly")
-            report["companies"].append(entry)
-            continue
-        jobs = None
-        for spec in specs:
-            jobs = fetch_board(spec)
-            if jobs is not None:
-                entry["adapter"] = {"type": spec["type"],
-                                    "token": spec.get("token"), "host": spec.get("host")}
-                if args.probe:
-                    say(f"  {k:<14} OK via {spec['type']}:{spec.get('token', spec.get('host'))} ({len(jobs)} jobs)")
-                break
-        if jobs is None:
-            entry["status"] = "unreachable"
-            say(f"  {k:<14} UNREACHABLE ({', '.join(s['type'] for s in specs)})")
-            report["companies"].append(entry)
-            continue
-        entry["status"] = "ok"
-        entry["posted_total"] = len(jobs)
-        report["companies"].append(entry)
-        if args.probe:
-            continue
-        hits = []
-        for j in jobs:
-            try:
-                posted = date.fromisoformat(str(j["posted"])[:10])
-            except ValueError:
-                entry["filtered"] += 1
-                continue
-            if posted < cutoff:
-                entry["filtered"] += 1
-                continue
-            age = (today - posted).days
-            loc = j["location"] or ""
-            reason = (NON_US.search(loc) and "non-US") or in_scope(j["title"], args.focus)
-            flag = "CANDIDATE" if reason is None else f"out({reason})"
-            if reason:
-                entry["filtered"] += 1
-                if not args.verbose:
-                    continue
-            else:
-                entry["candidates"].append({
-                    "company": k, "title": j["title"], "location": loc,
-                    "posted": posted.isoformat(), "url": j["url"], "age": age,
-                })
-            hits.append((age, f"    {flag} [{age:>2}d] {j['title'][:78]} | {loc[:40]} | {j['url']}"))
-        hits.sort()
-        entry["fresh_total"] = len(entry["candidates"])
-        if not hits:
-            if args.verbose:
-                say(f"  --- {k} --- 0 fresh in-scope US jobs")
-            continue
-        printed = False
-        for age, line in hits:
-            if not args.verbose and age > args.max_days:
-                continue
-            if not printed:
-                say(f"  --- {k} ---")
-                printed = True
-            say(line)
     if args.json:
         print(json.dumps(report, separators=(",", ":")))
+    elif args.all:
+        _print_report(report, args.verbose)
+    else:
+        for entry in report["companies"]:
+            name = entry.get("company") or entry["key"]
+            if entry["status"] == "no_adapter":
+                print(f"  {name:<28} NO AUTOMATED SCAN ADAPTER")
+            elif entry["status"] == "unreachable":
+                print(f"  {name:<28} UNREACHABLE")
+            else:
+                print(f"  --- {name} ---")
+                for row in entry["candidates"] + entry["ambiguous"]:
+                    print(f"    {row['title'][:78]} | {row['location'][:40]} | {row['url']}")
+        if args.verbose:
+            for entry in report["companies"]:
+                for row in entry.get("rejected", []):
+                    print(f"    out({row['reason']}): {row['title'][:70]}")
     return 0
 
 

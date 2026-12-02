@@ -27,7 +27,7 @@ No Claude/Copilot/VS Code adapters or sync generator are required.
 
 ## MCP servers
 
-Repo `opencode.jsonc` declares: `context7`, `filesystem`, `github`, `playwright`, `sequential-thinking`. The runtime also requires `gmail`, supplied only from your private user-level OpenCode config. Server responsibilities and routing are in [agent-block-diagram.md](agent-block-diagram.md); setup details are in [SETUP.md](SETUP.md).
+Repo `opencode.jsonc` declares: `context7`, `filesystem`, `github`, `playwright`, `sequential-thinking`. The runtime also requires `gmail`, supplied only from your private user-level OpenCode config. Server responsibilities and routing are in the [README architecture diagram](README.md#architecture-diagram); setup details are in [SETUP.md](SETUP.md).
 
 **No credentials in config/UI.** Mail app passwords, tokens, API secrets, and portal credentials must stay in private local configuration/vault.
 
@@ -36,7 +36,8 @@ Repo `opencode.jsonc` declares: `context7`, `filesystem`, `github`, `playwright`
 - **Visible browser:** one page only, reused sequentially, for a specific application candidate.
 - **Shell/files:** run repo helper scripts and read/write allowed paths.
 - **Mail:** narrow sender-domain + recent-date queries only for job mail.
-- **Local UI:** localhost-only `127.0.0.1` binding; Start/Stop, per-job choices, status/tracker/queue views, and fixture-only checks; no credentials. Windows uses the single double-click launcher `start-ui.cmd`.
+- **Local UI:** localhost-only `127.0.0.1` binding; exactly three tabs (Search, Jobs, Dashboard), Start/Stop, per-job choices, live tracker metrics, and fixture-only checks; no credentials. Windows uses the single double-click launcher `start-ui.cmd`.
+- **Discovery:** scanner-only full-board search with bounded concurrency, retries/timeouts, first-seen snapshots, a one-time 30-day baseline, targeted JD gates, and an auditable funnel. No-adapter boards are reported as unsearched.
 
 ## Setup check
 

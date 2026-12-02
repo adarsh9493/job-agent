@@ -26,7 +26,7 @@ SESSION_COUNTERS = (
     "submitted",
 )
 APPLY_CHOICES = ("manual", "agent")
-SEARCH_FOCI = ("all", "ivi", "test", "adas", "autonomy", "hil")
+SEARCH_FOCI = ("ivi", "test", "adas", "autonomy", "hil")
 
 
 def _is_nonnegative_integer(value):
@@ -95,6 +95,63 @@ def validate_state(state, expected_mode=None):
     focus = state.get("search_focus")
     if focus is not None and focus not in SEARCH_FOCI:
         errors.append(f"search_focus must be one of {', '.join(SEARCH_FOCI)}")
+
+    held = state.get("held_roles")
+    if held is not None:
+        if not isinstance(held, list):
+            errors.append("held_roles must be a list")
+        else:
+            for row in held:
+                if not isinstance(row, dict) or not str(row.get("key") or "").strip():
+                    errors.append("held_roles rows require a key")
+                elif row.get("status") not in ("held", "promoted", "skipped"):
+                    errors.append("held_roles.status must be held, promoted, or skipped")
+
+    last_search = state.get("last_search")
+    if last_search is not None and not isinstance(last_search, dict):
+        errors.append("last_search must be an object")
+
+    preparation = state.get("preparation_requests")
+    if preparation is not None:
+        if not isinstance(preparation, list):
+            errors.append("preparation_requests must be a list")
+        else:
+            for row in preparation:
+                if not isinstance(row, dict) or not str(row.get("key") or "").strip():
+                    errors.append("preparation_requests rows require a key")
+                elif row.get("status") not in ("pending", "done"):
+                    errors.append("preparation_requests.status must be pending or done")
+
+    requests = state.get("regenerate_requests")
+    if requests is not None:
+        if not isinstance(requests, list):
+            errors.append("regenerate_requests must be a list")
+        else:
+            for row in requests:
+                if not isinstance(row, dict) or not str(row.get("key") or "").strip():
+                    errors.append("regenerate_requests rows require a key")
+                elif row.get("status") not in ("pending", "done"):
+                    errors.append("regenerate_requests.status must be pending or done")
+
+    for name in ("tailoring_jobs", "apply_jobs", "application_records", "job_stages"):
+        value = state.get(name)
+        if value is not None and not isinstance(value, dict):
+            errors.append(f"{name} must be an object")
+    stages = state.get("job_stages")
+    if isinstance(stages, dict):
+        allowed = {"candidate", "tailored", "applied_agent", "applied_manual"}
+        for key, row in stages.items():
+            if not isinstance(row, dict) or row.get("stage") not in allowed:
+                errors.append(f"job_stages.{key}.stage must be one of {', '.join(sorted(allowed))}")
+
+    mail_checks = state.get("mail_check_requests")
+    if mail_checks is not None:
+        if not isinstance(mail_checks, list):
+            errors.append("mail_check_requests must be a list")
+        else:
+            for row in mail_checks:
+                if not isinstance(row, dict) or not str(row.get("company") or "").strip():
+                    errors.append("mail_check_requests rows require a company")
 
     if not _is_nonnegative_integer(state.get("applications_this_session")):
         errors.append("applications_this_session must be a non-negative integer")
@@ -337,12 +394,19 @@ def set_mode(path, mode):
     return state
 
 
-def save(path, payload):
-    """Merge a partial checkpoint and validate it; repeating the same payload is safe."""
+def save(path, payload, replace=()):
+    """Merge a partial checkpoint and validate it; repeating the same payload is safe.
+
+    `replace` names top-level keys whose supplied value replaces the stored value
+    instead of being recursively merged (used when a map entry must be removed).
+    """
     if not isinstance(payload, dict):
         raise ValueError("checkpoint payload must be a JSON object")
     state = read_state(path)
     merged = _merge(state, json.loads(json.dumps(payload)))
+    for key in replace or ():
+        if key in payload:
+            merged[key] = json.loads(json.dumps(payload[key]))
     errors = validate_state(merged)
     if errors:
         raise ValueError("; ".join(errors))
@@ -381,6 +445,7 @@ def initialize_state(path):
         "current": {},
         "queue": [],
         "apply_choices": {},
+        "job_stages": {},
         "search_cursor": {"tier": "approved", "index": 0, "company": ""},
         "sweep": {"cursor": ""},
         "session_stats": {key: 0 for key in SESSION_COUNTERS},

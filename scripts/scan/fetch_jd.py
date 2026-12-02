@@ -10,6 +10,13 @@ import sys
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    import jd_gates
+except ImportError:  # pragma: no cover - scanner is always run from its folder
+    jd_gates = None
 
 TIMEOUT = 25
 UA = "job-agent/1.0 (+local automation; targeted JD fetch only)"
@@ -111,10 +118,25 @@ def extract(payload, url: str, kind: str) -> dict:
             if isinstance(section, dict)
         )
     text = clean_html(body) if "<" in body else body
-    return {"ok": True, "url": url, "board_type": kind, "title": title, "text": text, "chars": len(text)}
+    if "&lt;" in text or "&amp;" in text:
+        decoded = html.unescape(text)
+        text = clean_html(decoded) if "<" in decoded else decoded
+    return {"ok": True, "url": url, "board_type": kind, "title": title, "text": text,
+            "chars": len(text), **screen(text)}
+
+
+def screen(text: str) -> dict:
+    """Visa/eligibility screen for a fetched JD (explicit restrictions only)."""
+    if jd_gates is None:
+        return {"restricted": False, "visa_sponsorship": "Not sure"}
+    result = jd_gates.posting_screen(text)
+    return {"restricted": not result["pass"], "restriction": result["reason"],
+            "visa_sponsorship": result["visa_sponsorship"]}
 
 
 def fetch(url: str, kind: str | None = None) -> dict:
+    if isinstance(kind, dict):
+        kind = str(kind.get("type") or "") or None
     kind = kind or board_type(url)
     api = api_url(url, kind)
     try:
@@ -124,7 +146,8 @@ def fetch(url: str, kind: str | None = None) -> dict:
         text = clean_html(markup)
         if not text:
             raise ValueError("no readable JD text on the page")
-        return {"ok": True, "url": url, "board_type": kind, "title": "", "text": text, "chars": len(text)}
+        return {"ok": True, "url": url, "board_type": kind, "title": "", "text": text,
+                "chars": len(text), **screen(text)}
     except Exception as error:  # narrow CLI: report and let the caller decide
         return {"ok": False, "url": url, "board_type": kind, "error": str(error)}
 

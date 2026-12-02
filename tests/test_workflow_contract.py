@@ -14,24 +14,33 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 for sub in ("scan", "runtime", "tailoring", "maintenance", "ui"):
-    sys.path.insert(0, str(ROOT / "scripts" / sub))
+    sys.path.append(str(ROOT / "scripts" / sub))
 
 import archive
+import answers
 import checkpoint
+import companies
+import company_policy
+import dry_run
+import discovery
 import fetch_jd
 import fresh_scan
 import file_ops
 import gen
+import jd_gates
 import mail_read
 import match_score
 import server as ui_server
 import sweep
 import tracker
 import verify_pdf
+import apply as apply_flow
+import finalize as finalize_module
+import prepare_job
 
 SKILL_NAMES = {
     "application-fill",
@@ -64,7 +73,6 @@ ALLOWED_ROOT_FILES = {
     "PREREQUISITES.md",
     "README.md",
     "SETUP.md",
-    "agent-block-diagram.md",
     "opencode.jsonc",
     "requirements.txt",
     "start-ui.cmd",
@@ -75,6 +83,7 @@ ALLOWED_ROOT_DIRS = {
     ".playwright-mcp",
     ".venv",
     "agent",
+    "config",
     "data",
     "scripts",
     "templates",
@@ -119,35 +128,36 @@ class LayoutTests(unittest.TestCase):
         lines = [line.strip() for line in rules.splitlines() if line.strip()]
         self.assertNotIn("*.txt", lines, "blanket *.txt ignores legitimate text files")
 
-    def test_agent_diagram_is_github_renderable(self):
-        diagram = read(ROOT / "agent-block-diagram.md")
-        self.assertIn("```mermaid", diagram)
-        self.assertIn("flowchart TD", diagram)
-        self.assertFalse((ROOT / "agent-block-diagram.html").exists())
+    def test_readme_diagram_is_github_renderable(self):
+        readme = read(ROOT / "README.md")
+        self.assertIn("```mermaid", readme)
+        self.assertIn("flowchart TD", readme)
+        self.assertFalse((ROOT / "agent-block-diagram.md").exists())
+        self.assertFalse((ROOT / "web" / "block-diagram.html").exists())
 
-    def test_readme_embeds_the_canonical_diagram(self):
-        source = read(ROOT / "README.md")
-        canonical = read(ROOT / "agent-block-diagram.md")
-        pattern = r"```mermaid\r?\n(.*?)\r?\n```"
-        readme_match = re.search(pattern, source, re.DOTALL)
-        canonical_match = re.search(pattern, canonical, re.DOTALL)
-        self.assertIsNotNone(readme_match)
-        self.assertIsNotNone(canonical_match)
-        self.assertEqual(readme_match.group(1), canonical_match.group(1))
-
-    def test_agent_diagram_has_a_local_readable_viewer(self):
-        viewer = read(ROOT / "web" / "block-diagram.html")
+    def test_readme_contains_architecture_reference_tables(self):
+        readme = read(ROOT / "README.md")
         for token in (
-            "Agent block diagram", "Primary Orchestrator", "job-search",
-            "Data sub-agent", "gmail MCP", "playwright MCP",
+            "### Block reference", "| Block | Role | Key rule |", "Primary Orchestrator",
+            "### Status and handoff rules", "| Situation | Tracker outcome |",
+            "Ready for manual submission", "Manual Application Submission Needed",
+            "### MCP scope", "| Server | Scope | Note |", "`gmail`", "`playwright`",
+            "there is no 24/7 unattended mode",
         ):
-            self.assertIn(token, viewer)
-        self.assertNotIn("<script", viewer)
-        self.assertNotIn("https://", viewer)
+            self.assertIn(token, readme)
+
+    def test_removed_diagram_files_are_not_referenced(self):
+        docs = ("README.md", "SETUP.md", "PREREQUISITES.md", "CHANGELOG.md")
+        for name in docs:
+            source = read(ROOT / name)
+            self.assertNotIn("agent-block-diagram.md", source, name)
+            self.assertNotIn("block-diagram.html", source, name)
         dashboard = read(ROOT / "web" / "index.html")
         server = read(ROOT / "scripts" / "ui" / "server.py")
-        self.assertIn('href="/block-diagram.html"', dashboard)
-        self.assertIn('"/block-diagram.html"', server)
+        self.assertNotIn("block-diagram.html", dashboard)
+        self.assertNotIn("block-diagram.html", server)
+        self.assertNotIn("/agent-block-diagram", server)
+        self.assertNotIn("DIAGRAM =", server)
 
     def test_single_click_launcher_is_the_only_launcher(self):
         launcher = read(ROOT / "start-ui.cmd")
@@ -159,19 +169,28 @@ class LayoutTests(unittest.TestCase):
 
     def test_ui_has_detailed_control_sections(self):
         html = read(ROOT / "web" / "index.html")
-        for section in (
-            "Session status", "Session counters", "Working queue",
-            "Tracker snapshot", "Prepared jobs", "Safety checks",
-        ):
+        for section in ("Search roles", "Prepared jobs", "Applied by agent",
+                        "Applied manually", "Applied jobs"):
             self.assertIn(section, html)
+        for removed in ("Session status", "Counters", "Working queue",
+                        "Tracker snapshot", "Safety checks", "All stages",
+                        "Sort by date"):
+            self.assertNotIn(removed, html)
 
-    def test_ui_has_dashboard_tabs_and_kpis(self):
+    def test_ui_has_exactly_three_requested_tabs(self):
         html = read(ROOT / "web" / "index.html")
-        for token in (
-            'data-view="overview"', 'data-view="jobs"', 'data-view="checks"',
-            'data-view="rules"', 'id="kpis"', 'id="readyBar"',
-        ):
-            self.assertIn(token, html)
+        nav = re.search(r'<nav aria-label="Views">.*?</nav>', html, re.DOTALL)
+        self.assertIsNotNone(nav)
+        self.assertEqual(
+            re.findall(r'data-view="([^"]+)"', nav.group(0)),
+            ["search", "jobs", "dashboard"],
+        )
+        self.assertIn("Search jobs", nav.group(0))
+        self.assertIn('id="appliedList"', html)
+        self.assertIn('data-view="dashboard"', html)
+        self.assertNotIn('data-view="overview"', html)
+        self.assertNotIn('data-view="checks"', html)
+        self.assertNotIn('<header class="topbar">', html)
 
     def test_canonical_skills_have_matching_names(self):
         skills = {
@@ -280,10 +299,18 @@ class PolicyTests(unittest.TestCase):
         rules = " ".join(read(ROOT / "AGENTS.md").lower().split())
         search_skill = " ".join(read(ROOT / "agent" / "skills" / "job-search" / "SKILL.md")
                                    .lower().split())
-        self.assertIn("discover in the background with `fresh_scan.py` only", rules)
-        self.assertIn("never browse for broad job search", rules)
-        self.assertIn("no adapter means unsearched", rules)
+        self.assertIn("`fresh_scan.py` only", rules)
+        self.assertIn("scans all approved boards (`--all`)", rules)
+        self.assertIn("never broad search", rules)
+        self.assertIn("no adapter = unsearched", rules)
         self.assertIn("fresh_scan.py", search_skill)
+
+    def test_discovery_never_promises_immediate_application(self):
+        filters = read(ROOT / "agent" / "skills" / "job-search" / "reference" / "filters.md")
+        self.assertNotIn("apply immediately", filters)
+        self.assertIn("prepare immediately, then ask me per job", filters)
+        self.assertIn("first-seen snapshot", filters)
+        self.assertIn("30-day baseline", filters)
 
     def test_credential_reads_never_have_a_reveal_option(self):
         source = read(ROOT / "scripts" / "runtime" / "creds.py")
@@ -297,7 +324,7 @@ class PolicyTests(unittest.TestCase):
         application_skill = " ".join(
             read(ROOT / "agent" / "skills" / "application-fill" / "SKILL.md").lower().split()
         )
-        self.assertIn("apply when the posting is silent", rules)
+        self.assertIn("sponsorship silence passes", rules)
         self.assertIn("agent applies", rules)
         self.assertIn("presubmit.py", application_skill)
         self.assertIn("two-pass", application_skill)
@@ -306,8 +333,8 @@ class PolicyTests(unittest.TestCase):
         rules = " ".join(read(ROOT / "AGENTS.md").lower().split())
         session_skill = read(ROOT / "agent" / "skills" / "session-control" / "SKILL.md").lower()
         application_skill = read(ROOT / "agent" / "skills" / "application-fill" / "SKILL.md").lower()
-        self.assertIn("use one visible browser page only", rules)
-        self.assertIn("never open parallel pages", rules)
+        self.assertIn("one visible browser page only", rules)
+        self.assertIn("never parallel pages", rules)
         self.assertIn("never claim closure", rules)
         self.assertIn("close", session_skill)
         self.assertIn("same page", application_skill)
@@ -409,16 +436,17 @@ class CheckpointTests(unittest.TestCase):
 
 class ScannerTests(unittest.TestCase):
     def test_keeps_senior_individual_contributors_and_rejects_managers(self):
-        self.assertIsNone(fresh_scan.in_scope("Senior ADAS Validation Engineer"))
-        self.assertEqual(fresh_scan.in_scope("ADAS Validation Manager"), "manager")
+        self.assertIsNone(fresh_scan.in_scope("Senior ADAS Validation Engineer", "test"))
+        self.assertEqual(fresh_scan.in_scope("ADAS Validation Manager", "test"), "manager")
 
     def test_rejects_product_software_engineering(self):
-        self.assertIsNotNone(fresh_scan.in_scope("Software Engineer"))
-        self.assertIsNone(fresh_scan.in_scope("Software Validation Engineer"))
+        self.assertIsNotNone(fresh_scan.in_scope("Software Engineer", "test"))
+        self.assertIsNone(fresh_scan.in_scope("Software Validation Engineer", "test"))
 
     def test_keeps_verification_titled_roles(self):
-        self.assertIsNone(fresh_scan.in_scope("Senior/Staff Systems Engineer, Autonomy Verification"))
-        self.assertIsNone(fresh_scan.in_scope("Verification Engineer, ADAS"))
+        self.assertIsNone(fresh_scan.in_scope(
+            "Senior/Staff Systems Engineer, Autonomy Verification", "test"))
+        self.assertIsNone(fresh_scan.in_scope("Verification Engineer, ADAS", "test"))
 
     def test_role_focus_narrows_the_in_scope_pool(self):
         self.assertIsNone(fresh_scan.in_scope("Infotainment Software Verification Engineer", "ivi"))
@@ -458,7 +486,7 @@ class ScannerTests(unittest.TestCase):
             "title": "ADAS Validation Engineer", "location": "Detroit, MI",
             "posted": posted, "url": "https://careers.example.com/job/1",
         }]), patch.object(sys, "argv", [
-            "fresh_scan.py", "--company", "motional", "--json"
+            "fresh_scan.py", "--company", "motional", "--focus", "adas", "--json"
         ]), contextlib.redirect_stdout(output):
             self.assertEqual(fresh_scan.main(), 0)
         payload = json.loads(output.getvalue().strip().splitlines()[-1])
@@ -467,6 +495,344 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(entry["status"], "ok")
         self.assertEqual(entry["fresh_total"], 1)
         self.assertEqual(entry["candidates"][0]["url"], "https://careers.example.com/job/1")
+
+
+class DiscoveryTests(unittest.TestCase):
+    """Part B: full scans, first-seen snapshots, staged gates, and honest coverage."""
+
+    def test_full_scan_visits_every_approved_board_and_reports_coverage(self):
+        companies = [
+            {"key": "waymo", "name": "Waymo", "index": 1},
+            {"key": "aurora", "name": "Aurora", "index": 2},
+            {"key": "noadapter", "name": "No Adapter Co", "index": 3},
+        ]
+        calls = []
+        completed = []
+
+        def fake_scan(key, company, focus, max_days, baseline, blocked):
+            calls.append(key)
+            status = "no_adapter" if key == "noadapter" else "ok"
+            return {"key": key, "company": company, "status": status,
+                    "counts": {"found": 0, "title": 0, "fresh": 0}}
+
+        with patch.object(fresh_scan, "approved_companies", return_value=companies), \
+             patch.object(fresh_scan, "scan_company", side_effect=fake_scan):
+            report = fresh_scan.scan_all(
+                "ivi", 7, False,
+                progress=lambda done, total, remaining, entry: completed.append(entry["key"]),
+            )
+
+        self.assertEqual(calls, ["waymo", "aurora", "noadapter"])
+        self.assertEqual(report["mode"], "all")
+        coverage = report["coverage"]
+        self.assertEqual(coverage["approved"], 3)
+        self.assertEqual(coverage["scanned"], 2)
+        self.assertEqual(coverage["no_adapter"], 1)
+        self.assertEqual(coverage["unscanned_ranked"][0]["company"], "No Adapter Co")
+        self.assertEqual(set(completed), {"waymo", "aurora", "noadapter"})
+
+    def test_baseline_is_not_complete_until_the_last_incremental_board(self):
+        entry = {"key": "fixture", "company": "Fixture", "status": "no_adapter",
+                 "counts": {"found": 0, "title": 0}, "candidates": [],
+                 "ambiguous": [], "rejected": []}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            with patch.object(discovery, "SNAPSHOT_PATH", root / "first-seen.json"), \
+                 patch.object(discovery, "FUNNEL_PATH", root / "funnel.jsonl"), \
+                 patch.object(discovery, "_save_state", return_value={"ok": True}):
+                discovery.record_scan({
+                    "run_id": "baseline-1", "baseline": True, "baseline_complete": False,
+                    "companies": [entry],
+                })
+                self.assertTrue(discovery.needs_baseline())
+                discovery.record_scan({
+                    "run_id": "baseline-1", "baseline": True, "baseline_complete": True,
+                    "companies": [{**entry, "key": "fixture-2", "company": "Fixture 2"}],
+                })
+                self.assertFalse(discovery.needs_baseline())
+
+    def test_title_buckets_and_jd_required_for_ambiguous_oem_role(self):
+        bucket, reason = fresh_scan.title_bucket(
+            "Hardware Development and Validation Engineer", "test")
+        self.assertEqual((bucket, reason), ("ambiguous", "ambiguous-title"))
+
+        posting = {
+            "title": "Hardware Development and Validation Engineer",
+            "location": "Detroit, MI", "posted": date.today().isoformat(),
+            "url": "https://careers.example.com/jobs/42",
+        }
+        with patch.object(fresh_scan, "fetch_board", return_value=[posting]), \
+             patch.object(fresh_scan.company_policy, "verdict_for",
+                          return_value={"verdict": "in"}), \
+             patch.object(fresh_scan.company_policy, "business_line", return_value="oem"):
+            entry = fresh_scan.scan_company("generalmotors", "General Motors", "test")
+
+        self.assertEqual(entry["candidates"], [])
+        self.assertEqual(len(entry["ambiguous"]), 1)
+        self.assertTrue(entry["ambiguous"][0]["jd_required"])
+        self.assertEqual(entry["ambiguous"][0]["jd_reason"], "ambiguous-title")
+
+    def test_first_seen_unknown_date_qualifies_once_then_is_seen(self):
+        posting = {
+            "key": "waymo|123", "company": "Waymo", "company_key": "waymo",
+            "title": "ADAS Validation Engineer", "posted": "", "age": None,
+            "url": "https://careers.example.com/jobs/123", "job_id": "123",
+            "freshness": "first-seen", "title_bucket": "in", "location": "Mountain View, CA",
+        }
+        entry = {"key": "waymo", "company": "Waymo", "status": "ok",
+                 "counts": {"found": 1, "title": 1}, "candidates": [posting],
+                 "ambiguous": [], "rejected": []}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            with patch.object(discovery, "SNAPSHOT_PATH", root / "first-seen.json"), \
+                 patch.object(discovery, "FUNNEL_PATH", root / "funnel.jsonl"), \
+                 patch.object(discovery, "_save_state", return_value={"ok": True}), \
+                 patch.object(discovery, "_duplicate", return_value=(False, False, "")), \
+                 patch.object(discovery, "_company_gate", return_value=("pass", "", False)):
+                first = discovery.record_scan({"run_id": "run-1", "companies": [entry]})
+                second = discovery.record_scan({"run_id": "run-2", "companies": [entry]})
+
+        self.assertEqual(len(first["candidates"]), 1)
+        self.assertEqual(first["candidates"][0]["freshness"], "first-seen")
+        self.assertEqual(second["candidates"], [])
+        self.assertIn("seen-unknown-date", second["funnel"][0]["rejections"])
+
+    def test_one_company_role_is_selected_and_the_rest_are_held(self):
+        base = {
+            "company": "Waymo", "company_key": "waymo", "posted": date.today().isoformat(),
+            "freshness": "24h", "title": "ADAS Validation Engineer",
+            "title_bucket": "in", "location": "Mountain View, CA",
+        }
+        first = {**base, "key": "waymo|1", "job_id": "1",
+                 "url": "https://careers.example.com/jobs/1"}
+        second = {**base, "key": "waymo|2", "job_id": "2", "title": "AV Test Engineer",
+                  "url": "https://careers.example.com/jobs/2"}
+        entry = {"key": "waymo", "company": "Waymo", "status": "ok",
+                 "counts": {"found": 2, "title": 2}, "candidates": [first, second],
+                 "ambiguous": [], "rejected": []}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            with patch.object(discovery, "SNAPSHOT_PATH", root / "first-seen.json"), \
+                 patch.object(discovery, "FUNNEL_PATH", root / "funnel.jsonl"), \
+                 patch.object(discovery, "_save_state", return_value={"ok": True}) as saved, \
+                 patch.object(discovery, "_duplicate", return_value=(False, False, "")), \
+                 patch.object(discovery, "_company_gate", return_value=("pass", "", False)):
+                result = discovery.record_scan({"run_id": "run-1", "companies": [entry]})
+
+        self.assertEqual(len(result["candidates"]), 1)
+        self.assertEqual(result["candidates"][0]["status"], "Ready to prepare")
+        self.assertEqual(len(result["held"]), 1)
+        self.assertEqual(result["held"][0]["status"], "Held: same company")
+        self.assertEqual(saved.call_args.args[0]["held_roles"][0]["status"], "held")
+
+    def test_duplicate_uses_job_id_and_url_but_not_title_alone(self):
+        row = {"Company": "Waymo", "Job ID": "1234",
+               "Job URL": "https://careers.example.com/jobs/1234?utm=1",
+               "Job Title": "ADAS Validation Engineer", "Location": "Detroit, MI"}
+        with patch.object(discovery, "_tracker_rows", return_value=[row]):
+            self.assertEqual(discovery._duplicate(
+                "Waymo", "Other title", "1234", "https://other.example/1", "CA"),
+                (True, False, "duplicate-job-id"))
+            self.assertEqual(discovery._duplicate(
+                "Waymo", "Other title", "9999", "https://careers.example.com/jobs/1234", "CA"),
+                (True, False, "duplicate-url"))
+            self.assertEqual(discovery._duplicate(
+                "Waymo", "ADAS Validation Engineer", "9999", "https://other.example/2",
+                "Detroit, MI"), (False, True, "possible-duplicate"))
+
+    def test_company_verdicts_are_recorded_once_and_ford_is_excluded(self):
+        config = company_policy.load()
+        self.assertIn("Ford Motor Company", company_policy.excluded_names(config))
+        self.assertNotIn("Ford Motor Company", config["verdicts"])
+        self.assertTrue(company_policy.verdict_for("Aptiv", config)["evidence"])
+        self.assertTrue(company_policy.requires_role_check("Aptiv", config))
+        self.assertEqual(len(company_policy.proposals(config)), 9)
+        self.assertTrue(all(row["status"] == "proposal_only"
+                            for row in company_policy.proposals(config)))
+
+    def test_data_owned_remove_renumbers_the_approved_list(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "companies.md"
+            source.write_text(
+                "| # | Company |\n|---|---|\n| 1 | Alpha |\n"
+                "| 2 | Ford Motor Company |\n| 3 | Gamma |\n", encoding="utf-8"
+            )
+            with patch.object(companies, "build", return_value={"companies": []}):
+                result = companies.remove("Ford Motor Company", path=source)
+            rows = [line for line in source.read_text(encoding="utf-8").splitlines()
+                    if re.match(r"^\| \d+ \|", line)]
+        self.assertTrue(result["ok"])
+        self.assertEqual(rows, ["| 1 | Alpha |", "| 2 | Gamma |"])
+
+    def test_review_proposal_never_changes_rules(self):
+        result = discovery.review_proposal({"company": "Waymo", "title": "Test Engineer",
+                                            "reason": "not-ad-validation"})
+        self.assertIn("No rule was changed", result["proposal"])
+        self.assertEqual(result["writes"], [])
+
+    def test_skip_is_persisted_and_survives_a_later_scan(self):
+        entry = {
+            "key": "waymo", "company": "Waymo", "status": "ok",
+            "counts": {"found": 1, "title": 1}, "ambiguous": [], "rejected": [],
+            "candidates": [{
+                "key": "waymo|skip-1", "title": "ADAS Validation Engineer",
+                "job_id": "skip-1", "url": "https://careers.example.com/jobs/skip-1",
+                "posted": date.today().isoformat(), "age": 0, "freshness": "24h",
+                "title_bucket": "in", "location": "Mountain View, CA",
+            }],
+        }
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            saved_state = {"skipped_candidates": []}
+
+            def save_state(payload):
+                saved_state.update(payload)
+                return {"ok": True}
+
+            with patch.object(discovery, "SNAPSHOT_PATH", root / "first-seen.json"), \
+                 patch.object(discovery, "FUNNEL_PATH", root / "funnel.jsonl"), \
+                 patch.object(discovery, "_save_state", side_effect=save_state), \
+                 patch.object(discovery, "_state_value", return_value=[]), \
+                 patch.object(discovery, "_tracker_rows", return_value=[]), \
+                 patch.object(discovery.company_policy, "verdict_for",
+                              return_value={"verdict": "in"}), \
+                 patch.object(discovery.company_policy, "business_line", return_value="on-road-av"):
+                discovery.record_scan({"run_id": "run-1", "companies": [entry]})
+                skipped = discovery.record_skip({
+                    "key": "waymo|skip-1", "company": "Waymo", "title": entry["candidates"][0]["title"],
+                    "reason": "wrong-location",
+                })
+
+            self.assertTrue(skipped["ok"])
+            self.assertEqual(saved_state["skipped_candidates"]["waymo|skip-1"]["reason"],
+                             "wrong-location")
+            funnel = json.loads((root / "funnel.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+            self.assertEqual(funnel["event"], "skip")
+            self.assertEqual(funnel["key"], "waymo|skip-1")
+
+
+class AnswerBankTests(unittest.TestCase):
+    def test_long_portal_label_matches_a_short_saved_question(self):
+        long_label = ("Do you have any conflicts of interest that could affect your ability "
+                      "to perform the duties of the role you are applying for at Scout Motors, "
+                      "including financial interests held by you or your immediate family?")
+        self.assertGreaterEqual(
+            answers.score(long_label,
+                          "Do you have any conflicts of interest that could affect your "
+                          "ability to perform the duties of the role?"), 0.9)
+
+    def test_bank_location_and_format_are_unchanged(self):
+        path = ROOT / "data" / "profile" / "answers-bank.json"
+        self.assertTrue(path.is_file())
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+        self.assertIn("version", payload)
+        self.assertIsInstance(payload.get("answers"), dict)
+        self.assertIn("data/", read(ROOT / ".gitignore"))
+
+
+class JdGateTests(unittest.TestCase):
+    """Cheap gates run first; JD-only gates make the final decision."""
+
+    def test_sponsorship_silent_passes_and_exclusion_blocks(self):
+        silence = jd_gates.evaluate("Build ADAS validation tools.", floor=120000)
+        excluded = jd_gates.evaluate("No visa sponsorship available for this role.",
+                                     floor=120000)
+        self.assertTrue(silence["pass"])
+        self.assertFalse(excluded["pass"])
+        self.assertIn("sponsorship", excluded["reason"])
+
+    def test_salary_blocks_only_when_the_stated_maximum_is_below_the_floor(self):
+        low = jd_gates.evaluate("Base pay $90,000 - $110,000 per year.", floor=120000)
+        silent = jd_gates.evaluate("Competitive compensation; range not listed.", floor=120000)
+        self.assertFalse(low["pass"])
+        self.assertIn("below floor", low["reason"])
+        self.assertTrue(silent["pass"])
+
+    def test_clearance_blocks_the_posting_as_ineligible(self):
+        result = jd_gates.evaluate("Active secret clearance required.", floor=120000)
+        self.assertFalse(result["pass"])
+        self.assertFalse(result["legal_block"])
+        self.assertIn("clearance", result["reason"])
+
+    def test_ambiguous_title_uses_responsibility_section(self):
+        development = "Responsibilities: design infotainment hardware and board schematics."
+        validation = ("What you'll do: run HIL validation, test automation, and ADAS "
+                      "verification on target hardware.")
+        self.assertFalse(jd_gates.scope_decision("ambiguous", development)["pass"])
+        self.assertTrue(jd_gates.scope_decision("ambiguous", validation)["pass"])
+
+
+class DashboardMetricsTests(unittest.TestCase):
+    """Dashboard counts must come from valid records, not raw workbook rows."""
+
+    def test_canonical_metrics_exclude_mail_note_rows(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            workbook = root / "applications.xlsx"
+            tracker.initialize(workbook)
+            tracker.add("Example", "Applied Role", path=workbook, status="Applied")
+            tracker.add("Example", "Prepared Role", path=workbook,
+                        status="Ready for manual submission")
+            tracker.add("No-reply", "Mail note", path=workbook,
+                        status="Update on your application at Example (no-reply@example.com): "
+                               "reviewed, not moving forward.")
+            values = tracker.metrics(workbook, applications_dir=root / "current")
+
+        self.assertEqual(values["raw_total"], 3)
+        self.assertEqual(values["valid_records"], 2)
+        self.assertEqual(values["excluded_note_rows"], 1)
+        self.assertEqual(values["applied"], 1)
+        self.assertEqual(values["prepared"], 1)
+
+    def test_agent_manual_ready_and_skipped_counts_come_from_tracker_notes(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            workbook = root / "applications.xlsx"
+            tracker.initialize(workbook)
+            tracker.add("Example", "Agent Role", path=workbook, status="Applied",
+                        notes="Applied by Agent")
+            tracker.add("Example", "Manual Role", path=workbook, status="Applied",
+                        notes="Applied manually")
+            tracker.add("Example", "Skipped Role", path=workbook, status="Skipped")
+            tracker.add("Example", "Ready Role", path=workbook,
+                        status="Ready for manual submission")
+            job = root / "current" / "Example_1"
+            job.mkdir(parents=True)
+            (job / "Job.md").write_text("role", encoding="utf-8")
+            (job / "Example_1_Resume.pdf").write_bytes(b"%PDF")
+            (job / "Example_1_CoverLetter.pdf").write_bytes(b"%PDF")
+            values = tracker.metrics(workbook, applications_dir=root / "current")
+
+        self.assertEqual(values["applied"], 2)
+        self.assertEqual(values["agent_applied"], 1)
+        self.assertEqual(values["manual_applied"], 1)
+        self.assertEqual(values["skipped"], 1)
+        self.assertEqual(values["ready"], 1)
+
+    def test_ui_metrics_endpoint_uses_the_canonical_helper(self):
+        payload = {"ok": True, "prepared": 2, "applied": 40, "active": 8,
+                   "interviews": 1, "offers": 0}
+        result = subprocess.CompletedProcess((), 0, json.dumps(payload), "")
+        with patch.object(ui_server, "run", return_value=result):
+            response = ui_server.metrics_payload()
+        self.assertEqual(response["metrics"], payload)
+
+    def test_offline_discovery_fixture_matches_funnel_and_dashboard_records(self):
+        result = dry_run.run_discovery_fixture()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["first_seen_unknown_date"], 1)
+        self.assertEqual(result["ambiguous_jd_required"], 1)
+        self.assertEqual(result["held_same_company"], 1)
+        reasons = {row["company"]: row["rejections"] for row in result["funnel"]}
+        self.assertEqual(reasons["Aptiv"]["duplicate-job-id"], 1)
+        self.assertEqual(reasons["Fixture No Adapter"]["no-adapter"], 1)
+        self.assertEqual(
+            {key: result["dashboard_metrics"][key]
+             for key in ("prepared", "applied", "active", "interviews", "offers")},
+            {"prepared": 1, "applied": 1, "active": 1, "interviews": 0, "offers": 0},
+        )
+        self.assertEqual(result["dashboard_metrics"]["valid_records"], 2)
+        self.assertEqual(result["dashboard_metrics"]["excluded_note_rows"], 1)
 
 
 class MailReadTests(unittest.TestCase):
@@ -669,41 +1035,59 @@ class UiTests(unittest.TestCase):
             root = Path(temp_dir)
             folder = root / "data" / "applications" / "current" / "ACME_123"
             folder.mkdir(parents=True)
-            (folder / "Job.md").write_text("role", encoding="utf-8")
+            (folder / "Job.md").write_text(
+                "# ADAS Validation Engineer\n\n- Company: ACME\n- Job ID: 123\n"
+                "- Job Link: https://careers.example.com/jobs/123\n- Match Score: 74%\n"
+                "- Visa Sponsorship: Not sure\n", encoding="utf-8")
             (folder / "ACME_123_Resume.pdf").write_bytes(b"%PDF")
             (folder / "ACME_123_CoverLetter.pdf").write_bytes(b"%PDF")
 
             with patch.object(ui_server, "ROOT", root), \
-                 patch.object(ui_server, "tracker_summary", return_value={"summary": {}}):
+                 patch.object(ui_server, "tracker_summary", return_value={"summary": {}}), \
+                 patch.object(ui_server, "tailoring_state", return_value={}), \
+                 patch.object(ui_server, "apply_job_state", return_value={}), \
+                 patch.object(ui_server, "job_stages", return_value={
+                     "ACME_123": {"stage": "tailored", "folder": "ACME_123"}}):
                 rows = ui_server.jobs()
 
             self.assertEqual(len(rows), 1)
             self.assertTrue(rows[0]["ready"])
             self.assertEqual(rows[0]["cover"], "ACME_123_CoverLetter.pdf")
-            self.assertEqual(rows[0]["watch_reason"], "prepared")
+            self.assertEqual(rows[0]["match"], 74)
+            self.assertEqual(rows[0]["title"], "ADAS Validation Engineer")
+            self.assertEqual(rows[0]["url"], "https://careers.example.com/jobs/123")
 
-    def test_jobs_hide_closed_roles_and_cap_the_list(self):
+    def test_jobs_hide_closed_roles_and_keep_only_complete_folders(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             current = root / "data" / "applications" / "current"
             for index in range(15):
                 folder = current / f"ACME_{index}"
                 folder.mkdir(parents=True)
-                (folder / "Job.md").write_text("# ADAS Validation Engineer", encoding="utf-8")
+                (folder / "Job.md").write_text(
+                    f"# ADAS Validation Engineer\n\n- Company: ACME\n- Job ID: {index}\n"
+                    f"- Job Link: https://careers.example.com/jobs/{index}\n"
+                    "- Match Score: 70%\n- Visa Sponsorship: Not sure\n", encoding="utf-8")
+                (folder / f"ACME_{index}_Resume.pdf").write_bytes(b"%PDF")
+                (folder / f"ACME_{index}_CoverLetter.pdf").write_bytes(b"%PDF")
             tracker = {"job_status": [
                 {"company": "ACME", "job_id": "0", "status": "Rejected",
                  "reason": "closed", "title": "ADAS Validation Engineer"},
                 {"company": "ACME", "job_id": "1", "status": "Interview",
                  "reason": "positive", "title": "ADAS Validation Engineer"},
             ]}
+            stages = {f"ACME_{index}": {"stage": "tailored", "folder": f"ACME_{index}"}
+                      for index in range(15)}
             with patch.object(ui_server, "ROOT", root), \
-                 patch.object(ui_server, "tracker_summary", return_value={"summary": tracker}):
+                 patch.object(ui_server, "tracker_summary", return_value={"summary": tracker}), \
+                 patch.object(ui_server, "tailoring_state", return_value={}), \
+                 patch.object(ui_server, "apply_job_state", return_value={}), \
+                 patch.object(ui_server, "job_stages", return_value=stages):
                 rows = ui_server.jobs()
 
-            self.assertEqual(len(rows), ui_server.JOB_LIMIT)
+            self.assertEqual(len(rows), 14)
             self.assertNotIn("ACME_0", [row["key"] for row in rows])
             self.assertEqual(rows[0]["key"], "ACME_1")
-            self.assertEqual(rows[0]["watch_reason"], "positive")
 
     def test_search_focus_is_saved_through_the_checkpoint(self):
         calls = []
@@ -729,8 +1113,11 @@ class UiTests(unittest.TestCase):
 
     def test_ui_has_status_tracker_queue_and_check_endpoints(self):
         source = read(ROOT / "scripts" / "ui" / "server.py")
-        for path in ("/api/state", "/api/tracker", "/api/queue", "/api/search",
-                     "/api/search/start", "/api/focus", "/api/validate", "/api/dry-run"):
+        for path in ("/api/state", "/api/tracker", "/api/metrics", "/api/queue",
+                     "/api/search", "/api/search/start", "/api/candidate/jd",
+                     "/api/candidate/skip", "/api/candidate/review", "/api/focus",
+                     "/api/validate", "/api/dry-run", "/api/health", "/api/live",
+                     "/api/candidate/tailor"):
             self.assertIn(path, source)
 
     def test_search_snapshot_reads_saved_results_and_live_progress(self):
@@ -751,13 +1138,79 @@ class UiTests(unittest.TestCase):
         self.assertEqual(snapshot["batch"][0]["company"], "Aurora")
         self.assertNotIn("candidates", snapshot["last_run"])
 
+    def test_search_snapshot_hides_candidates_skipped_in_saved_state(self):
+        candidate = {"key": "waymo|skip-1", "company": "Waymo",
+                     "title": "ADAS Validation Engineer"}
+        last = {"at": "2026-12-01T10:00:00-05:00", "candidates": [candidate]}
+
+        def state_value(path, default=None):
+            if path == "last_search":
+                return last
+            if path == "skipped_candidates":
+                return {"waymo|skip-1": {"reason": "wrong-location"}}
+            return default
+
+        with patch.object(ui_server, "boot", return_value={"brief": {}}), \
+             patch.object(ui_server, "state_value", side_effect=state_value), \
+             patch.object(ui_server, "search_focus", return_value="ivi"), \
+             patch.object(ui_server, "search_plan", return_value=[]), \
+             patch.object(ui_server.discovery, "funnel_summary", return_value={"events": []}), \
+             patch.dict(ui_server._SEARCH_JOB, {"status": "idle", "candidates": []}):
+            result = ui_server.search_snapshot()["search"]
+        self.assertEqual(result["candidates"], [])
+
+    def test_skip_success_hides_candidate_from_live_search_and_saved_snapshot(self):
+        candidate = {"key": "waymo|skip-1", "company": "Waymo", "title": "Engineer"}
+        with patch.object(ui_server, "runtime_payload", return_value={"ok": True}), \
+             patch.object(ui_server, "state_value", side_effect=lambda path, default=None: (
+                 {"candidates": [candidate], "candidate_count": 1}
+                 if path == "last_search" else default
+             )), \
+             patch.object(ui_server, "save_state") as save_state, \
+             patch.dict(ui_server._SEARCH_JOB, {"candidates": [candidate]}):
+            result = ui_server.skip_candidate({"key": "waymo|skip-1", "reason": "wrong-location"})
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(ui_server._SEARCH_JOB["candidates"], [])
+        self.assertEqual(save_state.call_args.args[0]["last_search"]["candidates"], [])
+        self.assertEqual(save_state.call_args.args[0]["last_search"]["candidate_count"], 0)
+
+    def test_legacy_interrupted_scan_does_not_skip_boards_without_incremental_snapshots(self):
+        rows = [
+            {"company": "Waymo", "key": "waymo", "index": 1, "adapter": True,
+             "blocked": False, "reason": ""},
+            {"company": "Aurora", "key": "aurora", "index": 2, "adapter": True,
+             "blocked": False, "reason": ""},
+        ]
+        with patch.object(ui_server, "boot", return_value={"brief": {"mode": "running"}}), \
+             patch.object(ui_server, "state_value", return_value={
+                 "status": "running", "resume_from": ["aurora"],
+             }), \
+             patch.object(ui_server, "search_focus", return_value="ivi"), \
+             patch.object(ui_server, "search_plan", return_value=rows), \
+             patch.object(ui_server.discovery, "needs_baseline", return_value=True), \
+             patch.object(ui_server, "save_state", return_value={"ok": True}), \
+             patch.object(ui_server, "threading") as threads, \
+             patch.dict(ui_server._SEARCH_JOB, {"status": "idle"}):
+            result = ui_server.start_search()
+        self.assertEqual(result["companies"], ["Waymo", "Aurora"])
+        self.assertEqual(threads.Thread.call_args.kwargs["args"][3], [])
+
+    def test_state_value_returns_the_supplied_default_for_missing_fields(self):
+        result = subprocess.CompletedProcess((), 0, "null\n", "")
+        with patch.object(ui_server, "run", return_value=result):
+            self.assertEqual(ui_server.state_value("held_roles", []), [])
+
     def test_new_search_opens_a_run_and_rejects_parallel_scans(self):
         rows = [{"company": "Aurora", "key": "aurora", "index": 4,
                  "adapter": True, "blocked": False, "reason": ""}]
         with patch.object(ui_server, "boot", return_value={"brief": {"mode": "stopped"}}), \
              patch.object(ui_server, "set_mode", return_value={"ok": True}) as opened, \
-             patch.object(ui_server, "search_focus", return_value="all"), \
+             patch.object(ui_server, "search_focus", return_value="ivi"), \
              patch.object(ui_server, "search_plan", return_value=rows), \
+             patch.object(ui_server, "state_value", return_value={}), \
+             patch.object(ui_server, "save_state", return_value={"ok": True, "output": "ok"}), \
+             patch.object(ui_server.discovery, "needs_baseline", return_value=False), \
              patch.object(ui_server, "threading") as threads, \
              patch.dict(ui_server._SEARCH_JOB, {"status": "idle"}):
             result = ui_server.start_search()
@@ -768,33 +1221,43 @@ class UiTests(unittest.TestCase):
         with patch.dict(ui_server._SEARCH_JOB, {"status": "running"}):
             self.assertFalse(ui_server.start_search()["ok"])
 
-    def test_search_batch_persists_results_and_advances_the_cursor(self):
-        batch = [{"company": "Aurora", "key": "aurora", "index": 4,
-                  "adapter": True, "blocked": False, "reason": ""}]
-        nxt = {"company": "Rivian", "key": "rivian", "index": 5,
-               "adapter": True, "blocked": False, "reason": ""}
+    def test_full_scan_persists_candidates_and_held_roles_without_cursor_batching(self):
+        report = {
+            "companies": [{"key": "aurora", "company": "Aurora", "status": "ok",
+                           "counts": {"found": 1}}],
+            "coverage": {"scanned": 1, "approved": 2},
+        }
+        recorded = {
+            "ok": True,
+            "candidates": [{"company": "Aurora", "title": "ADAS Validation Engineer"}],
+            "held": [{"company": "Aurora", "title": "Held role"}],
+            "funnel": [{"company": "Aurora", "found": 1}],
+        }
         saved = []
+        def fake_scan_all(*args, progress):
+            progress(1, 1, [], report["companies"][0])
+            return report
 
-        def fake_run(*args):
-            report = {"companies": [{"status": "ok", "candidates": [{
-                "company": "aurora", "title": "ADAS Validation Engineer",
-                "location": "Mountain View, CA", "posted": "2026-11-30",
-                "url": "https://careers.example.com/1", "age": 0,
-            }]}]}
-            return subprocess.CompletedProcess(args, 0, json.dumps(report) + "\n", "")
-
-        with patch.object(ui_server, "run", side_effect=fake_run), \
-             patch.object(ui_server, "search_plan", return_value=batch + [nxt]), \
-             patch.object(ui_server, "save_state",
-                          side_effect=lambda payload: (saved.append(payload), {"ok": True, "output": "ok"})[1]), \
+        with patch.object(ui_server.fresh_scan, "approved_companies",
+                          return_value=[{"key": "aurora", "name": "Aurora"}]), \
+             patch.object(ui_server.fresh_scan, "scan_all",
+                          side_effect=fake_scan_all) as scan_all, \
+             patch.object(ui_server, "runtime_payload", return_value=recorded), \
+             patch.object(ui_server, "save_state", side_effect=lambda payload: (
+                 saved.append(payload), {"ok": True, "output": "ok"})[1]), \
              patch.dict(ui_server._SEARCH_JOB, {"status": "running", "candidates": []}):
-            ui_server._run_search_batch(batch, "all")
+            ui_server._run_full_scan("run-1", "ivi", False, [], {})
             job = dict(ui_server._SEARCH_JOB)
 
+        scan_all.assert_called_once_with("ivi", 7, False, [], progress=ANY)
         self.assertEqual(job["status"], "done")
-        self.assertEqual(saved[0]["last_search"]["candidate_count"], 1)
-        self.assertEqual(saved[1]["sweep"]["cursor"], "Rivian")
-        self.assertEqual(saved[1]["search_cursor"]["index"], 5)
+        self.assertEqual(job["candidates"], recorded["candidates"])
+        self.assertEqual(job["held"], recorded["held"])
+        self.assertEqual(job["funnel"], recorded["funnel"])
+        final = saved[-1]["last_search"]
+        self.assertEqual(final["candidate_count"], 1)
+        self.assertEqual(final["coverage"], report["coverage"])
+        self.assertEqual(final["resume_from"], [])
 
     def test_start_initializes_checkpoint_and_cursor_before_running(self):
         calls = []
@@ -872,19 +1335,513 @@ class UiTests(unittest.TestCase):
             config.write_text('{\n// "model": "should-be-ignored"\n"mcp": {}\n}', encoding="utf-8")
             self.assertEqual(ui_server._jsonc_model(config), "")
 
-    def test_ui_has_live_run_tracker_and_model_details(self):
+    def test_ui_has_live_run_and_applied_jobs_details(self):
         html = read(ROOT / "web" / "index.html")
         for token in (
-            'id="runBanner"', 'elapsed.id = "runElapsed"', 'id="runMeta"',
-            'id="trackerTiles"', 'id="statusBars"', 'id="statusGroups"',
-            'data-view="tracker"', 'id="modelValue"', 'id="modelStatus"',
-            'id="interviewCount"', 'id="interviewsOverview"', 'id="interviewsFull"',
-            'id="pendingInterviewCount"', 'id="pendingInterviewsOverview"',
-            'id="pendingInterviewsFull"', 'id="focusSelect"', 'id="jobsCount"',
-            'data-view="search"', 'id="view-search"', 'id="newSearch"',
-            'id="searchStatus"', 'id="searchCandidates"', 'id="searchFocusSelect"',
+            'id="modeDot"', 'id="modeText"', 'id="modeButton"',
+            'id="agentCount"', 'id="manualCount"', 'id="appliedList"',
+            'id="scanFocus"', 'id="jobsCount"', 'data-view="search"',
+            'id="view-search"', 'id="scanNow"', 'id="scanStatus"',
+            'id="candidates"', 'id="scanDetails"',
         ):
             self.assertIn(token, html)
+        for removed in ('id="statusBars"', 'id="modelValue"', 'id="interviewList"',
+                        'id="stageFilter"', 'id="dashSearch"', 'id="dashSort"'):
+            self.assertNotIn(removed, html)
+
+    def test_candidate_rows_have_the_requested_actions_and_explicit_skip(self):
+        html = read(ROOT / "web" / "index.html")
+        self.assertIn('"Proceed with tailoring"', html)
+        self.assertIn('button("Skip"', html)
+        self.assertIn('el("a", "btn small official-link", "Official posting")', html)
+        self.assertLess(html.index('el("a", "btn small official-link", "Official posting")'),
+                        html.index('"Proceed with tailoring"'))
+        self.assertIn('skipSelect.onchange = () => {', html)
+        self.assertIn('await skipSearchCandidate(candidate, skipSelect.value);', html)
+        self.assertIn('if(!skipSelect.value){', html)
+        self.assertIn('await startTailoring(candidate);', html)
+        self.assertNotIn('id="jdPanel"', html)
+
+    def test_ui_uses_minimal_local_accessible_styles_and_live_metrics(self):
+        html = read(ROOT / "web" / "index.html")
+        for token in (
+            "system-ui", ":focus-visible", "aria-live",
+            "api(\"/api/metrics\")", "metricsResponse.metrics",
+            'id="legalBadge"', "Proceed with tailoring", "AGENT APPLY",
+            "APPLIED MANUALLY", "Retry", "--accent:#176b65",
+            ".applied-summary", ".applied-row", "Applied by agent",
+            ".badge.good", ".badge.warn",
+            "brand-mark", "Private local workspace", ".page-heading",
+            "Dashboard", "Proceed with tailoring",
+            "Choose skip reason", "function skipSearchCandidate(candidate, reason)",
+            "function startTailoring(candidate)",
+            ".candidate-actions .tailor-action", ".candidate-actions .posting-action",
+            ".candidate-actions .skip-action", "function startAgentApply(key)",
+            "function startManualApply(key)", "api(\"/api/live\")",
+            "function jobStage(job)", "function renderAppliedJobs(rows)",
+        ):
+            self.assertIn(token, html)
+        self.assertNotIn("cdnjs", html.lower())
+        self.assertNotIn("linear-gradient", html)
+        self.assertNotIn("box-shadow", html)
+        self.assertNotIn("data-view=\"tracker\"", html)
+        self.assertNotIn("I applied", html)
+        self.assertNotIn("User apply", html)
+
+
+class VisaEligibilityTests(unittest.TestCase):
+    """Explicit citizenship, residency, clearance and sponsorship limits are skipped."""
+
+    def test_restrictions_are_explicit(self):
+        cases = {
+            "US citizen only": "No sponsorship",
+            "Must be a U.S. citizen": "No sponsorship",
+            "Green card holders only": "No sponsorship",
+            "Active secret clearance required": "No sponsorship",
+            "This role is ITAR restricted": "No sponsorship",
+            "We are unable to sponsor visas": "No sponsorship",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                result = jd_gates.posting_screen(text)
+                self.assertFalse(result["pass"])
+                self.assertEqual(result["visa_sponsorship"], expected)
+
+    def test_silence_is_kept_as_not_sure_and_explicit_offer_is_available(self):
+        silent = jd_gates.evaluate("Build ADAS validation benches.", floor=120000)
+        offered = jd_gates.evaluate("Visa sponsorship is available.", floor=120000)
+        self.assertTrue(silent["pass"])
+        self.assertEqual(silent["visa_sponsorship"], "Not sure")
+        self.assertTrue(offered["pass"])
+        self.assertEqual(offered["visa_sponsorship"], "Available")
+
+    def test_scanner_drops_a_posting_that_states_a_citizenship_limit(self):
+        posting = {"title": "ADAS Validation Engineer - US Citizen Only",
+                   "location": "Detroit, MI", "posted": date.today().isoformat(),
+                   "url": "https://careers.example.com/jobs/9"}
+        with patch.object(fresh_scan, "fetch_board", return_value=[posting]):
+            entry = fresh_scan.scan_company("motional", "Motional", "adas")
+        self.assertEqual(entry["candidates"], [])
+        self.assertIn("visa-ineligible",
+                      [row["reason"] for row in entry["rejected"]])
+
+
+class FocusTests(unittest.TestCase):
+    def test_the_all_roles_focus_is_gone(self):
+        self.assertNotIn("all", fresh_scan.ROLE_FOCI)
+        self.assertNotIn("all", ui_server.SEARCH_FOCI)
+        self.assertNotIn("all", checkpoint.SEARCH_FOCI)
+        self.assertEqual(fresh_scan.DEFAULT_FOCUS, "ivi")
+        self.assertEqual(ui_server.DEFAULT_FOCUS, "ivi")
+        self.assertFalse(ui_server.set_focus("all")["ok"])
+
+    def test_legacy_all_focus_migrates_to_the_first_keyword(self):
+        migrated, changed = __import__("migrate_state").migrate_payload(
+            {"schema_version": 1, "search_focus": "all"})
+        self.assertTrue(changed)
+        self.assertEqual(migrated["search_focus"], "ivi")
+        state = {"schema_version": 1, "search_focus": "all"}
+        state["mode"] = "stopped"
+        self.assertIn("search_focus", " ".join(checkpoint.validate_state(state)))
+
+    def test_scan_uses_only_the_selected_keyword(self):
+        self.assertEqual(
+            fresh_scan.in_scope("Senior HIL Core Engineer", "ivi"), "focus:ivi")
+        self.assertIsNone(fresh_scan.in_scope("Senior HIL Core Engineer", "hil"))
+
+
+class TailoringFlowTests(unittest.TestCase):
+    def test_prepare_writes_three_artifacts_only(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            current = root / "current"
+            payload = {
+                "company": "ACME", "title": "ADAS Validation Engineer",
+                "url": "https://careers.example.com/jobs/123", "job_id": "123",
+                "location": "Detroit, MI", "description": "Run HIL validation and test automation.",
+                "visa_sponsorship": "Not sure",
+            }
+            folder = prepare_job.folder_name(payload["company"], payload["job_id"],
+                                             payload["url"])
+
+            def fake_build(*args, **kwargs):
+                target = Path(args[0][-1])
+                self.assertTrue((target / "tailoring.json").exists())
+                (target / "Test_User_Resume.pdf").write_bytes(b"%PDF")
+                (target / "Test_User_CoverLetter.pdf").write_bytes(b"%PDF")
+                return subprocess.CompletedProcess(args[0], 0, "built", "")
+
+            with patch.object(prepare_job, "CURRENT", current), \
+                 patch.object(prepare_job.subprocess, "run", side_effect=fake_build), \
+                 patch.object(prepare_job.match_score, "score_folder",
+                              return_value=(77, [])):
+                result = prepare_job.prepare(payload)
+
+            target = current / folder
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["score"], 77)
+            self.assertEqual(sorted(path.name for path in target.iterdir()),
+                             ["Job.md", "Test_User_CoverLetter.pdf", "Test_User_Resume.pdf"])
+            job_text = (target / "Job.md").read_text(encoding="utf-8")
+            self.assertIn("- Match Score: 77%", job_text)
+            self.assertIn("- Visa Sponsorship: Not sure", job_text)
+            self.assertIn(payload["url"], job_text)
+
+    def test_double_click_is_rejected_while_tailoring(self):
+        with patch.object(ui_server, "tailoring_state",
+                          return_value={"ACME_1": {"status": "tailoring"}}), \
+             patch.object(ui_server, "save_state") as saved, \
+             patch.object(ui_server, "threading") as threads:
+            result = ui_server.start_tailoring({
+                "company": "ACME", "title": "ADAS Validation Engineer",
+                "url": "https://careers.example.com/jobs/1", "job_id": "1"})
+        self.assertTrue(result["already_running"])
+        saved.assert_not_called()
+        threads.Thread.assert_not_called()
+
+    def test_already_archived_job_is_not_tailored_again(self):
+        with patch.object(ui_server, "tailoring_state", return_value={}), \
+             patch.object(ui_server, "_already_tailored", return_value=True), \
+             patch.object(ui_server, "save_state") as saved, \
+             patch.object(ui_server, "threading") as threads:
+            result = ui_server.start_tailoring({
+                "company": "ACME", "title": "ADAS Validation Engineer",
+                "url": "https://careers.example.com/jobs/1", "job_id": "1"})
+        self.assertTrue(result["already_tailored"])
+        saved.assert_not_called()
+        threads.Thread.assert_not_called()
+
+    def test_retry_only_applies_to_an_error_card(self):
+        with patch.object(ui_server, "tailoring_state",
+                          return_value={"ACME_1": {"status": "ready"}}):
+            self.assertFalse(ui_server.retry_tailoring("ACME_1")["ok"])
+        with patch.object(ui_server, "tailoring_state",
+                          return_value={"ACME_1": {"status": "error", "company": "ACME",
+                                                  "title": "Role", "url": "https://x/1",
+                                                  "job_id": "1"}}), \
+             patch.object(ui_server, "start_tailoring",
+                          return_value={"ok": True, "status": "queued"}) as start:
+            self.assertTrue(ui_server.retry_tailoring("ACME_1")["ok"])
+        start.assert_called_once()
+
+
+class StageTests(unittest.TestCase):
+    def _folders(self, root: Path, keys):
+        current = root / "data" / "applications" / "current"
+        for key in keys:
+            folder = current / key
+            folder.mkdir(parents=True)
+            (folder / "Job.md").write_text(
+                f"# Role {key}\n\n- Company: ACME\n- Job ID: {key}\n"
+                f"- Job Link: https://x/{key}\n- Match Score: 70%\n", encoding="utf-8")
+            (folder / f"{key}_Resume.pdf").write_bytes(b"%PDF")
+            (folder / f"{key}_CoverLetter.pdf").write_bytes(b"%PDF")
+
+    def test_two_tailored_jobs_are_on_jobs_and_not_search(self):
+        candidates = [
+            {"key": "acme|1", "company": "ACME", "title": "Role 1",
+             "url": "https://x/ACME_1"},
+            {"key": "acme|2", "company": "ACME", "title": "Role 2",
+             "url": "https://x/ACME_2"},
+        ]
+        stages = {
+            "acme|1": {"stage": "tailored", "folder": "ACME_1", "url": "https://x/ACME_1"},
+            "acme|2": {"stage": "tailored", "folder": "ACME_2", "url": "https://x/ACME_2"},
+            "ACME_1": {"stage": "tailored", "folder": "ACME_1", "url": "https://x/ACME_1"},
+            "ACME_2": {"stage": "tailored", "folder": "ACME_2", "url": "https://x/ACME_2"},
+        }
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._folders(root, ("ACME_1", "ACME_2"))
+            with patch.object(ui_server, "ROOT", root), \
+                 patch.object(ui_server, "tracker_summary", return_value={"summary": {}}), \
+                 patch.object(ui_server, "apply_job_state", return_value={}), \
+                 patch.object(ui_server, "job_stages", return_value=stages):
+                rows = ui_server.jobs()
+            self.assertEqual({row["key"] for row in rows}, {"ACME_1", "ACME_2"})
+
+        with patch.object(ui_server, "boot", return_value={"brief": {}}), \
+             patch.object(ui_server, "job_stages", return_value=stages), \
+             patch.object(ui_server, "state_value", side_effect=lambda path, default=None: (
+                 {"candidates": candidates} if path == "last_search" else default)), \
+             patch.object(ui_server, "search_plan", return_value=[]), \
+             patch.object(ui_server.discovery, "funnel_summary", return_value={"events": []}), \
+             patch.object(ui_server.discovery, "needs_baseline", return_value=False), \
+             patch.dict(ui_server._SEARCH_JOB, {"status": "done", "candidates": []}):
+            search = ui_server.search_snapshot()["search"]
+        self.assertEqual(search["candidates"], [])
+
+    def test_discovery_dedupes_against_current_and_old_folders(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            data = Path(temp_dir)
+            folder = data / "applications" / "current" / "ACME_1"
+            folder.mkdir(parents=True)
+            (folder / "Job.md").write_text(
+                "# Role\n\n- Company: ACME\n- Job ID: 123\n- Job Link: https://x/123\n",
+                encoding="utf-8")
+            with patch.object(discovery, "DATA", data):
+                ids, urls = discovery._folder_jobs()
+                duplicate = discovery._duplicate(
+                    "ACME", "Role", "123", "https://x/123", "Detroit, MI")
+            self.assertIn("123", ids)
+            self.assertTrue(duplicate[0])
+            self.assertEqual(duplicate[2], "duplicate-folder-job-id")
+
+    def test_best_stage_prefers_tailored_over_a_stale_candidate_row(self):
+        stages = {
+            "acme|1": {"stage": "candidate", "url": "https://x/1"},
+            "ACME_1": {"stage": "tailored", "folder": "ACME_1", "url": "https://x/1"},
+        }
+        with patch.object(ui_server, "job_stages", return_value=stages):
+            best = ui_server._best_stage("acme|1", "https://x/1")
+        self.assertEqual(best["stage"], "tailored")
+
+    def test_jobs_disappear_when_the_stage_becomes_applied(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._folders(root, ("ACME_1",))
+            stages = {"ACME_1": {"stage": "applied_agent", "folder": "ACME_1"}}
+            with patch.object(ui_server, "ROOT", root), \
+                 patch.object(ui_server, "tracker_summary", return_value={"summary": {}}), \
+                 patch.object(ui_server, "apply_job_state", return_value={}), \
+                 patch.object(ui_server, "job_stages", return_value=stages):
+                self.assertEqual(ui_server.jobs(), [])
+
+
+
+class ApplicationFlowTests(unittest.TestCase):
+    def _job_folder(self, root: Path) -> Path:
+        folder = root / "data" / "applications" / "current" / "ACME_1"
+        folder.mkdir(parents=True)
+        (folder / "Job.md").write_text(
+            "# ADAS Validation Engineer\n\n- Company: ACME\n- Job ID: 1\n"
+            "- Job Link: https://careers.example.com/jobs/1\n- Match Score: 74%\n"
+            "- Visa Sponsorship: Not sure\n\n## Job Description\n\nRun HIL validation.\n",
+            encoding="utf-8")
+        (folder / "Test_User_Resume.pdf").write_bytes(b"%PDF resume")
+        (folder / "Test_User_CoverLetter.pdf").write_bytes(b"%PDF cover")
+        return folder
+
+    def test_dry_run_apply_writes_review_and_never_submits(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = self._job_folder(Path(temp_dir))
+            with patch.object(apply_flow.presubmit, "evaluate",
+                              return_value={"ok": True, "submit": True}):
+                result = apply_flow.run(folder, 74, dry_run=True)
+            review = json.loads((folder / "review.json").read_text(encoding="utf-8"))
+            self.assertTrue(result["submitted"])
+            self.assertTrue(result["dry_run"])
+            self.assertTrue(review["pass1"])
+            self.assertTrue(review["pass2"])
+            self.assertEqual(review["attachments"]["resume"], "Test_User_Resume.pdf")
+
+    def test_presubmit_failure_needs_attention(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = self._job_folder(Path(temp_dir))
+            with patch.object(apply_flow.presubmit, "evaluate",
+                              return_value={"ok": False, "reason": "review missing",
+                                            "check": "review"}):
+                result = apply_flow.run(folder, 74, dry_run=True)
+            self.assertFalse(result["ok"])
+            self.assertTrue(result["needs_attention"])
+            self.assertIn("review missing", result["reason"])
+
+    def test_manual_finalize_records_tracker_state_and_archive(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            folder = self._job_folder(root)
+            state_path = root / "data" / "state" / "state.json"
+            checkpoint.initialize_state(state_path)
+            checkpoint.save(state_path, {"job_stages": {
+                "ACME_1": {"stage": "tailored", "folder": "ACME_1"}}})
+            history = root / "data" / "applications" / "history"
+            with patch.object(finalize_module, "STATE_PATH", state_path), \
+                 patch.object(finalize_module, "HISTORY", history), \
+                 patch.object(finalize_module, "CURRENT", folder.parent), \
+                 patch.object(finalize_module.tracker, "update",
+                              return_value={"ok": True, "row": 2}) as update, \
+                 patch.object(finalize_module.tracker, "metrics", return_value={"applied": 1}):
+                result = finalize_module.finalize(folder, "Manual", False)
+
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertTrue(result["ok"])
+            self.assertFalse(folder.exists())
+            self.assertTrue((history / "ACME_1").is_dir())
+            self.assertEqual(state["application_records"]["ACME_1"]["applied_by"], "Manual")
+            self.assertEqual(state["job_stages"]["ACME_1"]["stage"], "applied_manual")
+            self.assertIn("Applied by Manual", update.call_args.kwargs["note"])
+
+    def test_applied_manually_endpoint_runs_the_data_step(self):
+        applied = []
+        with patch.object(ui_server, "_find_job", return_value={
+                "key": "ACME_1", "company": "ACME", "title": "Role",
+                "url": "https://x/1", "match": 74, "ready": True}), \
+             patch.object(ui_server, "_set_apply",
+                          side_effect=lambda key, patch_value: applied.append(patch_value)), \
+             patch.object(ui_server, "apply_job_state", return_value={}), \
+             patch.object(ui_server, "_set_stage", return_value={"ok": True}), \
+             patch.object(finalize_module, "finalize",
+                          return_value={"ok": True}):
+            result = ui_server.applied_manually("ACME_1")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "submitted")
+        self.assertEqual(applied[0]["status"], "applying")
+        self.assertEqual(applied[-1]["status"], "submitted")
+
+    def test_agent_apply_guards_double_clicks_and_starts_a_worker(self):
+        started = []
+        with patch.object(ui_server, "_find_job", return_value={
+                "key": "ACME_1", "company": "ACME", "title": "Role",
+                "url": "https://x/1", "match": 74, "ready": True}), \
+             patch.object(ui_server, "_ensure_running", return_value={"ok": True}), \
+             patch.object(ui_server, "_set_apply",
+                          side_effect=lambda key, patch_value: started.append(patch_value)), \
+             patch.object(ui_server, "apply_job_state", return_value={}), \
+             patch.object(ui_server.threading, "Thread") as thread:
+            result = ui_server.start_agent_apply("ACME_1")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "applying")
+        self.assertEqual(started[0]["status"], "applying")
+        thread.assert_called_once()
+
+        with patch.object(ui_server, "_find_job", return_value={"ready": True}), \
+             patch.object(ui_server, "apply_job_state",
+                          return_value={"ACME_1": {"status": "applying"}}):
+            second = ui_server.start_agent_apply("ACME_1")
+        self.assertTrue(second["already_running"])
+
+    def test_scout_style_questions_are_answered_from_profile_and_bank(self):
+        context = {
+            "identity": {"location": "Farmington Hills, MI",
+                         "linkedin": "https://linkedin.com/in/example"},
+            "work": {"legally_authorized_to_work_us": True,
+                     "requires_sponsorship": True, "status": "Work visa",
+                     "visa_type": "H-1B"},
+            "logistics": {"relocation": "Yes", "salary_floor": 120000,
+                          "start_date": "2 weeks from offer"},
+            "basics": {"how_did_you_hear": "Company career site"},
+        }
+        with patch.object(apply_flow.answers_bank, "find",
+                          return_value=[{"answer": "Master's degree", "score": 1.0}]):
+            self.assertEqual(apply_flow._answer_for(
+                "What is the highest level of education you have completed?*",
+                context, "Scout Motors"), "Master's degree")
+        with patch.object(apply_flow.answers_bank, "find", return_value=[]):
+            self.assertEqual(apply_flow._answer_for(
+                "How many years of experience do you have in body interior testing, "
+                "seating systems development, interior durability testing, or whole "
+                "vehicle validation?*", context, "Scout Motors"), "7-10 years")
+        self.assertEqual(apply_flow._answer_for(
+            "Are you legally authorized to work in the United States?*",
+            context, "Scout Motors"), "Yes")
+        self.assertEqual(apply_flow._answer_for(
+            "Do you currently require sponsorship for employment visa status?*",
+            context, "Scout Motors"), "Yes")
+        self.assertEqual(apply_flow._answer_for(
+            "Which Scout Motors location are you closest to?*",
+            context, "Scout Motors"), "Farmington Hills, MI")
+        self.assertEqual(apply_flow._answer_for(
+            "This role is based out of the Scout Motors location in Novi, Michigan. "
+            "Employees must live within 60 miles. Select your situation:*",
+            context, "Scout Motors"), "live within 60 miles")
+        self.assertEqual(apply_flow._answer_for(
+            "This role is based out of the Scout Motors location in Fremont, California. "
+            "Employees must live within 60 miles. Select your situation:*",
+            context, "Scout Motors"), "relocate")
+        context["employers"] = ["Ford Motor Company", "Actalent", "Danlaw Inc."]
+        context["current_employers"] = ["Ford Motor Company", "Actalent"]
+        self.assertEqual(apply_flow._answer_for(
+            "Do you currently work for Scout Motors?*", context, "Scout Motors"), "No")
+        self.assertEqual(apply_flow._answer_for(
+            "Are you currently employed by, or have you previously been employed by, "
+            "Volkswagen Group or any of its subsidiaries?*",
+            context, "Scout Motors"), "No")
+        self.assertEqual(apply_flow._answer_for(
+            "Do you currently work for Ford Motor Company?*",
+            context, "Scout Motors"), "Yes")
+        self.assertEqual(apply_flow._answer_for(
+            "Are you a U.S. Citizen or Legal Permanent Resident?*",
+            context, "Scout Motors"), "No")
+        self.assertEqual(apply_flow._answer_for(
+            "Are you a Citizen or Legal Permanent Resident of a different country?*",
+            context, "Scout Motors"), "Yes")
+
+    def test_agent_apply_retries_a_needs_attention_job(self):
+        started = []
+        with patch.object(ui_server, "_find_job", return_value={
+                "key": "ACME_1", "company": "ACME", "title": "Role",
+                "url": "https://x/1", "match": 74, "apply_status": "needs_attention"}), \
+             patch.object(ui_server, "_ready_docs", return_value={"ready": True}), \
+             patch.object(ui_server, "_ensure_running", return_value={"ok": True}), \
+             patch.object(ui_server, "_set_apply",
+                          side_effect=lambda key, patch_value: started.append(patch_value)), \
+             patch.object(ui_server, "apply_job_state", return_value={
+                 "ACME_1": {"status": "needs_attention"}}), \
+             patch.object(ui_server.threading, "Thread") as thread:
+            result = ui_server.start_agent_apply("ACME_1")
+        self.assertTrue(result["ok"])
+        self.assertEqual(started[0]["status"], "applying")
+        thread.assert_called_once()
+
+    def test_agent_worker_finalizes_only_after_a_real_submit(self):
+        statuses = []
+        with patch.object(apply_flow, "run",
+                          return_value={"ok": True, "submitted": True}), \
+             patch.object(ui_server, "apply_job_state",
+                          return_value={"ACME_1": {"match": 74}}), \
+             patch.object(ui_server, "_set_apply",
+                          side_effect=lambda key, patch_value: statuses.append(patch_value)), \
+             patch.object(ui_server, "_set_stage", return_value={"ok": True}), \
+             patch.object(finalize_module, "finalize",
+                          return_value={"ok": True}) as finalizer, \
+             patch.dict("os.environ", {}, clear=False):
+            ui_server._run_agent_apply("ACME_1")
+        finalizer.assert_called_once()
+        self.assertEqual(statuses[-1]["status"], "submitted")
+
+    def test_save_answers_persists_and_retries_apply(self):
+        calls = []
+
+        def fake_run(*args):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0, "{}", "")
+
+        with patch.object(ui_server, "_find_job", return_value={"key": "ACME_1"}), \
+             patch.object(ui_server, "run", side_effect=fake_run), \
+             patch.object(ui_server, "start_agent_apply",
+                          return_value={"ok": True, "status": "applying"}) as started:
+            result = ui_server.save_answers(
+                "ACME_1", {"answers": {"Do you have relatives here?*": "No"}})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["saved"], 1)
+        self.assertTrue(any(args[:2] == ("scripts/runtime/answers.py", "add")
+                            and args[2] == "Do you have relatives here?"
+                            and args[3] == "No" for args in calls))
+        started.assert_called_once_with("ACME_1")
+
+    def test_save_answers_rejects_an_empty_form(self):
+        with patch.object(ui_server, "_find_job", return_value={"key": "ACME_1"}):
+            result = ui_server.save_answers("ACME_1", {"answers": {"": ""}})
+        self.assertFalse(result["ok"])
+
+    def test_live_payload_keeps_cards_and_counts_fresh(self):
+        with patch.object(ui_server, "jobs", return_value=[{"key": "ACME_1"}]), \
+             patch.object(ui_server, "metrics_payload", return_value={"metrics": {"applied": 2}}), \
+             patch.object(ui_server, "tailoring_state", return_value={}), \
+             patch.object(ui_server, "apply_job_state", return_value={}):
+            result = ui_server.live_payload()
+        self.assertEqual(result["metrics"]["applied"], 2)
+        self.assertEqual(result["jobs"], [{"key": "ACME_1"}])
+
+    def test_new_routes_exist(self):
+        source = read(ROOT / "scripts" / "ui" / "server.py")
+        for route in ("/api/candidate/tailor", "/api/live", "/apply", "/manual", "/retry"):
+            self.assertIn(route, source)
+        html = read(ROOT / "web" / "index.html")
+        self.assertIn("/api/candidate/tailor", html)
+        self.assertIn("/apply`", html)
+        self.assertIn("/manual`", html)
+        self.assertIn("/retry`", html)
 
 
 if __name__ == "__main__":

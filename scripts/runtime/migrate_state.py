@@ -55,6 +55,10 @@ def migrate_payload(payload: dict) -> tuple[dict, bool]:
             changed = True
         else:
             raise MigrationError(f"no migration path from schema {version}")
+    # The "all roles" focus was removed; a scan always runs one selected keyword.
+    if migrated.get("search_focus") == "all":
+        migrated["search_focus"] = "ivi"
+        changed = True
     return migrated, changed
 
 

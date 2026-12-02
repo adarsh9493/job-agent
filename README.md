@@ -6,9 +6,7 @@ All personal and generated data lives in `data/` and is **gitignored**. A clone 
 
 ## Start here
 
-- **Architecture diagram below** — the same canonical Mermaid flowchart renders directly in this README on GitHub.
-- [agent-block-diagram.md](agent-block-diagram.md) — canonical Mermaid source plus block, status, and MCP reference tables.
-- [web/block-diagram.html](web/block-diagram.html) — same diagram as a self-contained local file; double-click it to view offline, or open **Rules → Open block diagram** in the dashboard.
+- **Architecture diagram below** — the canonical Mermaid flowchart and reference tables render directly in this README on GitHub.
 - [AGENTS.md](AGENTS.md) — binding hard rules and routing contract.
 - [SETUP.md](SETUP.md) — install, configure Gmail/mail access, and launch the UI.
 - [PREREQUISITES.md](PREREQUISITES.md) — runtime and tool requirements.
@@ -17,13 +15,13 @@ All personal and generated data lives in `data/` and is **gitignored**. A clone 
 
 ## Runtime summary
 
-The primary orchestrator owns Start/Stop, routing, the localhost-only UI, and the single visible browser page. Six sub-agents handle discovery, tailoring, per-job decisions, tracking writes, narrow mail, and interview prep. Every tracking mutation goes through the `data` sub-agent. See the [flowchart](agent-block-diagram.md) for gates and handoff statuses.
+The primary orchestrator owns Start/Stop, routing, the localhost-only UI, and the single visible browser page. Six sub-agents handle discovery, tailoring, per-job decisions, tracking writes, narrow mail, and interview prep. Every tracking mutation goes through the `data` sub-agent. The flowchart and tables below show gates and handoff statuses.
 
-Non-negotiables: company portals only, scanner-only discovery, one visible browser page, per-job choice with legal gates failing closed, Start/Stop only, and no credentials in repo config or UI.
+Non-negotiables: company portals only, scanner-only discovery, one visible browser page, per-job choice with legal gates failing closed, Start/Stop only, and no credentials in repo config or UI. A search click scans every approved board; it does not apply to a role.
 
 ## Architecture diagram
 
-GitHub renders the same canonical flowchart here. `AGENTS.md` remains the binding contract; the diagram is the readable architecture overview.
+This README is the single architecture overview: GitHub renders the Mermaid flowchart below, and the raw Mermaid source stays readable in any text editor. `AGENTS.md` remains the binding contract.
 
 ```mermaid
 flowchart TD
@@ -100,7 +98,52 @@ flowchart TD
     class General,MailMCP,PageMCP mcp;
 ```
 
-For the block reference, handoff statuses, and MCP scope tables, see [agent-block-diagram.md](agent-block-diagram.md). For an offline local view, open [web/block-diagram.html](web/block-diagram.html).
+### Block reference
+
+| Block | Role | Key rule |
+|---|---|---|
+| Local Web UI | Control surface for Start/Stop, prepared jobs, and per-job choices | Binds to `127.0.0.1` only; never stores credentials. |
+| Primary Orchestrator | Owns routing, hard rules, the UI, and the single visible browser page | Reads `AGENTS.md`, `opencode.jsonc`, `.opencode/agent/*.md`. |
+| `job-search` | Scanner-only discovery and targeted JD fetch for one candidate | Company portals only; no LinkedIn/Indeed/Glassdoor. |
+| `tailoring` | Produces `Job.md`, resume PDF, and full-length cover letter PDF | Real experience only; no fabricated facts or gaps paragraph. |
+| `apply-decision` | Resolves `Apply manually` or `Agent applies` per job | Profile default; per-job override persists in `state.apply_choices`. |
+| Gates | Guard, presubmit, and two-pass review before any autonomous submit | Legal/eligibility unknowns fail closed. |
+| `feedback` | Narrow portal-domain mail for OTP/verification/confirmation/rejection | Recent date window; no unrelated mail opened or quoted. |
+| `interview-prep` | On-demand screening/technical/deep-dive PDFs | Reads job artifacts; writes tracking data only through `data`. |
+| Data sub-agent | Sole writer for state, tracker, queue, answers, events, archive, and choices | Atomic checkpoint and validation after each role. |
+
+### Status and handoff rules
+
+| Situation | Tracker outcome |
+|---|---|
+| Deliberate `Apply manually` choice | `Ready for manual submission` |
+| Agent submission completed | Submitted status recorded through `data` |
+| CAPTCHA, portal failure, or CAPTCHA + Easy Apply approval wait | `Manual Application Submission Needed` |
+| Legal/eligibility unknown | Pause that application, inform the user, log blocker, continue other work |
+
+### MCP scope
+
+| Server | Scope | Note |
+|---|---|---|
+| `context7`, `filesystem`, `github`, `sequential-thinking` | General | Docs, local files, repo context, structured reasoning. |
+| `gmail` | Restricted | Narrow job mail only; supplied from private user-level config. |
+| `playwright` | Restricted | Apply path only; one visible page reused sequentially. |
+
+`data/` is the local, gitignored source of truth and is never committed. The agent runs only between Start and Stop; there is no 24/7 unattended mode.
+
+## Discovery and control center
+
+The local UI has exactly three top-level tabs:
+
+- **Search**: one `Scan now` action, role-focus selector, concise run status, candidate list, targeted JD side panel, skip-reason selector, and a collapsed Scan details drawer with per-company funnel counts, rejection reasons, coverage, held roles, and ranked unscanned boards.
+- **Jobs**: tailored roles with live status, match score, resume / cover-letter / `Job.md` links, and the official posting. Ready cards expose exactly `AGENT APPLY` and `APPLIED MANUALLY`; agent apply runs guard, two-pass review, presubmit and a visible submit, while manual records the application without opening a browser. Either action leaves Ready and updates the tracker.
+- **Dashboard**: Agent and Manual application counts plus the applied-jobs list (company, title, date applied, how applied, job link, match/status). Counts come from `tracker.py metrics`, not the workbook's raw row count. Navigation is a left sidebar.
+
+Search scans the full approved board list with bounded concurrency, timeouts, retries, and per-host politeness. The saved cursor is only for resuming an interrupted scan. When no first-seen snapshot exists, the initial full scan is a one-time 30-day baseline; later scans are deltas. Prefer postings from the last 24 hours, then 7 days; an unknown date qualifies once via its first-seen snapshot.
+
+Company verdict evidence is tracked in `config/company-verdicts.json`; first-seen snapshots and the append-only funnel live under gitignored `data/discovery/`. Candidate identity is job ID, then URL. Title/company/location only marks a possible duplicate. Ambiguous titles at on-road AV and OEM/Tier-1 companies get a targeted JD responsibility check. Cheap gates precede JD fetch; the JD then determines scope, sponsorship, clearance, salary, and ATS contract gates. Sponsorship silence passes, and salary blocks only when a stated maximum is below the profile floor. One role per company is selected per round; additional qualifying roles are parked as `Held: same company`.
+
+The funnel records found/title/fresh/eligible/not-duplicate/JD-pass counts and rejection reasons. `I would have taken this` creates a review proposal only; it never edits filtering rules. Proposed companies remain proposals until the user approves them.
 
 ## Native OpenCode files
 
@@ -114,9 +157,7 @@ No Claude/Copilot/VS Code adapters or sync generator are used on this branch.
 
 ```text
 AGENTS.md                 Primary orchestrator contract
-README.md                 This overview, embedded Mermaid flowchart, and link hub
-agent-block-diagram.md    GitHub-rendered Mermaid flowchart
-web/block-diagram.html    Local offline viewer for the same flowchart
+README.md                 This overview, Mermaid flowchart, reference tables, and link hub
 SETUP.md                  Install, MCP/Gmail setup, UI launch
 PREREQUISITES.md          Runtime and tool requirements
 CHANGELOG.md              Migration notes and test state

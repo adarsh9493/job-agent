@@ -49,9 +49,11 @@ validation, generic infotainment / IVI / HMI / audio QA (except automotive valid
 `ivi`), plant / warranty / production quality, generic SDET / QA roles not tied to the ADAS-AD
 stack, hardware validation (seating, passive safety, cleaning systems, generic HW test).
 
-**Session focus:** `all` keeps the whole in-scope pool. `ivi`, `test`, `adas`, `autonomy`, and `hil`
-narrow that pool by title keyword; they never bypass the automotive-first or validation-function
-gates. `fresh_scan.py --focus <focus>` applies the same narrowing during discovery.
+**Session focus:** `ivi`, `test`, `adas`, `autonomy`, and `hil`
+narrow the in-scope pool by title keyword; they never bypass the automotive-first or
+validation-function gates. Every scan uses one selected focus and defaults to `ivi`;
+there is no "all roles" focus. `fresh_scan.py --focus <focus>` applies the same
+narrowing during discovery.
 
 On ambiguity: if the JD's validation target is ambiguous, judge by whether ADAS/AD content
 (sensors, perception, planning, ADAS HIL/SIL rigs, driving validations) is the primary focus. A
@@ -60,19 +62,26 @@ generic software QA role that could apply to anything is OUT. Re-grade folders i
 
 ## 4. Freshness and round-robin sweep
 
-- Prefer postings from the **last 24 hours**; allow up to **7 days** only when fresher results are
-  exhausted. Never queue unknown or older dates.
-- **One fresh, eligible, nonduplicate role per company per round**, in `companies.md` list order
-  from the saved rotating cursor (`python scripts/runtime/sweep.py --next`).
+- Prefer postings from the **last 24 hours**, then the **last 7 days**. A posting with an unknown
+  date qualifies once through its first-seen snapshot; later sightings need a date or stay parked.
+- The first full scan with no snapshots is a one-time **30-day baseline**. Later scans are deltas.
+- One click scans **every approved board** with `fresh_scan.py --all`, using bounded concurrency,
+  per-host politeness, timeouts, and retries. The cursor only resumes boards left unfinished by an
+  interrupted scan; it never limits a normal scan to a batch.
+- **One qualifying role per company is selected per round.** Other qualifying roles from the same
+  company are parked as `Held: same company` and promoted in a later round.
 - **No per-company caps, no queue cap, no cooling period.** Only company-stated application limits
   and the active-interview blocklist apply. Stale spacing settings in `state.json` must not cool a
   company.
-- Within a round, prefer a company's never-applied-to state when picking among its fresh roles, but
-  do not reorder the list.
 - `fresh_scan.py` is the only automated posting scanner. For unsupported boards or scan failures,
   mark the company unsearched and continue — no scanner adapter means unsearched for this run; no
-  broad browser search or alternate board replaces it.
-- Sweep every session and apply immediately when an in-scope role is found.
+  broad browser search or alternate board replaces it. Coverage is reported by ATS type, with
+  unscanned companies ranked by importance.
+- Cheap gates run first (company verdict, title bucket, first-seen/freshness, duplicate), then the
+  targeted full JD decides sponsorship, clearance, salary, ATS contract wording, and ambiguous
+  title scope. Sponsorship silence is a pass; salary blocks only when a stated maximum is below the
+  floor; legal unknowns pause that application.
+- Sweep every session and **prepare immediately, then ask me per job** before any application.
 - Never add a daily application cap or cap reminder unless the user asks for one.
 
 ## 5. Dedupe and source of truth

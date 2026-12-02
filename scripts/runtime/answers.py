@@ -35,6 +35,8 @@ def score(question: str, candidate: str) -> float:
         return 1.0
     if norm(question) and norm(question) in norm(candidate):
         return max(overlap, 0.95)
+    if norm(candidate) and norm(candidate) in norm(question):
+        return max(overlap, 0.9)
     return overlap
 
 
