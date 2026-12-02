@@ -30,7 +30,7 @@ import sweep  # noqa: E402
 
 WEB = ROOT / "web" / "index.html"
 PYTHON = sys.executable
-SERVER_BUILD = "2026-12-01-ui13"
+SERVER_BUILD = "2026-12-01-ui14"
 SEARCH_FOCI = fresh_scan.ROLE_FOCI
 DEFAULT_FOCUS = fresh_scan.DEFAULT_FOCUS
 JOB_LIMIT = 50
