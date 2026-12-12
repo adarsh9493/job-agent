@@ -1,0 +1,473 @@
+#!/usr/bin/env python
+"""JD-driven scoring for the scan pipeline (Part C).
+
+Pure functions plus a small JD provider. Nothing here writes scan state; the caller
+(fresh_scan on the next part, or replay_scan.py) owns persistence.
+
+Pipeline per posting:
+  1 US location -> 2 posted within scan.max_age_days -> 3 visa screen -> 4 excluded title
+  word -> 5 loose title gate -> 6 duplicate -> JD -> score -> tier.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+for helper in ("scripts/runtime", "scripts/scan", "scripts/profile"):
+    path = str(ROOT / helper)
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+from paths import DATA  # noqa: E402
+
+import discovery  # noqa: E402
+import fetch_jd  # noqa: E402
+import fresh_scan  # noqa: E402
+import jd_gates  # noqa: E402
+import build_career_profile as resume_terms  # noqa: E402  (same extractor as B2)
+
+PROFILE_PATH = DATA / "profile" / "career-profile.json"
+CACHE_DIR = DATA / "discovery" / "jd-cache"
+
+# Words that turn a requirement line into prose rather than a term.
+PHRASE_STOP = {"of", "in", "with", "and", "the", "for", "to", "a", "an", "or", "on", "by",
+               "years", "year", "experience", "knowledge", "ability", "familiarity",
+               "understanding", "degree", "minimum", "preferred", "required", "plus"}
+
+# "Above my band" words for the seniority penalty (kept senior). Manager/director are
+# hard-excluded earlier through want.excluded_roles.
+SENIORITY_WORDS = ("principal", "staff", "lead", "manager", "director", "head of", "vp",
+                   "chief", "supervisor", "distinguished", "fellow")
+
+REQUIREMENT_CUE = re.compile(
+    r"\b(requirements?|qualifications?|what you.?ll need|what you need|what we.?re looking for|"
+    r"your skills|skills? & abilities|about you|you have|must have|minimum|preferred)\b", re.I)
+CONTENT_CUE = re.compile(
+    r"^(about the (position|role|team)|what you.?ll do|what you will do|key responsibilities|"
+    r"responsibilities|the role|position overview|job description|role overview)\b", re.I)
+FOOTER_CUE = re.compile(
+    r"^(about (gm|us|the company|culture)|why join|equal|non-discrimination|accommodations|"
+    r"apply now|related jobs|privacy|terms|benefits|compensation)\b", re.I)
+SECTION_STOP = re.compile(
+    r"^(responsibilities|what you.?ll do|what you will do|about us|about the team|about \w+|"
+    r"benefits?|compensation|perks|equal opportunity|eeo|privacy|how to apply|apply now|"
+    r"related jobs|location|travel|why join)\b", re.I)
+
+
+def load_profile(path: Path | None = None) -> dict:
+    path = Path(path) if path else PROFILE_PATH
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def aliases(profile: dict) -> dict[str, str]:
+    values = profile.get("aliases") if isinstance(profile.get("aliases"), dict) else {}
+    return {str(key).lower(): str(value).lower() for key, value in values.items()}
+
+
+def normalise(text: str, alias_map: dict[str, str] | None = None) -> str:
+    text = str(text or "").lower()
+    for source, target in sorted((alias_map or {}).items(), key=lambda kv: -len(kv[0])):
+        if source and source != target:
+            text = re.sub(r"(?<![a-z0-9])" + re.escape(source) + r"(?![a-z0-9])", target, text)
+    text = re.sub(r"\s+", " ", text)
+    return text.strip()
+
+
+def term_pattern(term: str) -> re.Pattern:
+    return re.compile(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])")
+
+
+def find_terms(text: str, terms: dict[str, float]) -> list[tuple[str, float]]:
+    lowered = str(text or "").lower()
+    hits = []
+    for term, weight in terms.items():
+        if term and term_pattern(term).search(lowered):
+            hits.append((term, weight))
+    return hits
+
+
+def scoring_terms(profile: dict) -> dict[str, float]:
+    """Theme weights, restricted to terms the user asked for or the resume proves."""
+    alias_map = aliases(profile)
+    have = {normalise(row.get("term"), alias_map) for row in profile.get("have") or []}
+    user = {normalise(row.get("term"), alias_map)
+            for row in (profile.get("want") or {}).get("target_terms") or []
+            if str(row.get("source") or "") == "user"}
+    allowed = have | user
+    weights: dict[str, float] = {}
+    for theme in (profile.get("vocabulary") or {}).get("themes") or []:
+        for group, weight in (("core", 3.0), ("supporting", 1.0)):
+            for row in theme.get(group) or []:
+                term = normalise(row.get("term"), alias_map)
+                if term in allowed:
+                    weights[term] = max(weights.get(term, 0.0), float(row.get("weight") or weight))
+    return weights
+
+
+def core_terms(profile: dict) -> set[str]:
+    alias_map = aliases(profile)
+    return {normalise(row.get("term"), alias_map)
+            for theme in (profile.get("vocabulary") or {}).get("themes") or []
+            for row in theme.get("core") or []}
+
+
+def negative_terms(profile: dict) -> set[str]:
+    alias_map = aliases(profile)
+    return {normalise(term, alias_map)
+            for term in (profile.get("vocabulary") or {}).get("negative") or []}
+
+
+def excluded_title_words(profile: dict) -> list[str]:
+    words = []
+    for role in (profile.get("want") or {}).get("excluded_roles") or []:
+        role = str(role).strip().lower()
+        if not role or role == "non-us" or role.startswith("pure ") or "/" in role:
+            continue
+        words.append(role)
+    if any("manufacturing" in word for word in words):
+        words.append("manufacturing")
+    return sorted(set(words), key=len, reverse=True)
+
+
+def title_gate(title: str, profile: dict) -> str:
+    """Empty string means pass; otherwise the rejection reason.
+
+    Loose by design: any test/validation/verification/V&V/QA word passes, and so does
+    "integration" when the title also carries one of those words (the same check covers it).
+    ADAS wording is not required here; the JD decides.
+    """
+    lowered = str(title or "").lower()
+    matches = []
+    for word in excluded_title_words(profile):
+        found = re.search(r"(?<![a-z0-9])" + re.escape(word) + r"(?![a-z0-9])", lowered)
+        if found:
+            matches.append((found.start(), word))
+    if matches:
+        return f"exclude:{min(matches)[1]}"
+    if re.search(r"(?<![a-z0-9])(test|testing|validation|verification|v&v|qa)(?![a-z0-9])",
+                 lowered):
+        return ""
+    return "title-not-test"
+
+
+def us_location(location: str) -> bool:
+    if not location:
+        return False
+    if fresh_scan.NON_US.search(location) and not fresh_scan.US_OK.search(location):
+        return False
+    return True
+
+
+def age_ok(posted: str, max_days: int) -> tuple[bool, str]:
+    if not posted:
+        return False, "no-date"
+    try:
+        age = (date.today() - date.fromisoformat(str(posted)[:10])).days
+    except ValueError:
+        return False, "no-date"
+    if age < 0:
+        age = 0
+    return age <= max_days, "stale" if age > max_days else ""
+
+
+def job_body(jd: str) -> str:
+    """Drop the site chrome around the posting (nav, cookie banner, footer).
+
+    The fetcher returns the whole page for company sites; the job content sits between a
+    content heading and the footer. Falls back to the full text when no cue is found.
+    """
+    lines = [line.strip() for line in str(jd or "").splitlines() if line.strip()]
+    start = next((index for index, line in enumerate(lines) if CONTENT_CUE.search(line)), 0)
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        if FOOTER_CUE.search(lines[index]):
+            end = index
+            break
+    return "\n".join(lines[start:end])
+
+
+def requirement_text(jd: str) -> str:
+    lines = [line.strip() for line in job_body(jd).splitlines() if line.strip()]
+    start = None
+    for index, line in enumerate(lines):
+        words = line.split()
+        if (len(line) <= 70 and len(words) <= 10 and REQUIREMENT_CUE.search(line)
+                and not line.endswith('.') and not SECTION_STOP.search(line)):
+            start = index + 1
+            break
+    if start is None:
+        return "\n".join(lines)
+    collected = []
+    for line in lines[start:]:
+        if len(line) <= 70 and SECTION_STOP.search(line):
+            break
+        collected.append(line)
+    return "\n".join(collected).strip()
+
+
+def requirement_terms(jd: str, profile: dict) -> list[tuple[str, int]]:
+    """Term-like phrases from the JD requirements, in JD order.
+
+    Uses the same splitter and token regex as the resume extractor, but keeps phrases short
+    and free of prose words (a bullet such as "5+ years of ADAS validation experience"
+    contributes ADAS, not the whole sentence).
+    """
+    alias_map = aliases(profile)
+    text = requirement_text(jd)
+    lowered = text.lower()
+    found: dict[str, int] = {}
+    for line in text.splitlines():
+        cleaned = re.sub(r"^\s*(?:[-*•▸\u2022]|\d+[.)])\s*", "", line)
+        for item in resume_terms.split_items(cleaned):
+            item = item.strip(" .()[]")
+            words = item.split()
+            if not words or len(words) > 3 or len(item) > 40:
+                continue
+            if {word.lower().strip(".,();:") for word in words} & PHRASE_STOP:
+                continue
+            term = normalise(item, alias_map)
+            if 1 < len(term) <= 60 and term not in found:
+                position = lowered.find(term)
+                if position >= 0:
+                    found[term] = position
+        for token in resume_terms.TOKEN.findall(cleaned):
+            if (len(token) < 2 or token in resume_terms.STOPWORDS
+                    or re.fullmatch(r"(19|20)\d{2}", token)
+                    or not resume_terms.looks_like_tool(token)):
+                continue
+            term = normalise(token, alias_map)
+            position = lowered.find(token.lower())
+            if term and position >= 0 and term not in found:
+                found[term] = position
+    # "iso" and "sotif" should not double-count alongside "iso 26262" / "sotif testing".
+    terms = sorted(found, key=lambda term: found[term])
+    kept = []
+    for term in terms:
+        if any(term != other and term_pattern(term).search(other) for other in terms):
+            continue
+        kept.append(term)
+    return [(term, found[term]) for term in kept]
+
+
+def evidence_sentences(jd: str, matched: list[tuple[str, float]], limit: int = 5) -> list[str]:
+    if not matched:
+        return []
+    weights = dict(matched)
+    text = str(jd or "").strip()
+    sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+|\n+", text)
+                 if part.strip()]
+    ranked = []
+    for sentence in sentences:
+        lowered = sentence.lower()
+        score = sum(weight for term, weight in weights.items()
+                    if term_pattern(term).search(lowered))
+        if score:
+            ranked.append((score, len(ranked), sentence))
+    ranked.sort(key=lambda row: (-row[0], row[1]))
+    out = []
+    for _score, _index, sentence in ranked[:limit]:
+        words = sentence.split()
+        out.append(" ".join(words[:25]))
+    return out
+
+
+def tier_for(score: float, overlap: float | None, alignment: float, scoring: dict) -> str:
+    if (score >= float(scoring.get("strong_min_score", 70))
+            and overlap is not None
+            and overlap >= float(scoring.get("strong_min_overlap", 60))):
+        return "Strong"
+    if (score >= float(scoring.get("stretch_min_score", 55))
+            and alignment >= float(scoring.get("stretch_min_alignment", 60))):
+        return "Stretch"
+    if score >= float(scoring.get("adjacent_min_score", 40)):
+        return "Adjacent"
+    return "rejected"
+
+
+def score_text(title: str, jd: str, profile: dict, scoring: dict) -> dict:
+    """Alignment/overlap/score/penalties/gaps/evidence for one posting."""
+    alias_map = aliases(profile)
+    weights = scoring_terms(profile)
+    text = normalise(jd, alias_map)
+    matched = sorted(find_terms(text, weights), key=lambda row: -row[1])
+    alignment = min(100.0, 100.0 * sum(weight for _term, weight in matched)
+                    / float(scoring.get("alignment_saturation", 12)))
+
+    have = {normalise(row.get("term"), alias_map) for row in profile.get("have") or []}
+
+    def covered(term: str) -> bool:
+        if term in have:
+            return True
+        pattern = term_pattern(term)
+        return any(pattern.search(item) for item in have)
+
+    req = requirement_terms(jd, profile)
+    req_terms = [term for term, _pos in req]
+    overlap = None
+    if req_terms:
+        overlap = 100.0 * len([term for term in req_terms if covered(term)]) / len(req_terms)
+
+    base = (float(scoring.get("w_alignment", 0.55)) * alignment
+            + float(scoring.get("w_overlap", 0.45)) * overlap) if overlap is not None else alignment
+
+    negatives = negative_terms(profile)
+    negative_hits = {term for term in negatives if term_pattern(term).search(text)}
+    core_hits = {term for term in core_terms(profile) if term_pattern(term).search(text)}
+    penalty = 0.0
+    penalties = []
+    if len(negative_hits) >= 3 and len(negative_hits) > len(core_hits):
+        penalty += float(scoring.get("penalty_negative_vocab", 15))
+        penalties.append("negative-vocabulary")
+    lowered_title = str(title or "").lower()
+    if any(re.search(r"(?<![a-z0-9])" + re.escape(word) + r"(?![a-z0-9])", lowered_title)
+           for word in SENIORITY_WORDS):
+        penalty += float(scoring.get("penalty_seniority", 20))
+        penalties.append("seniority")
+
+    score = int(round(max(0.0, min(100.0, base - penalty))))
+    gaps = [term for term in req_terms if not covered(term)][:5]
+    return {
+        "score": score,
+        "alignment": round(alignment, 1),
+        "overlap": None if overlap is None else round(overlap, 1),
+        "matched": [term for term, _weight in matched[:8]],
+        "gaps": gaps,
+        "evidence": evidence_sentences(jd, matched),
+        "penalties": penalties,
+        "limited_evidence": overlap is None,
+    }
+
+
+class JdProvider:
+    """Listing text first, then a URL cache, then fetch_jd with a per-scan cap."""
+
+    def __init__(self, min_chars: int, cap: int, cache_dir: Path | None = None):
+        self.min_chars = int(min_chars)
+        self.cap = int(cap)
+        self.cache_dir = Path(cache_dir) if cache_dir else CACHE_DIR
+        self.fetched = 0
+        self.counts = {"listing": 0, "cached": 0, "fetched": 0, "skipped_cap": 0,
+                       "unavailable": 0}
+
+    def _cache_path(self, url: str) -> Path:
+        digest = hashlib.sha1(str(url).encode("utf-8")).hexdigest()
+        return self.cache_dir / f"{digest}.json"
+
+    def cached(self, url: str) -> str:
+        try:
+            payload = json.loads(self._cache_path(url).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        text = str(payload.get("text") or "")
+        return text if len(text) >= self.min_chars else ""
+
+    def store(self, url: str, text: str) -> None:
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self._cache_path(url).write_text(json.dumps({
+            "url": url, "chars": len(text), "text": text,
+            "at": date.today().isoformat()}, ensure_ascii=False), encoding="utf-8")
+
+    def get(self, posting: dict) -> tuple[str, str]:
+        """Return (jd_status, text). Status: listing | cached | fetched | unavailable."""
+        listing = str(posting.get("description") or "").strip()
+        if len(listing) >= self.min_chars:
+            self.counts["listing"] += 1
+            return "listing", job_body(listing)
+        url = str(posting.get("url") or "")
+        if not url:
+            self.counts["unavailable"] += 1
+            return "unavailable", ""
+        cached = self.cached(url)
+        if cached:
+            self.counts["cached"] += 1
+            return "cached", job_body(cached)
+        if self.fetched >= self.cap:
+            self.counts["skipped_cap"] += 1
+            self.counts["unavailable"] += 1
+            return "unavailable", ""
+        self.fetched += 1
+        result = fetch_jd.fetch(url, posting.get("adapter") or None)
+        text = str(result.get("text") or "") if result.get("ok") else ""
+        if len(text) < self.min_chars:
+            self.counts["unavailable"] += 1
+            return "unavailable", ""
+        self.store(url, text)
+        self.counts["fetched"] += 1
+        return "fetched", job_body(text)
+
+
+def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
+             duplicate_index=None) -> dict:
+    """Run the C1 gates, then JD + score. Returns a candidate record or a rejection."""
+    scan_cfg = config.get("scan") or {}
+    scoring = config.get("scoring") or {}
+    title = str(posting.get("title") or "").strip()
+    location = str(posting.get("location") or "").strip()
+    posted = str(posting.get("posted") or "")[:10]
+    url = str(posting.get("url") or "")
+    company = str(posting.get("company") or "")
+
+    if not us_location(location):
+        return {"status": "rejected", "reason": "non-US", "title": title, "company": company}
+    ok, reason = age_ok(posted, int(scan_cfg.get("max_age_days", 7)))
+    if not ok:
+        return {"status": "rejected", "reason": reason, "title": title, "company": company}
+    screen = jd_gates.posting_screen(f"{title}\n{location}")
+    if not screen.get("pass"):
+        return {"status": "rejected", "reason": "visa-ineligible", "title": title,
+                "company": company}
+    reason = title_gate(title, profile)
+    if reason:
+        return {"status": "rejected", "reason": reason, "title": title, "company": company}
+
+    if duplicate_index is not None and str(posting.get("key") or "") in duplicate_index:
+        return {"status": "rejected", "reason": "skipped-by-user", "title": title,
+                "company": company}
+    duplicate, _possible, duplicate_reason = discovery._duplicate(
+        company, title, str(posting.get("job_id") or ""), url, location)
+    if duplicate:
+        return {"status": "rejected", "reason": duplicate_reason or "duplicate",
+                "title": title, "company": company}
+
+    jd_status, jd_text = provider.get(posting)
+    provisional = jd_status == "unavailable"
+    if provisional:
+        title_text = f"{title}\n{location}\n{posting.get('description') or ''}"
+        scored = score_text(title, title_text, profile, scoring)
+        tier = "Adjacent" if scored["score"] >= float(scoring.get("adjacent_min_score", 40)) \
+            else "rejected"
+        scored["gaps"] = []
+        scored["evidence"] = []
+        scored["limited_evidence"] = True
+    else:
+        scored = score_text(title, jd_text, profile, scoring)
+        tier = tier_for(scored["score"], scored["overlap"], scored["alignment"], scoring)
+
+    if tier == "rejected":
+        return {"status": "rejected", "reason": "below threshold", "title": title,
+                "company": company, "posted": posted, "score": scored["score"],
+                "alignment": scored["alignment"], "overlap": scored["overlap"],
+                "jd_status": jd_status, "provisional": provisional,
+                "matched": scored["matched"], "gaps": scored["gaps"]}
+
+    key = posting.get("key") or hashlib.sha1(f"{company}|{title}|{url}".encode()).hexdigest()[:16]
+    return {
+        "status": "candidate",
+        "key": key, "company": company, "title": title, "posted": posted, "url": url,
+        "location": location, "tier": tier, "score": scored["score"],
+        "alignment": scored["alignment"], "overlap": scored["overlap"],
+        "matched": scored["matched"], "gaps": scored["gaps"],
+        "evidence": scored["evidence"], "jd_status": jd_status,
+        "provisional": provisional,
+        "limited_evidence": scored["limited_evidence"],
+        "penalties": scored["penalties"],
+    }
