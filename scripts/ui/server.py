@@ -27,6 +27,8 @@ import discovery  # noqa: E402
 import fetch_jd  # noqa: E402
 import fresh_scan  # noqa: E402
 import jd_gates  # noqa: E402
+import jd_scan  # noqa: E402
+import jd_score  # noqa: E402
 import prepare_job  # noqa: E402
 import sweep  # noqa: E402
 
@@ -38,6 +40,8 @@ DEFAULT_FOCUS = fresh_scan.DEFAULT_FOCUS
 JOB_LIMIT = 50
 SEARCH_RESULT_LIMIT = 80
 SEARCH_SCAN_VERSION = 2
+SCORED_FIELDS = ("tier", "score", "alignment", "overlap", "matched", "gaps", "evidence",
+                 "jd_status", "provisional", "limited_evidence", "penalties", "themes")
 WATCH_ORDER = {"positive": 0, "action": 1, "pending": 2, "prepared": 3}
 TAILOR_ORDER = {"ready": 0, "tailoring": 1, "queued": 2, "needs_attention": 3, "error": 4}
 _SKIP_REASONS = ("not-ad-validation", "wrong-location", "title-too-broad",
@@ -323,9 +327,26 @@ def search_snapshot() -> dict:
             else "Previous scan interrupted; Scan now restarts the full board scan."
         )
     held = state_value("held_roles", [])
-    funnel = discovery.funnel_summary(limit=120).get("events", [])
+    run_id = str(last.get("run_id") or "")
+    funnel = [row for row in discovery.funnel_summary(limit=200).get("events", [])
+              if not run_id or str(row.get("run_id") or "") == run_id][-120:]
     summary = {key: value for key, value in last.items() if key not in ("candidates", "funnel")}
+    scan_summary = dict(last.get("summary") or {})
+    if scan_summary:
+        scan_summary["candidates"] = len(candidates)
     plan = search_plan()
+    profile = jd_score.load_profile()
+    themes = [str(theme.get("name") or "")
+              for theme in (profile.get("vocabulary") or {}).get("themes") or []
+              if theme.get("name")]
+    profile_view = {
+        "ready": bool(profile),
+        "themes": themes,
+        "band": str(profile.get("seniority_band") or ""),
+        "target_terms": [str(row.get("term") or "")
+                         for row in (profile.get("want") or {}).get("target_terms") or []
+                         if str(row.get("source") or "") == "user" and row.get("term")],
+    }
     return {
         "ok": True,
         "search": {
@@ -338,6 +359,10 @@ def search_snapshot() -> dict:
             "plan": plan,
             "batch": plan[:SEARCH_RESULT_LIMIT],
             "coverage": last.get("coverage") or {},
+            "scan_summary": scan_summary,
+            "failed": last.get("failed") or [],
+            "rejection_counts": last.get("rejection_counts") or {},
+            "profile": profile_view,
             "funnel": funnel[-120:],
             "held": held if isinstance(held, list) else [],
             "proposals": company_policy.proposals(),
@@ -347,24 +372,41 @@ def search_snapshot() -> dict:
     }
 
 
-def start_search() -> dict:
-    """Open a supervised run if needed, then scan every approved board in the background."""
+def start_search(keys=None) -> dict:
+    """Open a supervised run if needed, then scan every approved board in the background.
+
+    `keys` retries only the boards that failed in the last run; anything else is a full scan.
+    """
     with _SEARCH_LOCK:
         if _SEARCH_JOB["status"] == "running":
             return {"ok": False, "error": "A search is already running."}
+    plan = search_plan()
+    retry_keys = None
+    if keys is not None:
+        wanted = [str(key).strip() for key in keys if str(key).strip()]
+        if not wanted:
+            return {"ok": False, "error": "empty board list", "_status": 400}
+        known = {row["key"] for row in plan}
+        if any(key not in known for key in wanted):
+            return {"ok": False, "error": "unknown board", "_status": 400}
+        health = (state_value("last_search") or {}).get("board_health") or {}
+        if any(health.get(key) != "unreachable" for key in wanted):
+            return {"ok": False, "error": "board is not currently failed", "_status": 400}
+        retry_keys = wanted
     brief = boot().get("brief", {})
     if brief.get("mode") != "running":
         opened = set_mode("running")
         if not opened.get("ok"):
             return opened
     focus = search_focus()
-    plan = search_plan()
     if not plan:
         return {"ok": False, "error": "No approved companies are available to scan."}
     last = state_value("last_search")
     last = last if isinstance(last, dict) else {}
     resume_from = []
-    if (str(last.get("status") or "") in {"running", "interrupted"}
+    if retry_keys is not None:
+        resume_from = retry_keys
+    elif (str(last.get("status") or "") in {"running", "interrupted"}
             and last.get("scan_version") == SEARCH_SCAN_VERSION):
         resume_from = [str(value) for value in last.get("resume_from") or [] if str(value)]
     baseline = discovery.needs_baseline()
@@ -395,10 +437,14 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
     """Scanner-only full scan; all data writes go through the discovery helper."""
     max_days = 30 if baseline else 7
     plan = fresh_scan.approved_companies()
+    # Board health survives a retry run: read it before the run overwrites last_search.
+    previous_health = (state_value("last_search") or {}).get("board_health") or {}
+    previous_health = previous_health if isinstance(previous_health, dict) else {}
     completed: list[dict] = []
     candidates: list[dict] = []
     held: list[dict] = []
     funnel: list[dict] = []
+    rejection_totals: dict[str, int] = {}
     recorded_ok = True
 
     def progress(done: int, total: int, remaining: list[str], entry: dict) -> None:
@@ -412,9 +458,23 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
             recorded_ok = False
             raise RuntimeError(record.get("state_output") or "discovery record failed")
         completed.append(entry)
-        candidates.extend(record.get("candidates") or [])
-        held.extend(record.get("held") or [])
+        scored = {str(row.get("key") or ""): row for row in entry.get("scored") or []}
+
+        def merge(rows):
+            out = []
+            for row in rows or []:
+                extra = scored.get(str(row.get("key") or ""))
+                if extra:
+                    row = {**row, **{field: extra[field] for field in SCORED_FIELDS
+                                     if field in extra}}
+                out.append(row)
+            return out
+
+        candidates.extend(merge(record.get("candidates")))
+        held.extend(merge(record.get("held")))
         funnel.extend(record.get("funnel") or [])
+        for reason, count in (entry.get("rejection_counts") or {}).items():
+            rejection_totals[str(reason)] = rejection_totals.get(str(reason), 0) + int(count or 0)
         scanned = [row.get("company") or row.get("key")
                    for row in completed if row.get("status") == "ok"]
         status = "running" if remaining else "done"
@@ -433,13 +493,13 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
             "baseline": baseline, "resume_from": remaining, "done": done, "total": total,
             "scan_version": SEARCH_SCAN_VERSION, "scanned": scanned,
             "candidate_count": len(candidates), "candidates": candidates[-SEARCH_RESULT_LIMIT:],
-            "held": held, "funnel": funnel[-120:],
+            "held": held, "funnel": funnel[-120:], "rejection_counts": rejection_totals,
         }})
         if not saved.get("ok"):
             raise RuntimeError(saved.get("output") or "checkpoint progress save failed")
 
     try:
-        report = fresh_scan.scan_all(focus, max_days, baseline, resume_from, progress=progress)
+        report = jd_scan.scan_all(focus, max_days, baseline, resume_from, progress=progress)
         if not recorded_ok:
             raise RuntimeError("discovery record failed")
         scanned = [row.get("company") or row.get("key")
@@ -447,6 +507,22 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
         unreachable = [row.get("company") or row.get("key")
                        for row in report.get("companies") or []
                        if row.get("status") in {"no_adapter", "unreachable"}]
+        health = {str(row.get("key") or ""): str(row.get("status") or "")
+                  for row in report.get("companies") or []}
+        health = {**previous_health, **health}
+        names = {str(row.get("key") or ""): str(row.get("name") or row.get("key") or "")
+                 for row in plan}
+        failed = [{"key": key, "company": names.get(key, key)}
+                  for key, status in health.items() if status == "unreachable"]
+        coverage = report.get("coverage") or {}
+        summary = dict(report.get("summary") or {})
+        summary.update({
+            "read": sum(1 for status in health.values() if status == "ok"),
+            "total": len(plan),
+            "no_adapter": sum(1 for status in health.values() if status == "no_adapter"),
+            "failed": sum(1 for status in health.values() if status == "unreachable"),
+            "candidates": len(candidates),
+        })
         stages = job_stages()
         for candidate in candidates:
             key = str(candidate.get("key") or "")
@@ -463,9 +539,12 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
             "run_id": run_id, "focus": focus, "baseline": baseline, "scanned": scanned,
             "candidate_count": len(candidates), "unreachable": unreachable,
             "errors": [] if recorded_ok else ["record failed"],
-            "resume_from": [], "coverage": report.get("coverage") or {},
+            "resume_from": [], "coverage": coverage,
             "candidates": candidates[:SEARCH_RESULT_LIMIT], "funnel": funnel[-120:],
             "held": held, "scan_version": SEARCH_SCAN_VERSION,
+            "summary": summary, "failed": failed,
+            "failed_keys": [row["key"] for row in failed],
+            "board_health": health, "rejection_counts": rejection_totals,
         }, "job_stages": stages})
         with _SEARCH_LOCK:
             _SEARCH_JOB.update({
@@ -476,7 +555,8 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
                              + (" · baseline" if baseline else "")),
                  "error": saved.get("output", "")[:400] if not saved["ok"] else "",
                 "scanned": scanned, "remaining": [], "candidates": candidates,
-                "held": held, "funnel": funnel[-120:],
+                "held": held, "funnel": funnel[-120:], "summary": summary,
+                "failed": failed,
             })
     except Exception as error:  # keep the checkpoint resumable
         save_state({"last_search": {"at": _now(), "status": "interrupted", "run_id": run_id,
@@ -1487,7 +1567,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            # A tab closed mid-poll is normal; do not print a traceback for it.
+            return
 
     def _json(self, payload: dict, status: int = 200):
         self._send(status, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
@@ -1567,7 +1651,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/focus":
             self._json(set_focus(str(payload.get("focus", ""))))
         elif path == "/api/search/start":
-            self._json(start_search())
+            result = start_search(payload.get("keys"))
+            status = int(result.pop("_status", 200))
+            self._json(result, status)
         elif path == "/api/batch/start":
             self._json(start_batch())
         elif path == "/api/batch/stop":

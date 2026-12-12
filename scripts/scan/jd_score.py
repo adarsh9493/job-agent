@@ -335,6 +335,13 @@ def score_text(title: str, jd: str, profile: dict, scoring: dict) -> dict:
 
     score = int(round(max(0.0, min(100.0, base - penalty))))
     gaps = [term for term in req_terms if not covered(term)][:5]
+    matched_terms = {term for term, _weight in matched}
+    theme_names = []
+    for theme in (profile.get("vocabulary") or {}).get("themes") or []:
+        terms = [normalise(row.get("term"), alias_map)
+                 for group in ("core", "supporting") for row in theme.get(group) or []]
+        if any(term in matched_terms for term in terms if term):
+            theme_names.append(str(theme.get("name") or ""))
     return {
         "score": score,
         "alignment": round(alignment, 1),
@@ -343,6 +350,7 @@ def score_text(title: str, jd: str, profile: dict, scoring: dict) -> dict:
         "gaps": gaps,
         "evidence": evidence_sentences(jd, matched),
         "penalties": penalties,
+        "themes": [name for name in theme_names if name],
         "limited_evidence": overlap is None,
     }
 

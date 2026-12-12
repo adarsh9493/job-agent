@@ -905,6 +905,35 @@ class DashboardMetricsTests(unittest.TestCase):
 MAIL_SINCE = (date.today() - timedelta(days=5)).isoformat()
 
 
+class FailedBoardRetryTests(unittest.TestCase):
+    """Part D4: POST /api/search/start with keys retries only boards that failed."""
+
+    def _start(self, keys, health):
+        with patch.object(ui_server, "search_plan",
+                          return_value=[{"key": "waymo", "company": "Waymo"}]), \
+             patch.object(ui_server, "state_value",
+                          return_value={"board_health": health}):
+            return ui_server.start_search(keys)
+
+    def test_empty_keys_are_rejected(self):
+        self.assertEqual(self._start(["", "  "], {})["error"], "empty board list")
+
+    def test_unknown_key_is_rejected(self):
+        self.assertEqual(self._start(["nope"], {"nope": "unreachable"})["error"],
+                         "unknown board")
+
+    def test_key_that_did_not_fail_is_rejected(self):
+        self.assertEqual(self._start(["waymo"], {"waymo": "ok"})["error"],
+                         "board is not currently failed")
+
+    def test_failed_key_passes_validation(self):
+        with patch.object(ui_server, "boot", return_value={"brief": {"mode": "stopped"}}), \
+             patch.object(ui_server, "set_mode", return_value={"ok": False, "error": "stop here"}):
+            result = self._start(["waymo"], {"waymo": "unreachable"})
+        self.assertEqual(result["error"], "stop here")
+
+
+
 class ScanFunnelCountTests(unittest.TestCase):
     """Part A2: rejection counts are true totals even though the sample is capped."""
 
@@ -1402,7 +1431,7 @@ class UiTests(unittest.TestCase):
 
         with patch.object(ui_server.fresh_scan, "approved_companies",
                           return_value=[{"key": "aurora", "name": "Aurora"}]), \
-             patch.object(ui_server.fresh_scan, "scan_all",
+             patch.object(ui_server.jd_scan, "scan_all",
                           side_effect=fake_scan_all) as scan_all, \
              patch.object(ui_server, "runtime_payload", return_value=recorded), \
              patch.object(ui_server, "save_state", side_effect=lambda payload: (
@@ -1504,13 +1533,15 @@ class UiTests(unittest.TestCase):
         for token in (
             'id="modeDot"', 'id="modeText"', 'id="modeButton"',
             'id="agentCount"', 'id="manualCount"', 'id="appliedList"',
-            'id="scanFocus"', 'id="jobsCount"', 'data-view="search"',
+            'id="scanningFor"', 'id="scanSummary"', 'id="themeChips"',
+            'id="jobsCount"', 'data-view="search"',
             'id="view-search"', 'id="scanNow"', 'id="scanStatus"',
             'id="candidates"',
         ):
             self.assertIn(token, html)
         for removed in ('id="statusBars"', 'id="modelValue"', 'id="interviewList"',
-                        'id="stageFilter"', 'id="dashSearch"', 'id="dashSort"'):
+                        'id="stageFilter"', 'id="dashSearch"', 'id="dashSort"',
+                        'id="scanFocus"'):
             self.assertNotIn(removed, html)
 
     def test_candidate_rows_have_the_requested_actions_and_explicit_skip(self):

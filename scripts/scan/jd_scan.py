@@ -1,0 +1,167 @@
+#!/usr/bin/env python
+"""JD-driven board scan (Part C pipeline wired for the UI).
+
+Fetches every approved board with the existing scanners, runs the C1 gates and JD scoring,
+and returns entries shaped for `discovery.record-scan` (counts, rejection_counts, candidates).
+Nothing here writes state; the server's progress callback does that through the data helper.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+for helper in ("scripts/runtime", "scripts/scan"):
+    path = str(ROOT / helper)
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+import discovery  # noqa: E402
+import fresh_scan  # noqa: E402
+import jd_score  # noqa: E402
+
+REJECT_SAMPLE_LIMIT = 40
+
+
+def load_config() -> dict:
+    path = ROOT / "config" / "search-profile.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _scored_view(record: dict) -> dict:
+    return {key: record.get(key) for key in
+            ("tier", "score", "alignment", "overlap", "matched", "gaps", "evidence",
+             "jd_status", "provisional", "limited_evidence", "penalties")}
+
+
+def scan_board(row: dict, profile: dict, config: dict, provider: jd_score.JdProvider,
+               skip_keys: set[str], max_days: int, baseline: bool) -> dict:
+    key = str(row.get("key") or "")
+    company = str(row.get("name") or key)
+    entry = {"key": key, "company": company, "status": "no_adapter", "adapter": None,
+             "counts": {"found": 0}, "found": 0, "title_pass": 0, "fresh": 0,
+             "candidates": [], "ambiguous": [], "rejected": [], "rejection_counts": {},
+             "scored": [], "blocked": bool(row.get("blocked"))}
+    specs = fresh_scan.BOARDS.get(key, []) + fresh_scan.BOARD_FIXES.get(key, [])
+    if not specs:
+        entry["rejection_counts"]["no-adapter"] = 1
+        return entry
+
+    jobs = None
+    used = None
+    for spec in specs:
+        jobs = fresh_scan.fetch_board(spec)
+        if jobs is not None:
+            used = spec
+            break
+    if jobs is None:
+        entry["status"] = "unreachable"
+        entry["rejection_counts"]["board-unreachable"] = 1
+        return entry
+
+    entry["status"] = "ok"
+    entry["adapter"] = {"type": used["type"], "token": used.get("token"),
+                        "host": used.get("host"), "base": used.get("base")}
+    entry["found"] = len(jobs)
+    entry["counts"]["found"] = len(jobs)
+
+    def reject(reason: str, posting: dict) -> None:
+        counts = entry["rejection_counts"]
+        counts[reason] = int(counts.get(reason) or 0) + 1
+        if len(entry["rejected"]) < REJECT_SAMPLE_LIMIT:
+            entry["rejected"].append({"reason": reason,
+                                      "title": posting.get("title", ""),
+                                      "url": posting.get("url", "")})
+
+    for raw in jobs:
+        posting = fresh_scan.normalize_posting(raw, company, key, str(used["type"]))
+        title = str(posting.get("title") or "")
+        location = str(posting.get("location") or "")
+        # Statistics independent of the gate order: how many postings even have a
+        # test/validation title, and how many of those are inside the window.
+        title_ok = jd_score.title_gate(title, profile) == ""
+        age_ok, _reason = jd_score.age_ok(posting.get("posted", ""), max_days)
+        if title_ok:
+            entry["title_pass"] += 1
+            if age_ok and jd_score.us_location(location):
+                entry["fresh"] += 1
+
+        result = jd_score.evaluate(posting, profile, config, provider, skip_keys)
+        if result["status"] != "candidate":
+            reject(str(result.get("reason") or "unknown"), posting)
+            continue
+        job_key = discovery._job_key(key, str(posting.get("job_id") or ""),
+                                     str(posting.get("url") or ""))
+        result["key"] = job_key or result["key"]
+        label, _rank = fresh_scan.freshness_label(posting.get("posted", ""), max_days,
+                                                  baseline)
+        posting = {**posting, "key": result["key"], "title_bucket": "in", "freshness": label,
+                   "company_key": key}
+        entry["candidates"].append(posting)
+        entry["scored"].append(result)
+    entry["counts"]["title"] = entry["title_pass"]
+    return entry
+
+
+def scan_all(focus: str = "", max_days: int = 7, baseline: bool = False,
+             resume_from: list[str] | None = None, progress=None) -> dict:
+    del focus  # the profile drives the scan now; kept for the caller's signature
+    profile = jd_score.load_profile()
+    config = load_config()
+    scan_cfg = config.get("scan") or {}
+    provider = jd_score.JdProvider(int(scan_cfg.get("min_jd_chars", 400)),
+                                   int(scan_cfg.get("jd_fetch_cap", 60)))
+    try:
+        skipped = discovery._state_value("skipped_candidates", {})
+    except Exception:
+        skipped = {}
+    skip_keys = set(skipped) if isinstance(skipped, dict) else set()
+
+    companies = fresh_scan.approved_companies()
+    resume = set(resume_from or [])
+    selected = [row for row in companies if not resume or row["key"] in resume] if resume else companies
+    pending = {row["key"] for row in selected}
+    entries: dict[str, dict] = {}
+
+    with ThreadPoolExecutor(max_workers=fresh_scan.MAX_WORKERS) as pool:
+        futures = {pool.submit(scan_board, row, profile, config, provider, skip_keys,
+                               max_days, baseline): row for row in selected}
+        for future in as_completed(futures):
+            row = futures[future]
+            try:
+                entry = future.result()
+            except Exception as error:  # one broken board must not abort the scan
+                entry = {"key": row["key"], "company": row["name"], "status": "unreachable",
+                         "adapter": None, "counts": {"found": 0}, "found": 0,
+                         "title_pass": 0, "fresh": 0, "candidates": [], "ambiguous": [],
+                         "rejected": [], "rejection_counts": {"scan-error": 1},
+                         "scored": [], "blocked": False, "error": str(error)[:300]}
+            entry["index"] = row.get("index", 999)
+            entries[entry["key"]] = entry
+            pending.discard(entry["key"])
+            if progress is not None:
+                progress(len(entries), len(selected), sorted(pending), entry)
+
+    ordered = [entries[row["key"]] for row in companies if row["key"] in entries]
+    summary = {
+        "postings": sum(int(entry.get("found") or 0) for entry in ordered),
+        "title_pass": sum(int(entry.get("title_pass") or 0) for entry in ordered),
+        "fresh": sum(int(entry.get("fresh") or 0) for entry in ordered),
+        "scored": provider.counts["fetched"] + provider.counts["cached"]
+        + provider.counts["listing"] + provider.counts["unavailable"],
+        "fetched": provider.counts["fetched"],
+        "cached": provider.counts["cached"],
+        "unavailable": provider.counts["unavailable"],
+        "pipeline_candidates": sum(len(entry.get("candidates") or []) for entry in ordered),
+    }
+    return {"mode": "all", "baseline": baseline, "max_days": max_days,
+            "companies": ordered,
+            "coverage": fresh_scan.coverage_report(companies, ordered),
+            "summary": summary}

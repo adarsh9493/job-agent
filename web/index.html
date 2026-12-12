@@ -55,6 +55,8 @@
   .dot{width:9px;height:9px;border-radius:50%;background:#98a2b3;display:inline-block}
   .dot.on{background:var(--good)}
   .mode-text{min-width:58px;color:var(--muted)}
+  .run-label{font-size:11px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+  .run-hint{font-size:11px;color:var(--muted);line-height:1.35;margin:2px 0 6px}
   main{flex:1;min-width:0;max-width:1180px;margin:0 auto;padding:34px 40px}
   .view[hidden]{display:none}
   .page-heading{margin:0 0 20px}
@@ -167,6 +169,7 @@
     <button type="button" data-view="dashboard">Dashboard</button>
   </nav>
   <div class="run">
+    <div class="run-label">Session (Start/Stop)</div>
     <div class="run-row">
       <span id="modeDot" class="dot" aria-hidden="true"></span>
       <span id="modeText" class="mode-text">Loading…</span>
@@ -175,6 +178,7 @@
       <button id="modeButton" class="btn" type="button">Start</button>
       <button id="refresh" class="btn" type="button">Refresh</button>
     </div>
+    <div class="run-hint">Scan now starts it automatically; Stop ends it.</div>
     <div class="sidebar-foot">127.0.0.1 only · no credentials stored</div>
   </div>
 </aside>
@@ -187,19 +191,16 @@
       <p>Scan approved company boards and review roles that match your focus.</p>
     </header>
     <div class="row">
-      <label for="scanFocus">Keyword focus</label>
-      <select id="scanFocus">
-        <option value="all">All keyword focuses</option>
-        <option value="adas" selected>ADAS validation and test</option>
-        <option value="autonomy">Autonomous vehicle validation</option>
-        <option value="hil">HIL / SIL / simulation validation</option>
-        <option value="integration">Software integration and validation</option>
-        <option value="automation">Test automation</option>
-        <option value="second_tier">Second-tier (QA / simulation / test infrastructure)</option>
-      </select>
       <button id="scanNow" class="btn primary" type="button">Scan now</button>
       <span id="scanStatus" class="muted">No scan has run yet.</span>
     </div>
+    <p id="scanningFor" class="muted"></p>
+    <details id="scanAdvanced">
+      <summary>Advanced: narrow results by theme</summary>
+      <div id="themeChips" class="actions"></div>
+      <div id="profileFallback" class="muted" hidden></div>
+    </details>
+    <p id="scanSummary" class="muted" hidden></p>
     <div id="scanNotice" class="notice" hidden></div>
 
     <section class="card">
@@ -346,15 +347,6 @@ $("modeButton").onclick = async () => {
   await refresh();
 };
 $("refresh").onclick = () => refresh();
-$("scanFocus").onchange = async (event) => {
-  const focus = event.target.value;
-  try{
-    const result = await post("/api/focus", {focus});
-    toast(result.ok ? `Focus: ${FOCUS_LABELS[focus] || focus}`
-      : `Focus failed: ${display(result.error, "unknown error")}`, !result.ok);
-  }catch(error){ toast(error.message, true); }
-  await refresh();
-};
 $("scanNow").onclick = async () => {
   const node = $("scanNow");
   node.disabled = true;
@@ -399,29 +391,137 @@ function renderBatch(batch){
   }
 }
 
+function themeFilter(candidate){
+  const boxes = [...document.querySelectorAll("#themeChips input[type=checkbox]")];
+  if(!boxes.length) return true;
+  const checked = boxes.filter(box => box.checked).map(box => box.value);
+  const themes = candidate.themes || [];
+  if(!themes.length) return true;
+  return themes.some(name => checked.includes(name));
+}
+
+let themeSignature = "";
+function renderScanningFor(profile){
+  const ready = profile && profile.ready;
+  const themes = (profile && profile.themes) || [];
+  const signature = `${ready}|${themes.join("|")}|${(profile || {}).band || ""}`;
+  $("scanningFor").textContent = ready
+    ? `Scanning for: ${themes.join(" \u00b7 ")} \u00b7 ${profile.band}`
+    : "Build your career profile first: python scripts/profile/build_career_profile.py";
+  if(signature === themeSignature) return;
+  themeSignature = signature;
+  const chips = $("themeChips");
+  clear(chips);
+  const fallback = $("profileFallback");
+  clear(fallback);
+  fallback.hidden = true;
+  if(ready){
+    themes.forEach(name => {
+      const label = el("label", "badge");
+      const box = el("input");
+      box.type = "checkbox";
+      box.value = name;
+      box.checked = true;
+      box.onchange = () => renderSearch(latest.search || {});
+      label.appendChild(box);
+      label.appendChild(document.createTextNode(` ${name}`));
+      chips.appendChild(label);
+    });
+    if(!themes.length) chips.appendChild(el("span", "muted", "No themes in the profile."));
+  } else {
+    fallback.hidden = false;
+    fallback.textContent = "Keyword focus (fallback until the profile exists): ";
+    const select = el("select");
+    select.id = "scanFocus";
+    [["all", "All keyword focuses"], ["adas", "ADAS validation and test"],
+     ["autonomy", "Autonomous vehicle validation"], ["hil", "HIL / SIL / simulation validation"],
+     ["integration", "Software integration and validation"], ["automation", "Test automation"],
+     ["second_tier", "Second-tier (QA / simulation / test infrastructure)"]]
+      .forEach(([value, text]) => {
+        const option = el("option", "", text);
+        option.value = value;
+        select.appendChild(option);
+      });
+    select.value = (latest.search || {}).focus || "adas";
+    select.onchange = async (event) => {
+      try{ await post("/api/focus", {focus: event.target.value}); await refresh(); }
+      catch(error){ toast(error.message, true); }
+    };
+    fallback.appendChild(select);
+  }
+}
+
+function renderScanChrome(search, job, last){
+  renderScanningFor(search.profile || {});
+  const summary = search.scan_summary || {};
+  const summaryNode = $("scanSummary");
+  if(summary.read !== undefined && summary.read !== null){
+    summaryNode.hidden = false;
+    summaryNode.textContent =
+      `${display(summary.read, 0)}/${display(summary.total, 0)} boards read \u00b7 `
+      + `${display(summary.no_adapter, 0)} no adapter \u00b7 ${display(summary.failed, 0)} failed \u00b7 `
+      + `${display(summary.postings, 0)} postings \u00b7 ${display(summary.title_pass, 0)} passed title \u00b7 `
+      + `${display(summary.fresh, 0)} within 7 days \u00b7 ${display(summary.scored, 0)} JDs scored `
+      + `(${display(summary.fetched, 0)} fetched, ${display(summary.cached, 0)} cached, `
+      + `${display(summary.unavailable, 0)} unavailable) \u00b7 ${display(summary.candidates, 0)} candidates`;
+  } else {
+    summaryNode.hidden = true;
+    summaryNode.textContent = "";
+  }
+  const notice = $("scanNotice");
+  clear(notice);
+  let warn = false;
+  const lines = [];
+  if(job.error && job.status === "error"){ lines.push(job.error); warn = true; }
+  else if(search.baseline){ lines.push("First scan uses a one-time 30-day baseline."); }
+  const noAdapter = Number(summary.no_adapter || 0);
+  if(noAdapter > 0){
+    lines.push(`${noAdapter} boards have no adapter (cannot be scanned)`);
+  }
+  lines.forEach(text => notice.appendChild(el("div", "", text)));
+  const failed = search.failed || [];
+  if(failed.length){
+    warn = true;
+    const line = el("div", "");
+    line.appendChild(document.createTextNode(`${failed.length} boards failed to fetch `));
+    const retry = button("Retry failed boards", "small", async () => {
+      retry.disabled = true;
+      try{
+        const response = await post("/api/search/start", {keys: failed.map(row => row.key)});
+        toast(response.ok ? `Retrying ${failed.length} board(s)` : `Retry failed: ${display(response.error, "unknown error")}`, !response.ok);
+        await refresh();
+      }catch(error){ toast(error.message, true); }
+    });
+    line.appendChild(retry);
+    notice.appendChild(line);
+  }
+  notice.hidden = lines.length === 0 && failed.length === 0;
+  notice.className = `notice${warn ? " warn" : ""}`;
+}
+
 function renderSearch(search){
+  latest.search = search;
   const job = search.job || {};
   const last = search.last_run || {};
-  const candidates = search.candidates || [];
-  $("scanFocus").value = search.focus || "ivi";
+  const candidates = (search.candidates || []).filter(themeFilter);
   $("scanNow").disabled = job.status === "running";
   $("scanStatus").textContent = (job.status === "running" || job.status === "interrupted")
     ? job.progress
     : (last.at ? `Last scan ${dateText(last.at)} · ${display(last.candidate_count, 0)} candidates`
                : job.progress || "No scan has run yet.");
-  const notice = $("scanNotice");
-  let message = "", warn = false;
-  if(job.error && job.status === "error"){ message = job.error; warn = true; }
-  else if(search.baseline){ message = "First scan uses a one-time 30-day baseline."; }
-  else if((last.unreachable || []).length){ message = `Unscanned boards: ${last.unreachable.join(", ")}.`; warn = true; }
-  notice.hidden = !message;
-  notice.className = `notice${warn ? " warn" : ""}`;
-  notice.textContent = message;
+  renderScanChrome(search, job, last);
 
   const list = $("candidates");
   clear(list);
   $("candidateCount").textContent = String(candidates.length);
-  if(!candidates.length){ list.appendChild(el("div", "muted", "No candidates in the last scan.")); }
+  if(!candidates.length){
+    const counts = search.rejection_counts || {};
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 3);
+    const reasons = top.map(([reason, count]) => `${reason.replace(/_/g, " ")} (${count})`).join(", ");
+    list.appendChild(el("div", "muted",
+      reasons ? `No candidates in the last scan. Top reasons: ${reasons}`
+              : "No candidates in the last scan."));
+  }
   else candidates.forEach(candidate => {
     const item = el("div", "item");
     const body = el("div", "stack");
@@ -562,17 +662,27 @@ function renderScanDetails(search){
     + `${display(coverage.no_adapter, 0)} without adapter · ${display(coverage.unreachable, 0)} unreachable`));
   const table = el("table");
   const head = el("tr");
-  ["Company","Found","Title","Fresh","Eligible","Not dup","JD pass","Rejections"].forEach(label => {
+  ["Company","Found","Title","JD pass","Rejections"].forEach(label => {
     head.appendChild(el("th", "", label));
   });
   table.appendChild(head);
+  const totals = {found: 0, title: 0, jd_pass: 0};
   (search.funnel || []).forEach(row => {
     const tr = el("tr");
-    [row.company, row.found, row.title, row.fresh, row.eligible, row.not_duplicate, row.jd_pass,
-      Object.entries(row.rejections || {}).map(([key,value]) => `${key}:${value}`).join(", ") || "—"
+    totals.found += Number(row.found || 0) || 0;
+    totals.title += Number(row.title || 0) || 0;
+    totals.jd_pass += Number(row.jd_pass || 0) || 0;
+    [row.company, row.found, row.title, row.jd_pass,
+      Object.entries(row.rejections || {}).map(([key,value]) => `${key}:${value}`).join(", ") || "-"
     ].forEach(value => tr.appendChild(el("td", "", display(value, "0"))));
     table.appendChild(tr);
   });
+  if((search.funnel || []).length){
+    const tr = el("tr");
+    ["Totals", totals.found, totals.title, totals.jd_pass, ""]
+      .forEach(value => tr.appendChild(el("td", "", display(value, "0"))));
+    table.appendChild(tr);
+  }
   body.appendChild(table);
 
   const held = search.held || [];
@@ -844,6 +954,7 @@ async function loadFocusOptions(){
   try{
     const profile = await api("/api/search/profile");
     const select = $("scanFocus");
+    if(!select) return;
     clear(select);
     (profile.options || []).forEach(row => {
       const option = el("option", "", row.label || row.key);

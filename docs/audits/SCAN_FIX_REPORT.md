@@ -37,6 +37,65 @@ Findings from the replay:
 
 No scan has been run against the new pipeline beyond these replays, and no UI file changed.
 
+## Part D - Search page (scan side)
+
+Files: `scripts/ui/server.py`, `web/index.html`, new `scripts/scan/jd_scan.py`,
+`scripts/scan/jd_score.py` (themes field), `tests/test_workflow_contract.py`.
+
+- **D1** the keyword-focus dropdown is gone. One line reads
+  `Scanning for: ADAS/AV validation · HIL/SIL · test automation · validation-led integration · senior engineer`,
+  with a collapsed `Advanced: narrow results by theme` section holding one checked chip per profile
+  theme. With no career profile the page prints the build command and falls back to the old focus
+  select (the only place `/api/focus` is still used).
+- **D2** `Scan now` still scans every approved board.
+- **D3** the summary line is rendered verbatim from `last_search.summary`.
+- **D4** the banner is two lines (no adapter / failed to fetch) plus `Retry failed boards`, which
+  posts `{"keys": [...]}` to `/api/search/start`. Validation is server-side: empty -> 400
+  `empty board list`, unknown -> 400 `unknown board`, not currently failed -> 400
+  `board is not currently failed` (all three verified live).
+- **D5** the sidebar group is labelled `Session (Start/Stop)` with the subtitle
+  `Scan now starts it automatically; Stop ends it.` Behaviour unchanged.
+- **D6** zero candidates prints `No candidates in the last scan. Top reasons: ...` from
+  `rejection_counts`.
+- **D7** Scan details shows Company / Found / Title / JD pass / Rejections with a Totals row.
+
+Old scan path replaced for the UI: `_run_full_scan` now calls `scripts/scan/jd_scan.py`, which
+fetches boards with the existing scanners, applies the C1 gates + JD scoring, and feeds
+`discovery.record-scan` (unchanged) for first-seen, company and one-per-company selection. Scored
+fields (`tier`, `score`, `alignment`, `overlap`, `matched`, `gaps`, `evidence`, `jd_status`,
+`provisional`, `themes`) are merged onto the recorded candidates and held rows.
+`last_search` gains `summary`, `failed`, `failed_keys`, `board_health`, `rejection_counts`.
+
+### UI diff vs Step 0.4 baseline
+
+| Element | Before | After | Class |
+|---|---|---|---|
+| Keyword focus select (`scanFocus`) | present | removed (fallback only, no profile) | removed-intended (D1) |
+| `scanningFor` line | - | new, profile themes + band | new (D1) |
+| `scanAdvanced` details + `themeChips` | - | new, 4 checked chips | new (D1) |
+| `scanSummary` line | - | new, exact D3 template | new (D3) |
+| Banner | one line `Unscanned boards: ...` | two lines + `Retry failed boards` | changed (D4) |
+| `Session (Start/Stop)` label + subtitle | none | new | new (D5) |
+| Scan details columns | Company/Found/Title/Fresh/Eligible/Not dup/JD pass/Rejections | Company/Found/Title/JD pass/Rejections + Totals | changed (D7) |
+| Start/Stop, Refresh, Scan now, nav, Jobs, Dashboard rows | unchanged | unchanged | kept |
+
+Evidence captured live on port 8839: `28/50 boards read · 15 no adapter · 7 failed · 4956 postings ·
+166 passed title · 19 within 7 days · 19 JDs scored (10 fetched, 0 cached, 9 unavailable) · 0 candidates`;
+banner `15 boards have no adapter (cannot be scanned)` then `7 boards failed to fetch [Retry failed boards]`;
+details totals `4956 / 166 / 0`; chips all checked; no console errors.
+
+Two tests were rewritten because their controls were intentionally replaced (named in the commit):
+`test_full_scan_persists_candidates_and_held_roles_without_cursor_batching` now stubs
+`jd_scan.scan_all` (the scan moved behind the JD pipeline), and
+`test_ui_has_live_run_and_applied_jobs_details` expects `scanningFor`/`scanSummary`/`themeChips`
+and asserts `scanFocus` is gone. Four new `FailedBoardRetryTests` cover the D4 validation.
+A `BrokenPipeError`/`ConnectionAbortedError` guard in `_send` keeps closing a tab mid-poll from
+printing a server traceback (regression-gate requirement).
+
+Also fixed while wiring: `jd_scan` sets `counts.title` so the details Totals row shows real title
+counts, and `search_snapshot` filters funnel rows to the current `run_id` so totals are not summed
+across old runs.
+
 <!-- replay:start -->
 ## Part C replay - old vs JD-driven scan (12/12/2026 capture)
 
