@@ -20,7 +20,7 @@ import imaplib
 import os
 import re
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from email.header import decode_header, make_header
 from pathlib import Path
 

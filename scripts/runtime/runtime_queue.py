@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import argparse
 
-from _common import QUEUE_MD, STATE_PATH, emit, read_json, write_json
+from _common import QUEUE_MD, STATE_PATH, emit, read_json
 
 QUEUE_LIMIT = 2048
 
