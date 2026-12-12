@@ -31,9 +31,10 @@ if str(HERE) not in sys.path:
 
 import gen  # noqa: E402
 import match_score  # noqa: E402
+from paths import DATA  # noqa: E402
 
-CONTENT_PATH = ROOT / "data" / "profile" / "tailoring-content.json"
-CURRENT = ROOT / "data" / "applications" / "current"
+CONTENT_PATH = DATA / "profile" / "tailoring-content.json"
+CURRENT = DATA / "applications" / "current"
 BUILD_ALL = HERE / "build_all.py"
 
 GENERIC_SUMMARY = (

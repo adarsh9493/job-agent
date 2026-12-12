@@ -12,8 +12,7 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "data"
+from paths import DATA, ROOT  # noqa: E402  (data root; honours JOB_AGENT_DATA_DIR)
 STATE_PATH = DATA / "state" / "state.json"
 HOT_PATH = DATA / "state" / "hot.json"
 QUEUE_MD = DATA / "state" / "queue.md"

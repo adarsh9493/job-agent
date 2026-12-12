@@ -33,11 +33,13 @@ import re
 import sys
 from datetime import date, datetime, timedelta
 
-PROJ = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-TRACKER = os.path.join(PROJ, "data", "tracker", "applications.xlsx")
-COMPANIES = os.path.join(PROJ, "data", "profile", "companies.md")
-COMPANIES_JSON = os.path.join(PROJ, "data", "profile", "companies.json")
-STATE = os.path.join(PROJ, "data", "state", "state.json")
+from paths import DATA, ROOT
+
+PROJ = str(ROOT)
+TRACKER = str(DATA / "tracker" / "applications.xlsx")
+COMPANIES = str(DATA / "profile" / "companies.md")
+COMPANIES_JSON = str(DATA / "profile" / "companies.json")
+STATE = str(DATA / "state" / "state.json")
 # statuses that represent a real application (used to derive the rotating cursor)
 APPLIED_STATUS = (
     "applied", "application", "interview", "offer", "rejected",

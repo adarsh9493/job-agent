@@ -20,6 +20,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 for _helper in (SCRIPTS / "runtime", SCRIPTS / "scan", SCRIPTS / "tailoring"):
     if str(_helper) not in sys.path:
         sys.path.append(str(_helper))
+from paths import DATA  # noqa: E402
 import company_policy  # noqa: E402
 import discovery  # noqa: E402
 import fetch_jd  # noqa: E402
@@ -54,7 +55,7 @@ def run(*args: str) -> subprocess.CompletedProcess:
 
 
 def last_checkpoint() -> str:
-    path = ROOT / "data" / "state" / "state.json"
+    path = DATA / "state" / "state.json"
     try:
         state = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
@@ -133,7 +134,7 @@ def search_focus() -> str:
 def set_focus(focus: str) -> dict:
     if focus not in SEARCH_FOCI:
         return {"ok": False, "error": "invalid search focus"}
-    state_dir = ROOT / "data" / "state"
+    state_dir = DATA / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
     if not (state_dir / "state.json").exists():
         init = run("scripts/runtime/checkpoint.py", "init")
@@ -169,7 +170,7 @@ def state_value(path: str, default=None):
 
 def save_state(payload: dict) -> dict:
     """Persist a partial checkpoint through the data-owned save helper."""
-    state_dir = ROOT / "data" / "state"
+    state_dir = DATA / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
     handle, name = tempfile.mkstemp(prefix="ui-", suffix=".json", dir=str(state_dir))
     try:
@@ -183,7 +184,7 @@ def save_state(payload: dict) -> dict:
 
 def runtime_payload(script: str, command: str, payload: dict) -> dict:
     """Send a small JSON slice to a data-owned runtime helper."""
-    state_dir = ROOT / "data" / "state"
+    state_dir = DATA / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
     handle, name = tempfile.mkstemp(prefix=f"{command}-", suffix=".json", dir=str(state_dir))
     try:
@@ -628,7 +629,7 @@ def _run_tailoring(folder: str, data: dict) -> None:
             "description": description, "visa_sponsorship": visa, "folder": folder,
         }
         handle, name = tempfile.mkstemp(prefix="tailor-", suffix=".json",
-                                         dir=str(ROOT / "data" / "state"))
+                                         dir=str(DATA / "state"))
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as stream:
                 json.dump(job_payload, stream, ensure_ascii=False)
@@ -691,7 +692,7 @@ def _ensure_running() -> dict:
 
 def _ui_log(event: str, **fields) -> None:
     try:
-        path = ROOT / "data" / "state" / "ui.log"
+        path = DATA / "state" / "ui.log"
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({"at": _now(), "event": event, **fields},
@@ -1086,13 +1087,13 @@ def _set_apply(key: str, patch: dict) -> dict:
 
 
 def _current() -> Path:
-    return ROOT / "data" / "applications" / "current"
+    return DATA / "applications" / "current"
 
 
 def _application_dirs() -> list[Path]:
-    return [ROOT / "data" / "applications" / "current",
-            ROOT / "data" / "applications" / "history",
-            ROOT / "data" / "applications_old"]
+    return [DATA / "applications" / "current",
+            DATA / "applications" / "history",
+            DATA / "applications_old"]
 
 
 def _already_tailored(key: str, url: str = "") -> bool:
@@ -1210,7 +1211,7 @@ def initial_cursor() -> tuple[str, int]:
 
 def prepare_checkpoint() -> tuple[bool, str]:
     """Follow the documented start contract before a run may be opened."""
-    state_path = ROOT / "data" / "state" / "state.json"
+    state_path = DATA / "state" / "state.json"
     created = False
     if not state_path.exists():
         result = run("scripts/runtime/checkpoint.py", "init")
@@ -1276,7 +1277,7 @@ def set_choice(key: str, choice: str) -> dict:
     choices = apply_choices()
     choices[key] = choice
     payload = {"apply_choices": choices}
-    handle, name = tempfile.mkstemp(prefix="choice-", suffix=".json", dir=str(ROOT / "data" / "state"))
+    handle, name = tempfile.mkstemp(prefix="choice-", suffix=".json", dir=str(DATA / "state"))
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
             json.dump(payload, stream)
@@ -1299,7 +1300,7 @@ def job_file(key: str, filename: str) -> Path | None:
         return None
     if not filename.lower().endswith((".pdf", ".md")):
         return None
-    current = (ROOT / "data" / "applications" / "current").resolve()
+    current = (DATA / "applications" / "current").resolve()
     target = (current / key / filename).resolve()
     if not target.is_relative_to(current) or not target.is_file():
         return None

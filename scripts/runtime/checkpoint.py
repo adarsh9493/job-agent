@@ -13,8 +13,9 @@ from pathlib import Path
 
 import events
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_STATE = REPO_ROOT / "data" / "state" / "state.json"
+from paths import DATA, ROOT as REPO_ROOT  # noqa: E402
+
+DEFAULT_STATE = DATA / "state" / "state.json"
 LOCK_MAX_AGE_HOURS = 12
 SCHEMA_VERSION = 1
 SESSION_COUNTERS = (

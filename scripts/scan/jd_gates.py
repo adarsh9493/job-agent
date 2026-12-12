@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "scripts" / "runtime"
 if str(RUNTIME) not in sys.path:
     sys.path.append(str(RUNTIME))
+from _common import PROFILE_PATH  # noqa: E402
 
 NO_SPONSOR = re.compile(
     r"(no sponsorship|not.*sponsor|unable to sponsor|cannot sponsor|will not sponsor|"
@@ -53,7 +54,7 @@ def salary_floor() -> int:
     try:
         result = subprocess.run(
             [sys.executable, "-c",
-             "import json,pathlib;p=pathlib.Path('data/profile/profile.json');"
+             f"import json,pathlib;p=pathlib.Path({str(PROFILE_PATH)!r});"
              "d=json.loads(p.read_text(encoding='utf-8-sig'));"
              "print(d.get('logistics',{}).get('salary_floor',0))"],
             cwd=ROOT, capture_output=True, text=True, check=False,

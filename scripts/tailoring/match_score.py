@@ -26,6 +26,9 @@ import sys
 
 from pypdf import PdfReader
 
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime"))
+from paths import DATA  # noqa: E402
+
 VOCAB = [
     "simulink", "matlab", "stateflow", "targetlink", "dspace", "control desk", "automation desk",
     "hil", "sil", "mil", "hardware-in-the-loop", "software-in-the-loop", "model-in-the-loop",
@@ -143,7 +146,7 @@ def main(argv: list[str]) -> int:
             print("JD terms not in the resume: " + ", ".join(gaps))
         return 0
 
-    root = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "applications")
+    root = os.path.join(str(DATA), "applications")
     rows = []
     for folder in sorted(glob.glob(os.path.join(root, "*"))):
         if not os.path.isdir(folder):

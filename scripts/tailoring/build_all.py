@@ -18,7 +18,12 @@ import gen  # noqa: E402  (sibling module)
 from file_ops import publish_file  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-APPS = PROJECT_ROOT / "data" / "applications" / "current"
+_RUNTIME = PROJECT_ROOT / "scripts" / "runtime"
+if str(_RUNTIME) not in sys.path:
+    sys.path.append(str(_RUNTIME))
+from paths import DATA  # noqa: E402
+
+APPS = DATA / "applications" / "current"
 
 RENDER = os.path.join(HERE, "render_pdf.py")
 VERIFY = os.path.join(HERE, "verify_pdf.py")

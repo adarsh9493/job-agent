@@ -5,9 +5,10 @@ import os
 import shutil
 import sys
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-CURRENT_DIR = os.path.join(REPO_ROOT, "data", "applications", "current")
-HISTORY_DIR = os.path.join(REPO_ROOT, "data", "applications", "history")
+from paths import DATA
+
+CURRENT_DIR = str(DATA / "applications" / "current")
+HISTORY_DIR = str(DATA / "applications" / "history")
 CONFIRMATION_FILE = "confirmation_screenshot.png"
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic")
 NAME_HINTS = ("confirm", "applied", "submitt", "success", "acknowledg", "receipt")

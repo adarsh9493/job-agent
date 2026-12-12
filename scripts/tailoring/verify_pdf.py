@@ -15,7 +15,12 @@ except ImportError:
     from PyPDF2.errors import PdfReadError
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PROFILE_PATH = PROJECT_ROOT / "data" / "profile" / "profile.json"
+_RUNTIME = PROJECT_ROOT / "scripts" / "runtime"
+if str(_RUNTIME) not in sys.path:
+    sys.path.append(str(_RUNTIME))
+from paths import DATA  # noqa: E402
+
+PROFILE_PATH = DATA / "profile" / "profile.json"
 
 
 def verify_text(text: str, expected_name: str, min_chars: int) -> tuple[bool, list[str]]:

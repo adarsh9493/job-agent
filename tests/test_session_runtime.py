@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 for sub in ("scan", "runtime", "tailoring", "maintenance"):
     sys.path.append(str(ROOT / "scripts" / sub))
 
+import support  # noqa: E402  (isolated data dir before any scripts import)
+
 import boot
 import checkpoint
 import events

@@ -12,13 +12,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import ANY, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 for sub in ("scan", "runtime", "tailoring", "maintenance", "ui"):
     sys.path.append(str(ROOT / "scripts" / sub))
+
+import support  # noqa: E402  (isolated data dir before any scripts import)
 
 import archive
 import answers
@@ -70,7 +72,9 @@ ALLOWED_ROOT_FILES = {
     "AGENTS.md",
     "CHANGELOG.md",
     "LICENSE",
+    "AUDIT_REPORT.md",
     "MORNING_REPORT.md",
+    "PHASE0_REPORT.md",
     "NEEDS_MY_INPUT.md",
     "PREREQUISITES.md",
     "README.md",
@@ -856,13 +860,16 @@ class DashboardMetricsTests(unittest.TestCase):
         self.assertEqual(result["dashboard_metrics"]["excluded_note_rows"], 1)
 
 
+MAIL_SINCE = (date.today() - timedelta(days=5)).isoformat()
+
+
 class MailReadTests(unittest.TestCase):
     """The mailbox reader must stay a one-domain + date-window query (hard rule 2)."""
 
     def test_query_uses_gmail_server_side_search_for_one_domain(self):
-        query = mail_read.build_query("AshbyHQ.com", "2026-11-09")
+        query = mail_read.build_query("AshbyHQ.com", MAIL_SINCE)
         self.assertEqual(query["domain"], "ashbyhq.com")
-        self.assertEqual(query["raw"], "from:(@ashbyhq.com) after:2026/11/09")
+        self.assertEqual(query["raw"], f"from:(@ashbyhq.com) after:{MAIL_SINCE.replace(chr(45), chr(47))}")
         self.assertIn('FROM "@ashbyhq.com"', query["imap"])
 
     def test_query_rejects_wide_or_invalid_windows(self):
@@ -897,7 +904,7 @@ class MailReadTests(unittest.TestCase):
                 return "BYE", []
 
         with patch.object(mail_read, "_connect", return_value=FakeIMAP()):
-            result = mail_read.search("ashbyhq.com", "2026-11-09", 5, "me@example.com", "pw")
+            result = mail_read.search("ashbyhq.com", MAIL_SINCE, 5, "me@example.com", "pw")
 
         self.assertEqual(result["hits"], 2)
         self.assertEqual(result["messages"][0]["subject"], "Thanks")
@@ -1064,6 +1071,7 @@ class UiTests(unittest.TestCase):
             (folder / "ACME_123_CoverLetter.pdf").write_bytes(b"%PDF")
 
             with patch.object(ui_server, "ROOT", root), \
+                 patch.object(ui_server, "DATA", root / "data"), \
                  patch.object(ui_server, "tracker_summary", return_value={"summary": {}}), \
                  patch.object(ui_server, "tailoring_state", return_value={}), \
                  patch.object(ui_server, "apply_job_state", return_value={}), \
@@ -1100,6 +1108,7 @@ class UiTests(unittest.TestCase):
             stages = {f"ACME_{index}": {"stage": "tailored", "folder": f"ACME_{index}"}
                       for index in range(15)}
             with patch.object(ui_server, "ROOT", root), \
+                 patch.object(ui_server, "DATA", root / "data"), \
                  patch.object(ui_server, "tracker_summary", return_value={"summary": tracker}), \
                  patch.object(ui_server, "tailoring_state", return_value={}), \
                  patch.object(ui_server, "apply_job_state", return_value={}), \
@@ -1136,6 +1145,7 @@ class UiTests(unittest.TestCase):
             root = Path(temp_dir)
             (root / "data" / "state").mkdir(parents=True)
             with patch.object(ui_server, "ROOT", root), \
+                 patch.object(ui_server, "DATA", root / "data"), \
                  patch.object(ui_server, "run", side_effect=fake_run):
                 result = ui_server.set_focus("ivi")
                 invalid = ui_server.set_focus("everything")
@@ -1306,6 +1316,7 @@ class UiTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(ui_server, "ROOT", Path(temp_dir)), \
+                 patch.object(ui_server, "DATA", Path(temp_dir) / "data"), \
                  patch.object(ui_server, "run", side_effect=fake_run), \
                  patch.object(ui_server, "boot", return_value={"brief": {}}):
                 result = ui_server.set_mode("running")
@@ -1335,6 +1346,7 @@ class UiTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(ui_server, "ROOT", Path(temp_dir)), \
+                 patch.object(ui_server, "DATA", Path(temp_dir) / "data"), \
                  patch.object(ui_server, "run", side_effect=fake_run), \
                  patch.object(ui_server, "boot", return_value={"brief": {}}):
                 result = ui_server.set_mode("running")
@@ -1594,6 +1606,7 @@ class StageTests(unittest.TestCase):
             root = Path(temp_dir)
             self._folders(root, ("ACME_1", "ACME_2"))
             with patch.object(ui_server, "ROOT", root), \
+                 patch.object(ui_server, "DATA", root / "data"), \
                  patch.object(ui_server, "tracker_summary", return_value={"summary": {}}), \
                  patch.object(ui_server, "apply_job_state", return_value={}), \
                  patch.object(ui_server, "job_stages", return_value=stages):
@@ -1642,6 +1655,7 @@ class StageTests(unittest.TestCase):
             self._folders(root, ("ACME_1",))
             stages = {"ACME_1": {"stage": "applied_agent", "folder": "ACME_1"}}
             with patch.object(ui_server, "ROOT", root), \
+                 patch.object(ui_server, "DATA", root / "data"), \
                  patch.object(ui_server, "tracker_summary", return_value={"summary": {}}), \
                  patch.object(ui_server, "apply_job_state", return_value={}), \
                  patch.object(ui_server, "job_stages", return_value=stages):

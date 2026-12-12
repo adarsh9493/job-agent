@@ -27,6 +27,7 @@ for helper in (ROOT / "scripts" / "runtime", ROOT / "scripts" / "scan",
         sys.path.insert(0, str(helper))
 
 from _common import PROFILE_PATH, emit, read_json  # noqa: E402
+from paths import DATA  # noqa: E402
 import answers as answers_bank  # noqa: E402
 import jd_gates  # noqa: E402
 import mail_read  # noqa: E402
@@ -44,7 +45,7 @@ FIELD_PATTERNS = (
     (re.compile(r"city|location", re.I), "location"),
     (re.compile(r"address", re.I), "address"),
 )
-LOG_PATH = ROOT / "data" / "state" / "apply.log"
+LOG_PATH = DATA / "state" / "apply.log"
 OTP_TIMEOUT = int(os.environ.get("JOB_AGENT_OTP_TIMEOUT", "150"))
 _OPEN = None
 
@@ -1099,7 +1100,7 @@ def run(folder, match=None, dry_run: bool = False) -> dict:
                 "reason": "Playwright is not installed in this Python environment"}
 
     runtime = sync_playwright().start()
-    profile_dir = ROOT / "data" / "state" / "browser-profile"
+    profile_dir = DATA / "state" / "browser-profile"
     profile_dir.mkdir(parents=True, exist_ok=True)
     browser = None
     try:

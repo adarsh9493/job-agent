@@ -12,7 +12,12 @@ from datetime import date
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PROFILE_PATH = PROJECT_ROOT / "data" / "profile" / "profile.json"
+_RUNTIME = PROJECT_ROOT / "scripts" / "runtime"
+if str(_RUNTIME) not in sys.path:
+    sys.path.append(str(_RUNTIME))
+from paths import DATA  # noqa: E402
+
+PROFILE_PATH = DATA / "profile" / "profile.json"
 TEMP = os.path.join(tempfile.gettempdir(), "job-agent")
 
 
@@ -79,8 +84,8 @@ COV_CSS = """
 """
 
 # ---------------------------------------------------------------- shared content (all master-derived)
-BASE_PATH = PROJECT_ROOT / "data" / "profile" / "tailoring-base.json"
-APPS_DIR = PROJECT_ROOT / "data" / "applications"
+BASE_PATH = DATA / "profile" / "tailoring-base.json"
+APPS_DIR = DATA / "applications"
 REQUIRED_BASE = ("PROJECTS", "EXPERIENCE", "EDUCATION")
 
 

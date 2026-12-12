@@ -20,6 +20,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+import support  # noqa: E402  (isolated data dir + browser guard)
+
 try:
     from playwright.sync_api import sync_playwright
     PLAYWRIGHT = True
@@ -75,7 +77,10 @@ def post(port: int, path: str, payload: dict) -> tuple[int, dict]:
         return response.status, json.loads(response.read())
 
 
-@unittest.skipUnless(PLAYWRIGHT, "playwright is not installed")
+@unittest.skipUnless(
+    PLAYWRIGHT and support.BROWSER_TESTS,
+    "browser tests disabled (set JOB_AGENT_ALLOW_BROWSER_TESTS=1 to run them)",
+)
 class PlaywrightUiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
