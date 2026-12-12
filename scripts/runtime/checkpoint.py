@@ -328,6 +328,87 @@ def release_lock(path=None):
     return {"ok": True, "released": True}
 
 
+def _pid_alive(pid) -> bool:
+    """True when the process exists. On Windows the PID must also be a Python process."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            if code.value != 259:  # STILL_ACTIVE
+                return False
+        finally:
+            kernel32.CloseHandle(handle)
+        name = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(name))
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        try:
+            if not kernel32.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size)):
+                return True  # alive, image unknown: assume it is ours
+        finally:
+            kernel32.CloseHandle(handle)
+        return "python" in name.value.lower()
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def reap_stale_lock(state_path=None, path=None) -> dict:
+    """Release a lease whose PID is dead and reset a stale "running" mode to stopped."""
+    path = Path(DEFAULT_STATE.parent / "run.lock" if path is None else path)
+    state_path = Path(DEFAULT_STATE if state_path is None else state_path)
+    if not path.is_file():
+        return {"reaped": False, "reason": "no lock"}
+    pid = None
+    with _locked_file(path) as handle:
+        info = _read_lock(handle)
+        if not info or info.get("released"):
+            return {"reaped": False, "reason": "free"}
+        pid = info.get("pid")
+        if _pid_alive(pid):
+            return {"reaped": False, "reason": "live", "pid": pid}
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        info["released"] = True
+        info["released_at"] = now
+        info["reaped_pid"] = pid
+        info["pid"] = None
+        _write_lock(handle, info)
+    if path.is_file():
+        path.unlink(missing_ok=True)
+
+    mode = ""
+    try:
+        payload = read_state(state_path)
+    except (OSError, ValueError):
+        payload = None
+    if isinstance(payload, dict):
+        mode = str(payload.get("mode") or "")
+        if mode == "running":
+            payload["mode"] = "stopped"
+            payload["last_stop_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+            payload["last_updated"] = payload["last_stop_at"]
+            write_state_atomically(state_path, payload)
+            mode = "stopped"
+    return {"reaped": True, "pid": pid, "mode": mode}
+
+
 def refresh_lock(path=None):
     """Extend a current lease at a durable running-session checkpoint."""
     path = Path(DEFAULT_STATE.parent / "run.lock" if path is None else path)

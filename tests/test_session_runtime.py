@@ -357,5 +357,44 @@ class StateWriteTests(unittest.TestCase):
             self.assertEqual(target.read_text(encoding="utf-8"), "new")
 
 
+class StaleLockTests(unittest.TestCase):
+    def _payload(self):
+        payload = dict(STATE)
+        payload["mode"] = "running"
+        return payload
+
+    def test_dead_pid_lock_is_released_and_mode_resets_to_stopped(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            state = write_state(root / "state.json", self._payload())
+            lock = root / "run.lock"
+            lock.write_text(json.dumps({
+                "pid": 2147483647, "since": "2026-12-01T00:08:21-05:00",
+                "heartbeat_at": "2026-12-02T11:18:43-05:00", "released": False}),
+                encoding="utf-8")
+
+            result = checkpoint.reap_stale_lock(state_path=state, path=lock)
+
+            self.assertTrue(result["reaped"])
+            self.assertFalse(lock.exists())
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["mode"], "stopped")
+            self.assertFalse(checkpoint.lock_status(lock)["held"])
+
+    def test_live_pid_lock_is_respected(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            state = write_state(root / "state.json", self._payload())
+            lock = root / "run.lock"
+            lock.write_text(json.dumps({
+                "pid": os.getpid(), "since": datetime.now().astimezone().isoformat(),
+                "released": False}), encoding="utf-8")
+
+            result = checkpoint.reap_stale_lock(state_path=state, path=lock)
+
+            self.assertFalse(result["reaped"])
+            self.assertTrue(lock.exists())
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["mode"], "running")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,7 @@ for _helper in (SCRIPTS / "runtime", SCRIPTS / "scan", SCRIPTS / "tailoring"):
     if str(_helper) not in sys.path:
         sys.path.append(str(_helper))
 from paths import DATA  # noqa: E402
+import checkpoint  # noqa: E402
 import company_policy  # noqa: E402
 import discovery  # noqa: E402
 import fetch_jd  # noqa: E402
@@ -131,7 +132,26 @@ def configured_model() -> dict:
     return {"model": model, "source": source, "valid": valid}
 
 
+_REAP_AT = [0.0]
+
+
+def _reap_stale_lock() -> dict:
+    """Release a lease whose PID is dead; at most once every five seconds."""
+    now = time.monotonic()
+    if now - _REAP_AT[0] < 5:
+        return {"reaped": False, "reason": "checked recently"}
+    _REAP_AT[0] = now
+    try:
+        result = checkpoint.reap_stale_lock()
+    except Exception as error:  # never let lock housekeeping break a request
+        return {"reaped": False, "error": str(error)}
+    if result.get("reaped"):
+        _ui_log("stale_lock_reaped", pid=result.get("pid"), mode=result.get("mode"))
+    return result
+
+
 def boot() -> dict:
+    _reap_stale_lock()
     result = run("scripts/runtime/boot.py")
     if result.returncode != 0:
         return {"ok": False, "error": result.stderr.strip() or "boot failed"}
@@ -1389,6 +1409,7 @@ def metrics_payload() -> dict:
 
 def live_payload() -> dict:
     """Small polling payload so cards and dashboard counts update automatically."""
+    _reap_stale_lock()
     summary = tracker_summary().get("summary") or {}
     return {"ok": True, "jobs": jobs(),
             "metrics": metrics_payload().get("metrics") or {},
