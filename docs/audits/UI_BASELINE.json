@@ -1,0 +1,67 @@
+{
+  "generated_at": "2026-12-12T15:39:00-05:00",
+  "branch": "scan-fix",
+  "base_commit": "8a89eef",
+  "server": "scripts/ui/server.py",
+  "port": 8830,
+  "data_dir": "temp copy of data/ without browser-profile",
+  "fixtures": {
+    "jobs": ["ACME_1 Senior ADAS Validation Engineer (Acme Robotics)", "ACME_2 HIL Test Engineer, ADAS (Acme Robotics)"],
+    "focus_used_for_scan": "autonomy",
+    "candidates_after_scan": 1,
+    "held_roles_after_scan": 6
+  },
+  "console_errors": [],
+  "views": {
+    "sidebar": [
+      {"id_or_label": "Search jobs", "tag": "button", "handler": "index.html:322 showView(node.dataset.view)", "route": "none", "http_status": null, "state_change": "view=search", "evidence": "clicked, #view-search visible"},
+      {"id_or_label": "Jobs", "tag": "button", "handler": "index.html:322 showView(node.dataset.view)", "route": "none", "http_status": null, "state_change": "view=jobs", "evidence": "clicked, #view-jobs visible"},
+      {"id_or_label": "Dashboard", "tag": "button", "handler": "index.html:322 showView(node.dataset.view)", "route": "none", "http_status": null, "state_change": "view=dashboard", "evidence": "clicked, #view-dashboard visible"},
+      {"id_or_label": "modeButton (Start)", "tag": "button", "handler": "index.html:337", "route": "POST /api/start", "http_status": 200, "state_change": "mode running, lock held:<pid>, button text Stop", "evidence": "toast 'Start: done'; /api/state brief.mode=running lock=held:24200"},
+      {"id_or_label": "modeButton (Stop)", "tag": "button", "handler": "index.html:337", "route": "POST /api/stop", "http_status": 200, "state_change": "mode stopped, lock free", "evidence": "after Refresh (label Stop) click -> /api/state mode=stopped lock=free; click while label still says Start repeats Start (pre-existing label lag)"},
+      {"id_or_label": "refresh", "tag": "button", "handler": "index.html:348", "route": "GET /api/state,/api/metrics,/api/jobs,/api/tracker,/api/queue,/api/search,/api/live", "http_status": 200, "state_change": "re-render only", "evidence": "7 GETs all 200"}
+    ],
+    "search": [
+      {"id_or_label": "scanFocus (select)", "tag": "select", "handler": "index.html:349", "route": "POST /api/focus", "http_status": 200, "state_change": "state.search_focus=autonomy", "evidence": "__calls showed /api/focus 200"},
+      {"id_or_label": "scanNow", "tag": "button", "handler": "index.html:358", "route": "POST /api/search/start", "http_status": 200, "state_change": "run started; 50/50 boards; 1 candidate; mode running", "evidence": "poll log running:29/50 -> done:50/50; scanStatus text stayed 'Scanning approved boards (49/50)' until Refresh (pre-existing)"},
+      {"id_or_label": "Scan details (details)", "tag": "details", "handler": "native toggle", "route": "none", "http_status": null, "state_change": "expands coverage table", "evidence": "28/50 approved boards scanned - 15 without adapter - 7 unreachable"},
+      {"id_or_label": "Official posting (candidate)", "tag": "a", "handler": "href", "route": "external", "http_status": "external", "state_change": "none", "evidence": "https://search-careers.gm.com/en/jobs/jr-202625711/..."},
+      {"id_or_label": "Proceed with tailoring", "tag": "button", "handler": "index.html:540", "route": "POST /api/candidate/tailor", "http_status": "not exercised", "state_change": "starts a tailoring run", "evidence": "not clicked: starts a real tailoring subprocess; route covered by contract tests"},
+      {"id_or_label": "skip reason (select)", "tag": "select", "handler": "index.html:471-495", "route": "none", "http_status": null, "state_change": "selects reason", "evidence": "options: Not ADAS/AD validation, Wrong location, Title too broad, Duplicate, Company excluded, Other"},
+      {"id_or_label": "Skip (no reason)", "tag": "button", "handler": "index.html:496", "route": "none (client blocks)", "http_status": null, "state_change": "none", "evidence": "toast 'Choose a skip reason first'; no /api call"},
+      {"id_or_label": "Skip (reason selected)", "tag": "button", "handler": "index.html:496", "route": "POST /api/candidate/skip", "http_status": 200, "state_change": "candidate removed; list empty", "evidence": "toast 'Skipped: Not ADAS/AD validation'; /api/search candidates 1 -> 0"},
+      {"id_or_label": "Promote (held role)", "tag": "button", "handler": "index.html:589", "route": "POST /api/held/<key>", "http_status": 200, "state_change": "held role promoted", "evidence": "/api/held/rivian%7C36343 200, toast 'Held role promoted'"}
+    ],
+    "jobs": [
+      {"id_or_label": "batchApply 'Agent apply to remaining jobs'", "tag": "button", "handler": "index.html:370", "route": "POST /api/batch/start", "http_status": "not exercised", "state_change": "starts a browser batch", "evidence": "not clicked: opens the visible browser and applies"},
+      {"id_or_label": "batchStop", "tag": "button", "handler": "index.html:378", "route": "POST /api/batch/stop", "http_status": "not exercised", "state_change": "stops a batch", "evidence": "hidden at baseline (no batch)"},
+      {"id_or_label": "Resume link", "tag": "a", "handler": "href", "route": "GET /api/file/<key>/<resume>.pdf", "http_status": 200, "state_change": "none", "evidence": "content-type application/pdf"},
+      {"id_or_label": "Cover letter link", "tag": "a", "handler": "href", "route": "GET /api/file/<key>/<cover>.pdf", "http_status": 200, "state_change": "none", "evidence": "content-type application/pdf"},
+      {"id_or_label": "Job description link", "tag": "a", "handler": "href", "route": "GET /api/file/<key>/Job.md", "http_status": 200, "state_change": "none", "evidence": "content-type text/markdown; charset=utf-8"},
+      {"id_or_label": "Official posting link", "tag": "a", "handler": "href", "route": "external", "http_status": "external", "state_change": "none", "evidence": "https://careers.example.com/jobs/ACME_1"},
+      {"id_or_label": "Apply mode: Agent apply (job)", "tag": "button", "handler": "index.html:687-706", "route": "POST /api/jobs/<key>", "http_status": 200, "state_change": "apply_choices[key]=agent; jobs re-render", "evidence": "/api/jobs/ACME_2 200, choice text 'Agent apply' active"},
+      {"id_or_label": "Apply mode: Manual (job)", "tag": "button", "handler": "index.html:687-706", "route": "POST /api/jobs/<key>", "http_status": 200, "state_change": "apply_choices[key]=manual", "evidence": "default active at baseline"},
+      {"id_or_label": "AGENT APPLY", "tag": "button", "handler": "index.html:775", "route": "POST /api/jobs/<key>/apply", "http_status": "not exercised", "state_change": "opens visible browser", "evidence": "not clicked: launches the apply browser"},
+      {"id_or_label": "APPLIED MANUALLY", "tag": "button", "handler": "index.html:792", "route": "POST /api/jobs/<key>/manual", "http_status": 200, "state_change": "finalize: job archived, stage applied_manual, dashboard manual 5->6", "evidence": "/api/jobs/ACME_2/manual 200; rows 2->1; toast 'Recorded as applied manually; tracker and dashboard updated'"},
+      {"id_or_label": "How the two buttons work (details)", "tag": "details", "handler": "native toggle", "route": "none", "http_status": null, "state_change": "expands help text", "evidence": "jobsDetails open=true"}
+    ],
+    "dashboard": [
+      {"id_or_label": "agentCount", "tag": "text", "handler": "index.html renderCounts", "route": "GET /api/metrics", "http_status": 200, "state_change": "none", "evidence": "2"},
+      {"id_or_label": "manualCount", "tag": "text", "handler": "index.html renderCounts", "route": "GET /api/metrics", "http_status": 200, "state_change": "none", "evidence": "6 (after the manual finalize)"},
+      {"id_or_label": "applied jobs list", "tag": "rows", "handler": "index.html renderAppliedJobs", "route": "GET /api/live, /api/tracker", "http_status": 200, "state_change": "none", "evidence": "8 rows; reconcile 2 + 6 + 78 = 86 applied"},
+      {"id_or_label": "Job link", "tag": "a", "handler": "href", "route": "external", "http_status": "external", "state_change": "none", "evidence": "5 legacy rows have href='Applied - manual' (string, not a URL) - pre-existing data quirk, not fixed"}
+    ]
+  },
+  "summary": {
+    "routes_exercised_200": ["/api/focus", "/api/search/start", "/api/state", "/api/jobs", "/api/live", "/api/metrics", "/api/tracker", "/api/queue", "/api/search", "/api/candidate/skip", "/api/held/<key>", "/api/jobs/<key>", "/api/jobs/<key>/manual", "/api/file/...", "/api/start", "/api/stop"],
+    "routes_not_exercised": ["/api/jobs/<key>/apply", "/api/candidate/tailor", "/api/batch/start", "/api/batch/stop"],
+    "not_exercised_reason": "each starts a real run (visible browser or tailoring subprocess); unsafe to click in a baseline. Covered by contract tests.",
+    "console_errors": 0,
+    "server_tracebacks": 0,
+    "observations": [
+      "scanStatus text does not update when the scan finishes until Refresh is clicked",
+      "modeButton label lags after Start, so a quick second click repeats Start instead of Stop",
+      "ui.log records stale_lock_reaped with pid=null while nothing is reaped (Part A1)"
+    ]
+  }
+}
