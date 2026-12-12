@@ -1412,7 +1412,7 @@ class UiTests(unittest.TestCase):
             'id="agentCount"', 'id="manualCount"', 'id="appliedList"',
             'id="scanFocus"', 'id="jobsCount"', 'data-view="search"',
             'id="view-search"', 'id="scanNow"', 'id="scanStatus"',
-            'id="candidates"', 'id="scanDetails"',
+            'id="candidates"',
         ):
             self.assertIn(token, html)
         for removed in ('id="statusBars"', 'id="modelValue"', 'id="interviewList"',

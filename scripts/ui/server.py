@@ -947,10 +947,6 @@ def _norm(value) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(value or "").lower())
 
 
-def _job_title(folder: Path) -> str:
-    return str(_job_meta(folder).get("title") or "")
-
-
 def _job_meta(folder: Path) -> dict:
     """Read the Job.md header written by the tailoring flow (small slice only)."""
     jd = folder / "Job.md"
