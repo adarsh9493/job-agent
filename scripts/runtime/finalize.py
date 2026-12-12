@@ -43,7 +43,7 @@ def _now() -> str:
 
 def job_meta(folder: Path) -> dict:
     try:
-        text = (folder / "Job.md").read_text(encoding="utf-8", errors="replace")
+        text = (folder / "Job.md").read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return {}
     meta = {}

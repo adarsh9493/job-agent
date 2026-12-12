@@ -959,7 +959,7 @@ def _job_meta(folder: Path) -> dict:
         jd = legacy if legacy.exists() else jd
     meta = {}
     try:
-        for line in jd.read_text(encoding="utf-8", errors="replace").splitlines()[:60]:
+        for line in jd.read_text(encoding="utf-8-sig", errors="replace").splitlines()[:60]:
             if line.startswith("# ") and "title" not in meta:
                 meta["title"] = line[2:].strip()
             match = re.match(r"-\s*([A-Za-z ]+):\s*(.*)", line.strip())
@@ -1390,13 +1390,14 @@ def job_action(key: str, action: str) -> dict:
     job = _find_job(key)
     if job is None:
         return {"ok": False, "error": "prepared job not found"}
-    if action in {"applied", "skipped"}:
-        status = "Applied" if action == "applied" else "Skipped"
+    if action == "applied":
+        # Redirect the old tracker-only path through the shared finalize step.
+        return applied_manually(key)
+    if action == "skipped":
+        status = "Skipped"
         title = job.get("title") or job["key"]
         update_args = ["scripts/runtime/tracker.py", "update", "--company", job["company"],
                        "--title", title, "--status", status]
-        if action == "applied":
-            update_args.extend(("--date", _now().split("T", 1)[0]))
         updated = run(*update_args)
         try:
             result = json.loads(updated.stdout.strip().splitlines()[-1] or "{}")
@@ -1441,6 +1442,7 @@ def metrics_payload() -> dict:
     if result.returncode != 0:
         return {"ok": False, "metrics": {"prepared": 0, "ready": 0, "applied": 0,
                                          "agent_applied": 0, "manual_applied": 0,
+                                         "unattributed_applied": 0,
                                          "active": 0, "interviews": 0, "offers": 0,
                                          "skipped": 0}}
     try:

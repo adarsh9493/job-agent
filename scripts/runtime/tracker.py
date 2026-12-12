@@ -393,10 +393,16 @@ def is_application_row(row: dict) -> bool:
 
 
 def _applied_by(row: dict) -> str:
+    """Attribute an application to Agent or Manual.
+
+    Covers the current note text ("Applied by Agent") and the legacy statuses
+    "Applied - agent" / "Applied - manual" written before notes were recorded.
+    """
     text = f"{row.get('Status') or ''}\n{row.get('Notes') or ''}".lower()
-    if "applied by agent" in text or "agent apply" in text:
+    if "applied by agent" in text or "agent apply" in text or "applied - agent" in text:
         return "agent"
-    if "applied manually" in text or "applied by manual" in text:
+    if ("applied manually" in text or "applied by manual" in text
+            or "applied - manual" in text):
         return "manual"
     return ""
 
@@ -423,6 +429,8 @@ def metrics(path=TRACKER_PATH, applications_dir=None) -> dict:
         and str(row.get("Status") or "").strip().lower() != "skipped"
     ]
     applied = len(applied_rows)
+    agent_applied = sum(1 for row in applied_rows if _applied_by(row) == "agent")
+    manual_applied = sum(1 for row in applied_rows if _applied_by(row) == "manual")
     active = sum(
         1 for row in applied_rows
         if not _has_cue(f"{row.get('Status') or ''}\n{row.get('Notes') or ''}",
@@ -442,8 +450,9 @@ def metrics(path=TRACKER_PATH, applications_dir=None) -> dict:
         "prepared": max(prepared_tracker, prepared_folders),
         "ready": prepared_folders,
         "applied": applied,
-        "agent_applied": sum(1 for row in applied_rows if _applied_by(row) == "agent"),
-        "manual_applied": sum(1 for row in applied_rows if _applied_by(row) == "manual"),
+        "agent_applied": agent_applied,
+        "manual_applied": manual_applied,
+        "unattributed_applied": applied - agent_applied - manual_applied,
         "active": active,
         "interviews": len(summary_rows),
         "offers": offers,

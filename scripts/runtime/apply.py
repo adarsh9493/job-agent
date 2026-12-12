@@ -80,7 +80,7 @@ def _log(event: str, **fields) -> None:
 
 def job_meta(folder: Path) -> dict:
     try:
-        text = (folder / "Job.md").read_text(encoding="utf-8", errors="replace")
+        text = (folder / "Job.md").read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return {}
     meta = {}
@@ -102,7 +102,7 @@ def describe(folder: Path) -> dict:
     meta = job_meta(folder)
     description = ""
     try:
-        text = (folder / "Job.md").read_text(encoding="utf-8", errors="replace")
+        text = (folder / "Job.md").read_text(encoding="utf-8-sig", errors="replace")
         marker = text.find("## Job Description")
         description = text[marker + len("## Job Description"):].strip() if marker >= 0 else ""
     except OSError:

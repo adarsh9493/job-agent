@@ -834,6 +834,29 @@ class DashboardMetricsTests(unittest.TestCase):
         self.assertEqual(values["skipped"], 1)
         self.assertEqual(values["ready"], 1)
 
+    def test_legacy_applied_manual_rows_are_counted_and_totals_reconcile(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            workbook = root / "applications.xlsx"
+            tracker.initialize(workbook)
+            for index in range(78):
+                tracker.add("Example", f"Legacy Role {index}", path=workbook,
+                            status="Applied")
+            for index in range(2):
+                tracker.add("Example", f"Agent Role {index}", path=workbook,
+                            status="Applied", notes="Applied by Agent")
+            for index in range(5):
+                tracker.add("Example", f"Manual Role {index}", path=workbook,
+                            status="Applied - manual")
+            values = tracker.metrics(workbook, applications_dir=root / "current")
+
+        self.assertEqual(values["applied"], 85)
+        self.assertEqual(values["agent_applied"], 2)
+        self.assertEqual(values["manual_applied"], 5)
+        self.assertEqual(values["unattributed_applied"], 78)
+        self.assertEqual(values["agent_applied"] + values["manual_applied"]
+                         + values["unattributed_applied"], values["applied"])
+
     def test_ui_metrics_endpoint_uses_the_canonical_helper(self):
         payload = {"ok": True, "prepared": 2, "applied": 40, "active": 8,
                    "interviews": 1, "offers": 0}
@@ -1931,6 +1954,67 @@ class ApplicationFlowTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["choice"], "agent")
         self.assertTrue(saved and "save" in saved[0])
+
+    def test_manual_and_agent_completion_reach_the_same_end_state(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            state_path = root / "data" / "state" / "state.json"
+            checkpoint.initialize_state(state_path)
+            checkpoint.save(state_path, {"job_stages": {
+                "ACME_1": {"stage": "tailored", "folder": "ACME_1"},
+                "ACME_2": {"stage": "tailored", "folder": "ACME_2"}}})
+            history = root / "data" / "applications" / "history"
+            results = {}
+            for key, applied_by in (("ACME_1", "Manual"), ("ACME_2", "Agent")):
+                folder = root / "data" / "applications" / "current" / key
+                folder.mkdir(parents=True)
+                (folder / "Job.md").write_text(
+                    f"# Role {key}\n\n- Company: ACME\n- Job ID: {key}\n"
+                    f"- Job Link: https://careers.example.com/jobs/{key}\n"
+                    "- Match Score: 74%\n\n## Job Description\n\nText.\n",
+                    encoding="utf-8")
+                with patch.object(finalize_module, "STATE_PATH", state_path), \
+                     patch.object(finalize_module, "HISTORY", history), \
+                     patch.object(finalize_module, "CURRENT", folder.parent), \
+                     patch.object(finalize_module.tracker, "update",
+                                  return_value={"ok": True, "row": 2}), \
+                     patch.object(finalize_module.tracker, "metrics",
+                                  return_value={"applied": 1}):
+                    results[key] = finalize_module.finalize(folder, applied_by, False)
+
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            manual = state["application_records"]["ACME_1"]
+            agent = state["application_records"]["ACME_2"]
+            self.assertTrue(results["ACME_1"]["ok"] and results["ACME_2"]["ok"])
+            self.assertEqual(manual["status"], agent["status"])
+            self.assertEqual(manual["company"], agent["company"])
+            self.assertEqual(state["job_stages"]["ACME_1"]["stage"], "applied_manual")
+            self.assertEqual(state["job_stages"]["ACME_2"]["stage"], "applied_agent")
+            self.assertTrue((history / "ACME_1").is_dir())
+            self.assertTrue((history / "ACME_2").is_dir())
+            self.assertEqual(sorted(manual), sorted(agent))
+            self.assertEqual(state.get("apply_jobs"), {})
+
+    def test_bom_job_md_parses_in_every_reader(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir) / "ACME_9"
+            folder.mkdir(parents=True)
+            (folder / "Job.md").write_bytes(
+                "\ufeff# HIL Validation Engineer\n\n- Company: ACME\n- Job ID: 9\n"
+                "- Job Link: https://careers.example.com/jobs/9\n- Match Score: 81%\n".encode())
+            self.assertEqual(ui_server._job_meta(folder).get("title"), "HIL Validation Engineer")
+            self.assertEqual(apply_flow.job_meta(folder).get("title"), "HIL Validation Engineer")
+            self.assertEqual(finalize_module.job_meta(folder).get("title"),
+                             "HIL Validation Engineer")
+            self.assertEqual(ui_server._ready_docs(folder)["title"], "HIL Validation Engineer")
+
+    def test_job_action_applied_routes_through_the_shared_finalize_path(self):
+        with patch.object(ui_server, "_find_job", return_value={"key": "ACME_1"}):
+            with patch.object(ui_server, "applied_manually",
+                              return_value={"ok": True, "status": "submitted"}) as shared:
+                result = ui_server.job_action("ACME_1", "applied")
+        self.assertTrue(result["ok"])
+        shared.assert_called_once_with("ACME_1")
 
     def test_agent_worker_finalizes_only_after_a_real_submit(self):
         statuses = []
