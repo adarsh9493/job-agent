@@ -1,44 +1,41 @@
 # SCAN_FIX_REPORT.md
 
-Branch scan-fix (from phase1a-cleanup). Parts A and B are tagged scan-fix-part-a / -b.
+Branch `scan-fix` (from `phase1a-cleanup`). Tags: `scan-fix-part-a`, `-b`, `-c`, `-c2`.
 
 ## Part C - JD-driven scan (pipeline only; scan logic and UI still unchanged)
 
-New files: scripts/scan/jd_score.py (gates, JD provider, scoring, tiers) and
-scripts/scan/replay_scan.py (replay harness). config/search-profile.json gains the scan
-and scoring blocks exactly as specified. etch_jd.py and the live scan path are untouched,
+New files: `scripts/scan/jd_score.py` (gates, JD provider, scoring, tiers) and
+`scripts/scan/replay_scan.py` (replay harness). `config/search-profile.json` gains the `scan`
+and `scoring` blocks exactly as specified. `fetch_jd.py` and the live scan path are untouched,
 so nothing the UI runs has changed yet.
 
-C2 note: etch_jd.py has **no cache** (verified). Per your decision, caching is added
-*around* it in jd_score.JdProvider under data/discovery/jd-cache/<sha1(url)>.json;
-etch_jd.py is byte-identical. Cold replay: 13 fetched, 0 cached. Warm rerun against the
-same copy: **0 fetched, 13 cached**, identical results - cached JDs do not count against the cap.
+C2 note: `fetch_jd.py` has **no cache** (verified). Per your decision, caching is added
+*around* it in `jd_score.JdProvider` under `data/discovery/jd-cache/<sha1(url)>.json`;
+`fetch_jd.py` is byte-identical. Cold replay: 14 fetched, 0 cached. Warm rerun against the
+same copy: **0 fetched, 14 cached**, identical results - cached JDs do not count against the cap.
 
 Findings from the replay:
 
-1. **Acceptance FAIL (shown as required): Waymo "Systems Test Engineer" is rejected at
-   duplicate-url, not decided on its JD.** Root cause is pre-existing and outside the Part C
-   edit list: discovery._url_key() strips the query string, so every Waymo URL of the form
-   careers.withwaymo.com/jobs?gh_jid=... collapses to careerswithwaymocomjobs. The tracker
-   already holds "Staff Field Quality Engineer" (Applied) with that same key, so the new job is
-   treated as a duplicate. The other two named rows **are** decided on their JD (both below
-   threshold), and every candidate is within 7 days with no powertrain/battery/architect/
-   pure-integration title.
+1. The first replay failed one acceptance row: Waymo "Systems Test Engineer" was rejected at
+   `duplicate-url` because `discovery._url_key()` stripped the query string, collapsing every
+   `careers.withwaymo.com/jobs?gh_jid=...` URL onto one key. Part C2 fixes that helper (keep the
+   query, drop tracking parameters, sort the rest) with three tests. Replayed again: the row is
+   now **decided on its JD** (below threshold), and all three named rows pass.
 2. The GM listing for "Integration and Validation engineer" carries location "United States"
    in the listing but its JD places the role in Herzliya, Israel. The location gate therefore
    cannot see it; the JD is what costs it points. Pre-existing adapter data problem.
 3. Principal/staff/lead titles are penalised (-20) rather than gated, because C4 defines the
    seniority penalty and C7 requires the GM "Driving Behavior Validation" row to be decided on
    its JD. Consequence: GM "Principal TLM, Driving Behavior Validation" reaches Adjacent (45).
-   If you want such titles gone entirely, adding principal, staff and lead to
-   want.excluded_roles in the career profile is enough - say the word and I will do it in D.
+   Per your decision this stays; adding `principal`, `staff`, `lead` to `want.excluded_roles`
+   later would hide them without code changes.
 4. Calibration: GM validation roles sit at 35-45 because JD requirement extraction from prose
    yields noun phrases, so overlap stays low even when alignment is 100. The thresholds are
    applied exactly as configured; this is a tuning observation, not a code defect.
-5. 5 of the 18 JD fetches were unavailable (remote page errors/short text); they were scored
-   provisionally from the title and capped at Adjacent, per C3.
+5. 5 JD fetches were unavailable (remote page errors or shorter than 400 chars); those postings
+   were scored provisionally from the title and capped at Adjacent, per C3.
 
-No scan was run against the new pipeline beyond this replay, and no UI file changed.
+No scan has been run against the new pipeline beyond these replays, and no UI file changed.
 
 <!-- replay:start -->
 ## Part C replay - old vs JD-driven scan (12/12/2026 capture)
@@ -55,8 +52,8 @@ Postings replayed: **4954**, from the same capture as `SCAN_DIAGNOSIS.md`. JDs c
 | 3. visa ineligible | 0 | 496 |
 | 4. excluded title word | 136 | 360 |
 | 5. no test/validation word | 341 | 19 |
-| 6. duplicate | 1 | 18 |
-| scored, below threshold | 15 | 3 |
+| 6. duplicate | 0 | 19 |
+| scored, below threshold | 16 | 3 |
 | **candidates** | 0 | **3** |
 
 ### Old pipeline rejections (first failing gate; different gate order)
@@ -95,7 +92,7 @@ Postings replayed: **4954**, from the same capture as `SCAN_DIAGNOSIS.md`. JDs c
 | exclude:EV charging | 2 |
 | exclude:algorithm engineer | 1 |
 
-JD acquisition: fetched **13**, cached 0, skipped by cap 0, unavailable 5, from listing text 0. Only postings that reached the JD stage were fetched; the cap was not reached.
+JD acquisition: fetched **14**, cached 0, skipped by cap 0, unavailable 5, from listing text 0. Only postings that reached the JD stage were fetched; the cap was not reached.
 
 ### Candidates
 
@@ -109,6 +106,7 @@ JD acquisition: fetched **13**, cached 0, skipped by cap 0, unavailable 5, from 
 
 | Company | Title | Score | Align | Overlap | JD |
 |---|---|---|---|---|---|
+| Waymo | Systems Test Engineer | 0 | 0.0 | 0.0 | fetched |
 | Lucid Motors | Sr. Test Engineer, Inverter | 28 | 50.0 | 0.0 | fetched |
 | Lucid Motors | Sr. Testing Engineer, Calibration | 28 | 50.0 | 0.0 | fetched |
 | General Motors | Integration and Validation engineer | 38 | 50.0 | 22.2 | fetched |
@@ -129,7 +127,7 @@ JD acquisition: fetched **13**, cached 0, skipped by cap 0, unavailable 5, from 
 
 | Company | Title | Outcome |
 |---|---|---|
-| Waymo | Systems Test Engineer | rejected: duplicate-url |
+| Waymo | Systems Test Engineer | rejected: below threshold |
 | General Motors | Integration and Validation engineer | rejected: below threshold |
 | General Motors | Staff Software Systems Engineer - Autonomous Vehicles Validation | candidate: Adjacent (43) via fetched |
 | General Motors | Principal TLM, Driving Behavior Validation | candidate: Adjacent (45) via fetched |
@@ -142,5 +140,5 @@ JD acquisition: fetched **13**, cached 0, skipped by cap 0, unavailable 5, from 
 
 ### Acceptance
 
-- FAIL: Waymo / Systems Test Engineer was not decided on its JD (duplicate-url)
+- PASS
 <!-- replay:end -->

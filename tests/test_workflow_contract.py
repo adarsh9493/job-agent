@@ -786,6 +786,26 @@ class JdGateTests(unittest.TestCase):
         self.assertTrue(jd_gates.scope_decision("ambiguous", validation)["pass"])
 
 
+class UrlKeyTests(unittest.TestCase):
+    """Query strings carry job ids on some boards and tracking noise on others."""
+
+    def test_query_job_ids_stay_distinct(self):
+        first = discovery._url_key("https://careers.withwaymo.com/jobs?gh_jid=8472088")
+        second = discovery._url_key("https://careers.withwaymo.com/jobs?gh_jid=7964147")
+        self.assertNotEqual(first, second)
+
+    def test_tracking_parameters_do_not_split_one_job(self):
+        plain = discovery._url_key("https://example.test/jobs/1")
+        utm = discovery._url_key("https://example.test/jobs/1?utm_source=mail&utm_medium=email")
+        gh = discovery._url_key("https://example.test/jobs/1?gh_src=abc123")
+        self.assertEqual({plain, utm, gh}, {plain})
+
+    def test_parameter_order_does_not_matter(self):
+        first = discovery._url_key("https://example.test/jobs?jobId=7&site=us")
+        second = discovery._url_key("https://example.test/jobs?site=us&jobId=7")
+        self.assertEqual(first, second)
+
+
 class DashboardMetricsTests(unittest.TestCase):
     """Dashboard counts must come from valid records, not raw workbook rows."""
 

@@ -98,8 +98,31 @@ def _state_value(path: str, default):
     return value if value is not None else default
 
 
+TRACKING_PARAMS = {
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
+    "ref", "referrer", "source", "src", "gh_src", "lever-source", "lever-origin",
+    "trk", "trackingid", "campaign",
+}
+
+
 def _url_key(url: str) -> str:
-    return norm(str(url or "").split("?", 1)[0])
+    """Stable identity for a posting URL.
+
+    Query parameters are kept (several boards carry the job id there, e.g. `?gh_jid=`),
+    minus tracking parameters, and sorted so their order cannot split one job in two.
+    """
+    base, _, query = str(url or "").partition("?")
+    kept = []
+    for part in query.split("&"):
+        if not part:
+            continue
+        name = part.split("=", 1)[0].strip().lower()
+        if name in TRACKING_PARAMS or name.startswith("utm") or name in {"gclid", "fbclid"}:
+            continue
+        kept.append(part)
+    if kept:
+        base = base + "?" + "&".join(sorted(kept))
+    return norm(base)
 
 
 def _job_key(company_key: str, job_id: str, url: str) -> str:
