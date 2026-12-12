@@ -141,6 +141,71 @@ header button. Added: `TailoringBatchTests` (order, failure-continuation, 409, r
 `discovery.record_skip` (the data helper) still exists but no longer has a UI caller; left in
 place per the no-dead-code-removal rule and listed in the report's "noticed, not fixed".
 
+## Part F - Jobs page: one Agent apply path
+
+Files: `scripts/ui/server.py`, `web/index.html`, new `scripts/runtime/apply_batch.py`,
+`config/search-profile.json`, `tests/test_workflow_contract.py`, `tests/test_ui_playwright.py`.
+`scripts/runtime/apply.py`, `guard.py`, `presubmit.py` and `finalize.py` are untouched (called only).
+
+- **F1** every per-job action button is gone: Agent apply, Applied manually, the Phase 0
+  Agent/Manual toggle, Regenerate and Retry. A row now shows a selection checkbox (checked by
+  default, unchecked state kept in the page across polls), `company · title`, the status badge,
+  tier and score, and the Resume / Cover letter / Job.md / Official posting links. Badge values:
+  Ready, Applying, Waiting for you (CAPTCHA), Needs your answer, `Needs attention: <reason>`.
+  A submitted job leaves Jobs through `finalize` immediately.
+- **F2** two global buttons act on checked rows only: `Agent apply (N)` and
+  `Mark applied manually (N)`, both disabled at zero or while a batch runs.
+- **F3** `POST /api/jobs/mark-manual {"keys":[...]}` runs the single `applied_manually` path per
+  key and returns per-key results; empty -> 400 `keys are required`, unknown -> 404.
+- **F4** `Agent apply` opens one confirmation panel listing the company/title pairs with
+  `Apply to N jobs` / `Cancel`, then posts `{"keys":[...],"confirm":true}` to
+  `POST /api/apply/start`. Missing confirm or empty keys -> 400 `explicit confirm and keys
+  required`; unknown key -> 404; a key in `current/` but not on Jobs -> 400 `job is not on the
+  Jobs page`; a running batch -> 409 `apply batch already running`. The profile
+  `application_mode` refusal, `apply_choices`, `resolved_choice`, `set_choice` and the Phase 0
+  choice route are removed.
+- **F5** `scripts/runtime/apply_batch.py` opens one visible persistent Chrome at batch start and
+  reuses the same page for every job, waits `apply.delay_between_jobs_seconds` between jobs, and
+  reuses `apply._browser_submit`, so the two-pass review, `guard.evaluate` and
+  `presubmit.evaluate` run before every submit. CAPTCHA is never bypassed: the badge becomes
+  `Waiting for you (CAPTCHA)` and the worker waits `apply.captcha_wait_seconds` before marking
+  Needs attention and continuing. Missing answers raise `Needs your answer`, show one panel at
+  the top of Jobs (company, title, question, input, `Save and continue`,
+  `Mark this job Needs attention`), save through `answers.py add` and resume; after
+  `apply.answer_wait_seconds` the job is marked Needs attention and the batch continues. On a
+  real submit it calls the single `finalize` path. A dry-run never clicks Submit.
+- **F6** while running, the Jobs action row shows `Stop after current job` and
+  `Applying {i} of {N} - {company}, {title}`. `POST /api/apply/stop` sets a stop flag checked
+  between jobs and during waits (never mid-submit); the sidebar Stop requests the same safe stop
+  before releasing the session.
+- **F7** `apply_batch.py --dry-run` (and `JOB_AGENT_APPLY_DRY_RUN=1` from the UI) fills, verifies
+  twice and stops; the row shows the dry-run reason instead of disappearing.
+- **F8** removed in the same commit: `batchApply`/`batchStop` buttons, `renderBatch`,
+  `/api/batch/start`, `/api/batch/stop`, `start_batch`, `stop_batch`, `_run_batch`,
+  `_batch_candidates`, `_set_batch`, `batch_state`, `_wait_batch`, and the `batch` key in
+  `/api/live`. `ROUTES_BEFORE.md` shows no caller for those routes other than the removed UI and
+  tests.
+
+Live evidence (fixture copy, port 8843): Jobs row rendered with **0 buttons**, one checked
+checkbox and the four links; header counts `Agent apply (1)` / `Mark applied manually (1)`;
+confirm panel listed the company/title with `Apply to 1 jobs` / `Cancel` and Cancel hid it;
+`/api/apply/start` returned 400 for empty keys and for a missing confirm, 404 for an unknown key;
+`/api/jobs/mark-manual` returned 400 for empty keys. No console errors.
+
+Tests changed because the controls were removed (named here and in the commit):
+deleted `test_agent_apply_refuses_a_job_left_on_the_manual_default`,
+`test_agent_apply_proceeds_on_an_explicit_per_job_choice`, `test_unknown_job_key_is_a_404`,
+`test_invalid_choice_is_a_400`, `test_choice_route_sets_the_agent_override` and the old
+`BatchTests` class; `test_agent_apply_guards_double_clicks_and_starts_a_worker` and
+`test_agent_apply_retries_a_needs_attention_job` lost their `apply_choices` patches;
+`test_search_config_and_batch_endpoints_are_wired` became
+`test_search_config_and_apply_endpoints_are_wired`; the two gated Playwright tests now assert
+zero per-row buttons and the global answer panel. Added `ApplyBatchTests` (validation, 409,
+event-to-badge mapping, mark-manual, safe stop).
+
+Legacy routes that no longer have a UI caller (`/api/jobs/<key>/apply`, `/manual`, `/answers`,
+`/retry`, `/status`, `/regenerate`) are left in place and listed in "noticed, not fixed".
+
 <!-- replay:start -->
 ## Part C replay - old vs JD-driven scan (12/12/2026 capture)
 

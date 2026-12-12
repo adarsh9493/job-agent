@@ -11,43 +11,181 @@
     {
       "key": "adas",
       "label": "ADAS validation and test",
-      "titles": ["ADAS validation engineer", "ADAS test engineer", "ADAS software validation", "driver assist validation", "driver assist test"],
-      "keywords": ["ADAS", "advanced driver assist", "driver assist", "sensor validation", "perception testing"]
+      "titles": [
+        "ADAS validation engineer",
+        "ADAS test engineer",
+        "ADAS software validation",
+        "driver assist validation",
+        "driver assist test"
+      ],
+      "keywords": [
+        "ADAS",
+        "advanced driver assist",
+        "driver assist",
+        "sensor validation",
+        "perception testing"
+      ]
     },
     {
       "key": "autonomy",
       "label": "Autonomous vehicle validation",
-      "titles": ["autonomous vehicle validation engineer", "autonomous driving test engineer", "AV validation", "robotaxi validation", "self-driving test"],
-      "keywords": ["autonomous driving", "autonomous vehicle", "autonomy", "AV", "robotaxi", "driverless", "SOTIF", "scenario-based testing"]
+      "titles": [
+        "autonomous vehicle validation engineer",
+        "autonomous driving test engineer",
+        "AV validation",
+        "robotaxi validation",
+        "self-driving test"
+      ],
+      "keywords": [
+        "autonomous driving",
+        "autonomous vehicle",
+        "autonomy",
+        "AV",
+        "robotaxi",
+        "driverless",
+        "SOTIF",
+        "scenario-based testing"
+      ]
     },
     {
       "key": "hil",
       "label": "HIL / SIL / simulation validation",
-      "titles": ["HIL test engineer", "HIL validation engineer", "SIL engineer", "simulation validation engineer", "MIL test"],
-      "keywords": ["HIL", "SIL", "MIL", "hardware-in-the-loop", "software-in-the-loop", "model-in-the-loop", "simulation validation", "CAN", "CAN-FD"]
+      "titles": [
+        "HIL test engineer",
+        "HIL validation engineer",
+        "SIL engineer",
+        "simulation validation engineer",
+        "MIL test"
+      ],
+      "keywords": [
+        "HIL",
+        "SIL",
+        "MIL",
+        "hardware-in-the-loop",
+        "software-in-the-loop",
+        "model-in-the-loop",
+        "simulation validation",
+        "CAN",
+        "CAN-FD"
+      ]
     },
     {
       "key": "integration",
       "label": "Software integration and validation",
-      "titles": ["software integration and test engineer", "software validation engineer", "systems validation engineer", "vehicle integration and validation", "verification and validation engineer"],
-      "keywords": ["software integration", "systems integration", "vehicle integration", "verification and validation", "V&V", "requirements traceability", "ISO 26262"]
+      "titles": [
+        "software integration and test engineer",
+        "software validation engineer",
+        "systems validation engineer",
+        "vehicle integration and validation",
+        "verification and validation engineer"
+      ],
+      "keywords": [
+        "software integration",
+        "systems integration",
+        "vehicle integration",
+        "verification and validation",
+        "V&V",
+        "requirements traceability",
+        "ISO 26262"
+      ]
     },
     {
       "key": "automation",
       "label": "Test automation",
-      "titles": ["test automation engineer", "automation validation engineer", "test infrastructure engineer", "software QA engineer autonomous"],
-      "keywords": ["test automation", "automation", "test infrastructure", "ROS", "ROS2", "Python", "LabVIEW", "CANoe"]
+      "titles": [
+        "test automation engineer",
+        "automation validation engineer",
+        "test infrastructure engineer",
+        "software QA engineer autonomous"
+      ],
+      "keywords": [
+        "test automation",
+        "automation",
+        "test infrastructure",
+        "ROS",
+        "ROS2",
+        "Python",
+        "LabVIEW",
+        "CANoe"
+      ]
     },
     {
       "key": "second_tier",
       "label": "Second-tier (QA / simulation / test infrastructure)",
-      "titles": ["software QA engineer autonomous", "simulation test engineer", "test infrastructure engineer", "drive log analysis", "data-driven validation engineer", "vehicle operations validation", "fleet validation engineer"],
-      "keywords": ["QA", "simulation test", "test infrastructure", "drive log", "fleet validation", "data-driven validation"]
+      "titles": [
+        "software QA engineer autonomous",
+        "simulation test engineer",
+        "test infrastructure engineer",
+        "drive log analysis",
+        "data-driven validation engineer",
+        "vehicle operations validation",
+        "fleet validation engineer"
+      ],
+      "keywords": [
+        "QA",
+        "simulation test",
+        "test infrastructure",
+        "drive log",
+        "fleet validation",
+        "data-driven validation"
+      ]
     }
   ],
-  "legacy_aliases": {"ivi": "adas", "test": "integration"},
-  "include_keywords": ["ADAS", "autonomous", "AV", "HIL", "SIL", "MIL", "simulation", "validation", "verification", "test automation", "CAN", "CAN-FD", "ROS", "ISO 26262", "SOTIF", "sensor validation", "perception testing", "requirements traceability"],
-  "exclude_keywords": ["powertrain", "battery", "EV charging", "charging", "engine", "transmission", "chassis", "body", "manufacturing", "mechanical", "calibration-only", "calibration only", "architect", "system architect", "perception engineer", "machine learning", "ML ", "planning", "controls algorithm", "algorithm engineer", "intern", "co-op", "student", "sales", "marketing", "finance", "recruiter", "technician", "operator"],
+  "legacy_aliases": {
+    "ivi": "adas",
+    "test": "integration"
+  },
+  "include_keywords": [
+    "ADAS",
+    "autonomous",
+    "AV",
+    "HIL",
+    "SIL",
+    "MIL",
+    "simulation",
+    "validation",
+    "verification",
+    "test automation",
+    "CAN",
+    "CAN-FD",
+    "ROS",
+    "ISO 26262",
+    "SOTIF",
+    "sensor validation",
+    "perception testing",
+    "requirements traceability"
+  ],
+  "exclude_keywords": [
+    "powertrain",
+    "battery",
+    "EV charging",
+    "charging",
+    "engine",
+    "transmission",
+    "chassis",
+    "body",
+    "manufacturing",
+    "mechanical",
+    "calibration-only",
+    "calibration only",
+    "architect",
+    "system architect",
+    "perception engineer",
+    "machine learning",
+    "ML ",
+    "planning",
+    "controls algorithm",
+    "algorithm engineer",
+    "intern",
+    "co-op",
+    "student",
+    "sales",
+    "marketing",
+    "finance",
+    "recruiter",
+    "technician",
+    "operator"
+  ],
   "scan": {
     "max_age_days": 7,
     "jd_fetch_cap": 60,
@@ -64,5 +202,10 @@
     "stretch_min_score": 55,
     "stretch_min_alignment": 60,
     "adjacent_min_score": 40
+  },
+  "apply": {
+    "delay_between_jobs_seconds": 30,
+    "captcha_wait_seconds": 600,
+    "answer_wait_seconds": 1800
   }
 }

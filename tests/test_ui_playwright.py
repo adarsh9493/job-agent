@@ -134,11 +134,11 @@ class PlaywrightUiTests(unittest.TestCase):
             self.assertIn("(1)", page.inner_text("#tailoringStart"))
             browser.close()
 
-    def test_ready_card_shows_exactly_two_actions_and_the_document_links(self):
+    def test_ready_card_has_no_per_job_actions_and_the_document_links(self):
         job = {
             "key": "TorcRobotics_8945038002", "company": "Torc Robotics",
             "title": "Autonomy Software Integration Engineer II", "match": 74,
-            "visa": "Not sure",
+            "visa": "Not sure", "tier": "Stretch", "score": 61,
             "url": "https://job-boards.greenhouse.io/torcrobotics/jobs/8945038002",
             "resume": "Adarsh_Ramanujapuram_Resume.pdf",
             "cover": "Adarsh_Ramanujapuram_CoverLetter.pdf", "job_md": "Job.md",
@@ -153,29 +153,36 @@ class PlaywrightUiTests(unittest.TestCase):
             page.route("**/api/live", lambda route: route.fulfill(
                 status=200, content_type="application/json",
                 body=json.dumps({"ok": True, "jobs": [job], "metrics": {},
-                                 "tailoring": {}, "applying": {}})))
+                                 "tailoring": {}, "applying": {},
+                                 "apply_batch": {"running": False}})))
             page.goto(f"http://127.0.0.1:{self.port}/", wait_until="domcontentloaded")
             page.get_by_role("button", name="Jobs", exact=True).click()
-            page.get_by_role("button", name="AGENT APPLY", exact=True).wait_for(timeout=10000)
-            actions = page.locator(".job-actions button").all_inner_texts()
-            self.assertEqual(actions, ["AGENT APPLY", "APPLIED MANUALLY"])
-            for label in ("Resume", "Cover letter", "Job description", "Official posting"):
+            page.locator("#jobsList .item").wait_for(timeout=10000)
+            self.assertEqual(page.locator("#jobsList .item button").count(), 0)
+            self.assertEqual(page.locator("#jobsList .item input[type=checkbox]").count(), 1)
+            self.assertEqual(page.inner_text("#applySelected"), "Agent apply (1)")
+            self.assertEqual(page.inner_text("#manualSelected"), "Mark applied manually (1)")
+            for label in ("Resume", "Cover letter", "Job.md", "Official posting"):
                 self.assertTrue(page.get_by_role("link", name=label).count() >= 1, label)
             browser.close()
 
-
-    def test_needs_attention_form_saves_answers_and_retries(self):
+    def test_needs_answer_panel_saves_to_the_bank(self):
         job = {
             "key": "TorcRobotics_8945038002", "company": "Torc Robotics",
-            "title": "Autonomy Software Integration Engineer II", "match": 74,
+            "title": "Autonomy Software Integration Engineer II",
             "url": "https://job-boards.greenhouse.io/torcrobotics/jobs/8945038002",
-            "ready": False, "status": "ready", "stage": "Ready",
-            "apply_status": "needs_attention",
-            "apply_reason": "required fields need your input",
-            "questions": ["Do you have any relatives at this company?*"],
-            "resume": "r.pdf", "cover": "c.pdf", "job_md": "Job.md",
+            "ready": True, "status": "ready", "stage": "Ready", "error": "",
+            "apply_status": "needs_attention", "apply_stage": "Needs your answer",
+            "apply_reason": "answer the required field(s) to continue",
+            "questions": ["Do you require sponsorship?"],
         }
         calls = []
+
+        def answer(route):
+            calls.append(route.request.post_data_json)
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps({"ok": True}))
+
         with sync_playwright() as runtime:
             browser = runtime.chromium.launch(headless=True)
             page = browser.new_page()
@@ -185,23 +192,21 @@ class PlaywrightUiTests(unittest.TestCase):
             page.route("**/api/live", lambda route: route.fulfill(
                 status=200, content_type="application/json",
                 body=json.dumps({"ok": True, "jobs": [job], "metrics": {},
-                                 "tailoring": {}, "applying": {}})))
-
-            def answers(route):
-                calls.append(route.request.post_data_json)
-                route.fulfill(status=200, content_type="application/json",
-                              body=json.dumps({"ok": True, "saved": 1}))
-
-            page.route("**/api/jobs/*/answers", answers)
+                                 "tailoring": {}, "applying": {},
+                                 "apply_batch": {"running": True, "index": 1, "total": 1,
+                                                 "current": "Torc Robotics, Role"}})))
+            page.route("**/api/apply/answer", answer)
             page.goto(f"http://127.0.0.1:{self.port}/", wait_until="domcontentloaded")
             page.get_by_role("button", name="Jobs", exact=True).click()
-            page.locator("[data-question]").fill("No")
-            page.get_by_role("button", name="SAVE ANSWERS & RETRY").click()
-            page.locator("#toast.show").wait_for(state="visible", timeout=10000)
-            self.assertEqual(calls[0]["answers"],
-                             {"Do you have any relatives at this company?*": "No"})
+            panel = page.locator("#applyAnswer")
+            panel.wait_for(state="visible", timeout=10000)
+            panel.locator("input").fill("Yes")
+            panel.get_by_role("button", name="Save and continue").click()
+            page.wait_for_timeout(1200)
+            self.assertTrue(calls, "the answer route was not called")
+            self.assertEqual(calls[0]["field_id"], "Do you require sponsorship?")
+            self.assertEqual(calls[0]["value"], "Yes")
             browser.close()
-
 
     def test_dashboard_shows_only_agent_and_manual_applications(self):
         applied = [

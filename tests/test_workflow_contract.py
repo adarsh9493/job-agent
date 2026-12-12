@@ -1336,13 +1336,15 @@ class UiTests(unittest.TestCase):
             self.assertNotIn("ACME_0", [row["key"] for row in rows])
             self.assertEqual(rows[0]["key"], "ACME_1")
 
-    def test_search_config_and_batch_endpoints_are_wired(self):
+    def test_search_config_and_apply_endpoints_are_wired(self):
         source = read(ROOT / "scripts" / "ui" / "server.py")
-        for route in ("/api/search/profile", "/api/batch/start", "/api/batch/stop"):
+        for route in ("/api/search/profile", "/api/apply/start", "/api/apply/stop",
+                      "/api/apply/answer", "/api/jobs/mark-manual"):
             self.assertIn(route, source)
         html = read(ROOT / "web" / "index.html")
-        for token in ('id="batchApply"', 'id="batchStatus"', 'id="batchStop"',
-                      "Agent apply to remaining jobs", "/api/batch/start"):
+        for token in ('id="applySelected"', 'id="manualSelected"', 'id="applyStop"',
+                      "Agent apply (", "Mark applied manually (", "/api/apply/start",
+                      "/api/jobs/mark-manual"):
             self.assertIn(token, html)
         config = json.loads((ROOT / "config" / "search-profile.json")
                             .read_text(encoding="utf-8"))
@@ -1653,16 +1655,16 @@ class UiTests(unittest.TestCase):
         for token in (
             "system-ui", ":focus-visible", "aria-live",
             "api(\"/api/metrics\")", "metricsResponse.metrics",
-            'id="legalBadge"', "Proceed with tailoring", "AGENT APPLY",
-            "APPLIED MANUALLY", "Retry", "--accent:#176b65",
+            'id="legalBadge"', "Proceed with tailoring", "Agent apply (",
+            "Mark applied manually (", "Stop after current job", "--accent:#176b65",
             ".applied-summary", ".applied-row", "Applied by agent",
             ".badge.good", ".badge.warn",
             "brand-mark", "Private local workspace", ".page-heading",
             "Dashboard", "Proceed with tailoring", "id=\"tailoringStart\"",
             "function skipSearchCandidate(candidate, item)", "function waitForTailoring()",
             ".candidate-actions .posting-action",
-            ".candidate-actions .skip-action", "function startAgentApply(key)",
-            "function startManualApply(key)", "api(\"/api/live\")",
+            ".candidate-actions .skip-action", "function renderApplyState()",
+            "function renderAnswerPanel()", "api(\"/api/live\")",
             "function jobStage(job)", "function renderAppliedJobs(rows)",
         ):
             self.assertIn(token, html)
@@ -1900,33 +1902,73 @@ class StageTests(unittest.TestCase):
 
 
 
-class BatchTests(unittest.TestCase):
-    def test_batch_processes_one_job_at_a_time_and_parks_failures(self):
-        rows = [
-            {"key": "acme|1", "company": "ACME", "title": "Role 1", "url": "https://x/1"},
-            {"key": "acme|2", "company": "ACME", "title": "Role 2", "url": "https://x/2"},
-        ]
-        updates = []
-        stages = {"acme|1": {"stage": "tailored", "folder": "ACME_1"},
-                  "acme|2": {"stage": "tailored", "folder": "ACME_2"}}
-        with patch.object(ui_server, "batch_state",
-                          side_effect=lambda: {"stop_requested": False}), \
-             patch.object(ui_server, "_best_stage",
-                          side_effect=lambda key, url="": stages.get(key, {})), \
-             patch.object(ui_server, "_set_batch",
-                          side_effect=lambda **patch: updates.append(patch) or {"ok": True}), \
-             patch.object(ui_server, "start_agent_apply",
-                          side_effect=[{"ok": True, "status": "applying"},
-                                       {"ok": True, "status": "applying"}]), \
-             patch.object(ui_server, "_wait_batch",
-                          side_effect=["submitted", "needs_attention"]), \
-             patch.object(ui_server, "apply_job_state", return_value={
-                 "ACME_2": {"status": "needs_attention", "reason": "captcha"}}):
-            ui_server._run_batch(rows)
-        self.assertEqual(updates[0]["current"], "ACME · Role 1")
-        self.assertEqual(updates[-1]["parked"][0]["company"], "ACME")
-        self.assertFalse(updates[-1]["running"])
+class ApplyBatchTests(unittest.TestCase):
+    """Part F: validation, event mapping and safe stop for the apply batch."""
 
+    def _rows(self):
+        return [{"key": "ACME_1", "company": "ACME", "title": "Role 1"},
+                {"key": "ACME_2", "company": "ATLAS", "title": "Role 2"}]
+
+    def test_start_requires_confirm_and_keys(self):
+        self.assertEqual(ui_server.start_apply_batch(["ACME_1"], None)["_status"], 400)
+        self.assertEqual(ui_server.start_apply_batch([], True)["_status"], 400)
+        self.assertEqual(ui_server.start_apply_batch(["ACME_1"], False)["_status"], 400)
+
+    def test_unknown_key_is_a_404(self):
+        with patch.object(ui_server, "jobs", return_value=self._rows()), \
+             patch.object(ui_server, "_current", return_value=Path("C:/nope")):
+            self.assertEqual(ui_server.start_apply_batch(["NOPE"], True)["_status"], 404)
+
+    def test_running_batch_returns_409(self):
+        with patch.object(ui_server, "jobs", return_value=self._rows()), \
+             patch.object(ui_server, "_current", return_value=Path("C:/nope")):
+            ui_server._APPLY_BATCH["running"] = True
+            result = ui_server.start_apply_batch(["ACME_1"], True)
+        ui_server._APPLY_BATCH["running"] = False
+        self.assertEqual(result["_status"], 409)
+        self.assertEqual(result["error"], "apply batch already running")
+
+    def test_events_map_to_badges_and_tracking(self):
+        stages = []
+        with patch.object(ui_server, "_set_apply") as set_apply, \
+             patch.object(ui_server, "_set_stage",
+                          side_effect=lambda **kw: stages.append(kw)):
+            ui_server._apply_event("start", {"key": "ACME_1", "index": 1, "total": 2,
+                                             "company": "ACME", "title": "Role 1"})
+            ui_server._apply_event("captcha", {"key": "ACME_1"})
+            ui_server._apply_event("needs_answer", {"key": "ACME_1", "questions": ["Sponsorship?"]})
+            ui_server._apply_event("submitted", {"key": "ACME_1", "tracking_ok": True})
+            ui_server._apply_event("dry_run", {"key": "ACME_1"})
+            ui_server._apply_event("needs_attention", {"key": "ACME_1", "reason": "timeout"})
+            ui_server._apply_event("finished", {})
+
+        badges = [call.args[1].get("stage") for call in set_apply.call_args_list]
+        self.assertEqual(badges, ["Applying", "Waiting for you (CAPTCHA)", "Needs your answer",
+                                  "Submitted", "Dry run", "Needs attention"])
+        self.assertEqual(stages[0]["stage"], "applied_agent")
+        self.assertFalse(ui_server._APPLY_BATCH["running"])
+
+    def test_mark_manual_uses_the_single_finalize_path(self):
+        with patch.object(ui_server, "jobs", return_value=self._rows()), \
+             patch.object(ui_server, "applied_manually",
+                          side_effect=lambda key: {"ok": True, "status": "submitted"}) as manual:
+            result = ui_server.mark_manual(["ACME_1", "ACME_2"])
+        self.assertTrue(result["ok"])
+        self.assertEqual([call.args[0] for call in manual.call_args_list],
+                         ["ACME_1", "ACME_2"])
+
+    def test_mark_manual_rejects_empty_and_unknown(self):
+        self.assertEqual(ui_server.mark_manual([])["_status"], 400)
+        with patch.object(ui_server, "jobs", return_value=self._rows()):
+            self.assertEqual(ui_server.mark_manual(["NOPE"])["_status"], 404)
+
+    def test_stop_requests_a_safe_stop_only_while_running(self):
+        ui_server._APPLY_BATCH.update({"running": True, "stop_requested": False})
+        result = ui_server.stop_apply_batch()
+        self.assertTrue(result["stopping"])
+        self.assertTrue(ui_server._APPLY_BATCH["stop_requested"])
+        ui_server._APPLY_BATCH.update({"running": False, "stop_requested": False})
+        self.assertFalse(ui_server.stop_apply_batch()["stopping"])
 
 
 class ApplicationFlowTests(unittest.TestCase):
@@ -2018,7 +2060,6 @@ class ApplicationFlowTests(unittest.TestCase):
                 "key": "ACME_1", "company": "ACME", "title": "Role",
                 "url": "https://x/1", "match": 74, "ready": True}), \
              patch.object(ui_server, "_ensure_running", return_value={"ok": True}), \
-             patch.object(ui_server, "apply_choices", return_value={"ACME_1": "agent"}), \
              patch.object(ui_server, "_set_apply",
                           side_effect=lambda key, patch_value: started.append(patch_value)), \
              patch.object(ui_server, "apply_job_state", return_value={}), \
@@ -2030,7 +2071,6 @@ class ApplicationFlowTests(unittest.TestCase):
         thread.assert_called_once()
 
         with patch.object(ui_server, "_find_job", return_value={"ready": True}), \
-             patch.object(ui_server, "apply_choices", return_value={"ACME_1": "agent"}), \
              patch.object(ui_server, "apply_job_state",
                           return_value={"ACME_1": {"status": "applying"}}):
             second = ui_server.start_agent_apply("ACME_1")
@@ -2099,7 +2139,6 @@ class ApplicationFlowTests(unittest.TestCase):
                 "url": "https://x/1", "match": 74, "apply_status": "needs_attention"}), \
              patch.object(ui_server, "_ready_docs", return_value={"ready": True}), \
              patch.object(ui_server, "_ensure_running", return_value={"ok": True}), \
-             patch.object(ui_server, "apply_choices", return_value={"ACME_1": "agent"}), \
              patch.object(ui_server, "_set_apply",
                           side_effect=lambda key, patch_value: started.append(patch_value)), \
              patch.object(ui_server, "apply_job_state", return_value={
@@ -2109,65 +2148,6 @@ class ApplicationFlowTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(started[0]["status"], "applying")
         thread.assert_called_once()
-
-    def test_agent_apply_refuses_a_job_left_on_the_manual_default(self):
-        with patch.object(ui_server, "_find_job", return_value={
-                "key": "ACME_1", "company": "ACME", "title": "Role",
-                "url": "https://x/1", "match": 74, "ready": True}), \
-             patch.object(ui_server, "apply_choices", return_value={}), \
-             patch.object(ui_server, "_profile_payload",
-                          return_value={"application_mode": "manual"}), \
-             patch.object(ui_server, "_set_apply") as set_apply, \
-             patch.object(ui_server.threading, "Thread") as thread:
-            result = ui_server.start_agent_apply("ACME_1")
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["error"],
-                         "This job is set to manual. Choose Agent apply for this job to override.")
-        self.assertEqual(result["source"], "profile")
-        set_apply.assert_not_called()
-        thread.assert_not_called()
-
-    def test_agent_apply_proceeds_on_an_explicit_per_job_choice(self):
-        started = []
-        with patch.object(ui_server, "_find_job", return_value={
-                "key": "ACME_1", "company": "ACME", "title": "Role",
-                "url": "https://x/1", "match": 74, "ready": True}), \
-             patch.object(ui_server, "apply_choices", return_value={"ACME_1": "agent"}), \
-             patch.object(ui_server, "_profile_payload",
-                          return_value={"application_mode": "manual"}), \
-             patch.object(ui_server, "_ensure_running", return_value={"ok": True}), \
-             patch.object(ui_server, "_set_apply",
-                          side_effect=lambda key, patch_value: started.append(patch_value)), \
-             patch.object(ui_server, "apply_job_state", return_value={}), \
-             patch.object(ui_server.threading, "Thread") as thread:
-            result = ui_server.start_agent_apply("ACME_1")
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["status"], "applying")
-        self.assertEqual(started[0]["status"], "applying")
-        thread.assert_called_once()
-
-    def test_unknown_job_key_is_a_404(self):
-        with patch.object(ui_server, "_find_job", return_value=None):
-            result = ui_server.set_choice("NOPE_999", "agent")
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["_status"], 404)
-
-    def test_invalid_choice_is_a_400(self):
-        result = ui_server.set_choice("ACME_1", "sometimes")
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["_status"], 400)
-
-    def test_choice_route_sets_the_agent_override(self):
-        saved = []
-        with patch.object(ui_server, "_find_job", return_value={"key": "ACME_1"}), \
-             patch.object(ui_server, "apply_choices", return_value={}), \
-             patch.object(ui_server, "run",
-                          side_effect=lambda *args: saved.append(args) or subprocess.CompletedProcess(
-                              args, 0, "{}", "")):
-            result = ui_server.set_choice("ACME_1", "agent")
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["choice"], "agent")
-        self.assertTrue(saved and "save" in saved[0])
 
     def test_manual_and_agent_completion_reach_the_same_end_state(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -2286,9 +2266,9 @@ class ApplicationFlowTests(unittest.TestCase):
             self.assertIn(route, source)
         html = read(ROOT / "web" / "index.html")
         self.assertIn("/api/tailoring/start", html)
-        self.assertIn("/apply`", html)
-        self.assertIn("/manual`", html)
-        self.assertIn("/retry`", html)
+        self.assertIn("/api/apply/start", html)
+        self.assertIn("/api/jobs/mark-manual", html)
+        self.assertIn("/api/apply/stop", html)
 
 
 if __name__ == "__main__":

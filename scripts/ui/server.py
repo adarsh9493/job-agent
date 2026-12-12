@@ -48,6 +48,10 @@ _SEARCH_LOCK = threading.Lock()
 _TAILOR_LOCK = threading.Lock()
 _TAILOR_BATCH = {"running": False, "index": 0, "total": 0, "current": ""}
 _TAILOR_BATCH_LOCK = threading.Lock()
+_APPLY_BATCH = {"running": False, "index": 0, "total": 0, "current": "",
+                "stop_requested": False}
+_APPLY_BATCH_LOCK = threading.Lock()
+_APPLY_ANSWER = {"event": threading.Event(), "job": "", "questions": []}
 _APPLY_LOCK = threading.Lock()
 _SEARCH_JOB = {"status": "idle", "started_at": "", "finished_at": "",
                "progress": "No search has been run yet.", "done": 0, "total": 0,
@@ -119,15 +123,6 @@ def _profile_payload() -> dict:
     return _PROFILE_CACHE["payload"]
 
 
-def resolved_choice(key: str) -> dict:
-    """Explicit per-job choice wins; otherwise the profile default (manual when unset)."""
-    explicit = str(apply_choices().get(key) or "").strip().lower()
-    if explicit in {"agent", "manual"}:
-        return {"choice": explicit, "source": "job"}
-    mode = str(_profile_payload().get("application_mode") or "manual").strip().lower()
-    return {"choice": "agent" if mode == "agent" else "manual", "source": "profile"}
-
-
 def last_checkpoint() -> str:
     return str(_read_state().get("last_updated") or "")
 
@@ -193,11 +188,6 @@ def boot() -> dict:
         "last_checkpoint": last_checkpoint(),
         "model": configured_model(),
     }
-
-
-def apply_choices() -> dict:
-    value = _state_get("apply_choices", {})
-    return value if isinstance(value, dict) else {}
 
 
 def search_focus() -> str:
@@ -368,6 +358,7 @@ def search_snapshot() -> dict:
             "proposals": company_policy.proposals(),
             "tailoring": tailoring_state(),
             "tailoring_batch": dict(_TAILOR_BATCH),
+            "apply_batch": dict(_APPLY_BATCH),
         },
     }
 
@@ -568,109 +559,6 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
                                 "error": str(error)[:400]})
 
 
-def batch_state() -> dict:
-    value = _state_get("batch_apply", {})
-    return value if isinstance(value, dict) else {}
-
-
-def _set_batch(**patch) -> dict:
-    rows = {**batch_state(), **patch, "updated_at": _now()}
-    saved = save_state({"batch_apply": rows})
-    return {"ok": bool(saved.get("ok")), **rows, "output": saved.get("output", "")}
-
-
-def _batch_candidates() -> list[dict]:
-    last = state_value("last_search", {})
-    last = last if isinstance(last, dict) else {}
-    skipped = state_value("skipped_candidates", {})
-    skipped = skipped if isinstance(skipped, dict) else {}
-    rows = []
-    for candidate in last.get("candidates") or []:
-        key = str(candidate.get("key") or "")
-        if not key or key in skipped:
-            continue
-        stage = _best_stage(key, str(candidate.get("url") or ""))
-        folder = str(stage.get("folder") or "")
-        if resolved_choice(folder or key)["choice"] != "agent":
-            continue  # never auto-apply a job the user left on manual
-        if stage.get("stage") in {"candidate", "tailored"}:
-            rows.append({**candidate, "stage": stage.get("stage"),
-                         "folder": folder})
-    return rows
-
-
-def _wait_batch(kind: str, key: str, targets: set[str], timeout: int = 360) -> str:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if kind == "tailor":
-            record = tailoring_state().get(key) or {}
-        elif kind == "apply":
-            record = apply_job_state().get(key) or {}
-        else:
-            record = {}
-        if str(record.get("status") or "") in targets:
-            return str(record.get("status"))
-        time.sleep(2)
-    return "timeout"
-
-
-def _run_batch(rows: list[dict]) -> None:
-    parked = []
-    total = len(rows)
-    for index, candidate in enumerate(rows, start=1):
-        if batch_state().get("stop_requested"):
-            break
-        company = str(candidate.get("company") or "")
-        title = str(candidate.get("title") or "")
-        _set_batch(running=True, index=index, total=total, current=f"{company} · {title}",
-                   parked=parked, error="")
-        record = _best_stage(str(candidate.get("key") or ""),
-                             str(candidate.get("url") or ""))
-        stage = str(record.get("stage") or "")
-        folder = str(record.get("folder") or "")
-        if stage != "tailored":
-            started = start_tailoring(candidate)
-            if not started.get("ok"):
-                parked.append({"company": company, "title": title,
-                               "reason": started.get("error", "tailoring failed")})
-                continue
-            folder = started.get("key", "")
-            if _wait_batch("tailor", folder, {"ready", "error"}) != "ready":
-                reason = (tailoring_state().get(folder) or {}).get("error", "tailoring failed")
-                parked.append({"company": company, "title": title, "reason": reason})
-                continue
-        else:
-            folder = str(candidate.get("folder") or "")
-        started = start_agent_apply(folder)
-        if not started.get("ok"):
-            parked.append({"company": company, "title": title,
-                           "reason": started.get("error", "apply could not start")})
-            continue
-        result = _wait_batch("apply", folder, {"submitted", "needs_attention"})
-        if result != "submitted":
-            reason = (apply_job_state().get(folder) or {}).get("reason", "needs attention")
-            parked.append({"company": company, "title": title, "reason": reason})
-    _set_batch(running=False, current="", stopped=bool(batch_state().get("stop_requested")),
-               parked=parked, finished_at=_now())
-
-
-def start_batch() -> dict:
-    current = batch_state()
-    if current.get("running"):
-        return {"ok": False, "error": "a batch is already running"}
-    rows = _batch_candidates()
-    if not rows:
-        return {"ok": False, "error": "no remaining candidates to apply"}
-    _set_batch(running=True, stop_requested=False, index=0, total=len(rows),
-               current="Starting batch", parked=[], error="")
-    threading.Thread(target=_run_batch, args=(rows,), daemon=True).start()
-    return {"ok": True, "total": len(rows)}
-
-
-def stop_batch() -> dict:
-    return _set_batch(stop_requested=True)
-
-
 def prepare_candidate(payload: dict) -> dict:
     """Fetch one specific JD, then apply JD-only gates. No browsing or submit."""
     url = str(payload.get("url") or "")
@@ -805,7 +693,8 @@ def _run_tailoring(folder: str, data: dict) -> None:
             })
             _set_stage(candidate_key=data.get("key", ""), folder=folder, stage="tailored",
                        company=data.get("company"), title=data.get("title"),
-                       url=data.get("url"), error="")
+                       url=data.get("url"), error="",
+                       tier=data.get("tier") or "", score=prepared.get("score", 0))
         finally:
             Path(name).unlink(missing_ok=True)
     except Exception as error:
@@ -859,11 +748,6 @@ def start_agent_apply(key: str) -> dict:
     if job is None:
         _ui_log("apply_not_found", key=key)
         return {"ok": False, "error": "job not found"}
-    choice = resolved_choice(key)
-    if choice["choice"] != "agent":
-        _ui_log("apply_refused_manual", key=key, source=choice["source"])
-        return {"ok": False, "choice": "manual", "source": choice["source"],
-                "error": "This job is set to manual. Choose Agent apply for this job to override."}
     if not job.get("ready"):
         docs = _ready_docs(_current() / key)
         if not docs.get("ready"):
@@ -954,6 +838,154 @@ def save_answers(key: str, payload: dict) -> dict:
     return {"ok": bool(started.get("ok")), "saved": len(cleaned),
             "status": started.get("status", ""),
             "error": started.get("error", "")}
+
+
+def _apply_event(kind: str, payload: dict) -> None:
+    key = str(payload.get("key") or "")
+    if kind == "start":
+        _set_apply(key, {"status": "applying", "stage": "Applying", "reason": "",
+                         "questions": [], "company": payload.get("company"),
+                         "title": payload.get("title"), "started_at": _now(),
+                         "applied_by": "Agent", "dry_run": False})
+        with _APPLY_BATCH_LOCK:
+            _APPLY_BATCH.update({"index": int(payload.get("index") or 0),
+                                 "total": int(payload.get("total") or 0),
+                                 "current": f"{payload.get('company')}, {payload.get('title')}"})
+    elif kind == "captcha":
+        _set_apply(key, {"status": "needs_attention", "stage": "Waiting for you (CAPTCHA)",
+                         "reason": "CAPTCHA: solve it in the open browser",
+                         "questions": []})
+    elif kind == "needs_answer":
+        _set_apply(key, {"status": "needs_attention", "stage": "Needs your answer",
+                         "reason": "answer the required field(s) to continue",
+                         "questions": payload.get("questions") or []})
+        with _APPLY_BATCH_LOCK:
+            _APPLY_ANSWER.update({"job": key,
+                                  "questions": payload.get("questions") or []})
+            _APPLY_ANSWER["event"].clear()
+    elif kind == "submitted":
+        reason = ("Submitted; tracker updated" if payload.get("tracking_ok", True)
+                  else f"Submitted, but tracking failed: {payload.get('tracking_error')}")
+        _set_apply(key, {"status": "submitted", "stage": "Submitted", "reason": reason,
+                         "finished_at": _now()})
+        _set_stage(candidate_key="", folder=key, stage="applied_agent")
+        _ui_log("agent_apply_submitted", key=key, dry_run=False)
+    elif kind == "dry_run":
+        _set_apply(key, {"status": "needs_attention", "stage": "Dry run",
+                         "reason": "Dry run: form filled and verified twice; nothing was submitted",
+                         "finished_at": _now()})
+    elif kind == "needs_attention":
+        _set_apply(key, {"status": "needs_attention", "stage": "Needs attention",
+                         "reason": payload.get("reason") or "apply needs attention",
+                         "finished_at": _now()})
+    elif kind == "finished":
+        with _APPLY_BATCH_LOCK:
+            _APPLY_BATCH.update({"running": False, "current": "",
+                                 "stop_requested": False})
+
+
+def _batch_wait_for_answer(job: str, questions: list[str], timeout: int,
+                           stop_requested) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if stop_requested and stop_requested():
+            return False
+        if _APPLY_ANSWER["event"].wait(1.0):
+            _APPLY_ANSWER["event"].clear()
+            with _APPLY_BATCH_LOCK:
+                return _APPLY_ANSWER.get("job") == job
+    return False
+
+
+def _run_apply_batch(keys: list[str], dry_run: bool) -> None:
+    try:
+        import apply_batch
+        apply_batch.run(keys, dry_run=dry_run, on_event=_apply_event,
+                        stop_requested=lambda: _APPLY_BATCH["stop_requested"],
+                        wait_for_answer=_batch_wait_for_answer)
+    except Exception as error:
+        _ui_log("apply_batch_exception", error=str(error)[:300])
+    finally:
+        with _APPLY_BATCH_LOCK:
+            _APPLY_BATCH.update({"running": False, "current": "", "stop_requested": False})
+
+
+def start_apply_batch(keys, confirm) -> dict:
+    if confirm is not True:
+        return {"ok": False, "error": "explicit confirm and keys required", "_status": 400}
+    wanted = [str(key).strip() for key in (keys or []) if str(key).strip()]
+    if not wanted:
+        return {"ok": False, "error": "explicit confirm and keys required", "_status": 400}
+    rows = jobs()
+    by_key = {str(row.get("key")): row for row in rows}
+    for key in wanted:
+        if key in by_key:
+            continue
+        if (_current() / key).is_dir():
+            return {"ok": False, "error": "job is not on the Jobs page", "_status": 400}
+        return {"ok": False, "error": "unknown job", "_status": 404}
+    with _APPLY_BATCH_LOCK:
+        if _APPLY_BATCH["running"]:
+            return {"ok": False, "error": "apply batch already running", "_status": 409}
+        _APPLY_BATCH.update({"running": True, "index": 0, "total": len(wanted),
+                             "current": "", "stop_requested": False})
+    opened = _ensure_running()
+    if not opened.get("ok"):
+        with _APPLY_BATCH_LOCK:
+            _APPLY_BATCH.update({"running": False})
+        return opened
+    order = [str(row.get("key")) for row in rows if str(row.get("key")) in wanted]
+    dry_run = os.environ.get("JOB_AGENT_APPLY_DRY_RUN") == "1"
+    threading.Thread(target=_run_apply_batch, args=(order, dry_run), daemon=True).start()
+    return {"ok": True, "total": len(order)}
+
+
+def stop_apply_batch() -> dict:
+    with _APPLY_BATCH_LOCK:
+        running = _APPLY_BATCH["running"]
+        _APPLY_BATCH["stop_requested"] = running
+    return {"ok": True, "running": running, "stopping": running}
+
+
+def apply_answer(payload: dict) -> dict:
+    job = str(payload.get("job") or "").strip()
+    field = re.sub(r"\s+", " ", str(payload.get("field_id") or "")).strip()
+    value = str(payload.get("value") or "").strip()
+    if not job or not field or not value:
+        return {"ok": False, "error": "job, field_id and value are required", "_status": 400}
+    result = run("scripts/runtime/answers.py", "add", field, value)
+    if result.returncode != 0:
+        return {"ok": False, "error": (result.stdout + result.stderr).strip()[-300:]}
+    with _APPLY_BATCH_LOCK:
+        if _APPLY_ANSWER.get("job") != job:
+            return {"ok": False, "error": "this job is not waiting for an answer"}
+        _APPLY_ANSWER["event"].set()
+    return {"ok": True}
+
+
+def mark_job_attention(payload: dict) -> dict:
+    job = str(payload.get("job") or "").strip()
+    if not job:
+        return {"ok": False, "error": "job is required", "_status": 400}
+    with _APPLY_BATCH_LOCK:
+        if _APPLY_ANSWER.get("job") != job:
+            return {"ok": False, "error": "this job is not waiting for an answer"}
+        _APPLY_ANSWER["event"].set()
+    return {"ok": True}
+
+
+def mark_manual(keys) -> dict:
+    wanted = [str(key).strip() for key in (keys or []) if str(key).strip()]
+    if not wanted:
+        return {"ok": False, "error": "keys are required", "_status": 400}
+    known = {str(row.get("key")) for row in jobs()}
+    results = {}
+    for key in wanted:
+        if key not in known:
+            return {"ok": False, "error": "unknown job", "_status": 404}
+    for key in wanted:
+        results[key] = applied_manually(key)
+    return {"ok": all(result.get("ok") for result in results.values()), "results": results}
 
 
 def applied_manually(key: str) -> dict:
@@ -1370,6 +1402,7 @@ def _ready_docs(folder: Path) -> dict:
         "url": meta.get("job link") or "",
         "location": meta.get("location") or "",
         "visa": meta.get("visa sponsorship") or "Not sure",
+        "tier": meta.get("tier") or "",
         "match": int(score.group()) if score else 0,
         "resume": pdfs[0].name if pdfs else None,
         "cover": covers[0].name if covers else None,
@@ -1397,16 +1430,18 @@ def jobs() -> list[dict]:
             (_norm(docs["company"]), _norm(docs["title"])))
         if str((match or {}).get("reason") or "") == "closed":
             continue
-        choice = resolved_choice(folder.name)
         row = {
             "key": folder.name, **docs,
             "candidate_key": stage.get("candidate_key") or "",
             "status": "ready", "stage": "Ready", "error": "",
-            "choice": choice["choice"], "choice_source": choice["source"],
+            "tier": stage.get("tier") or docs.get("tier") or "",
+            "score": (stage.get("score") if stage.get("score") is not None
+                      else docs.get("match")),
         }
         applied_now = applying.get(folder.name) or {}
         if applied_now.get("status") in {"applying", "needs_attention"}:
             row["apply_status"] = applied_now["status"]
+            row["apply_stage"] = applied_now.get("stage", "")
             row["apply_reason"] = applied_now.get("reason", "")
             row["questions"] = applied_now.get("questions") or []
         rows.append(row)
@@ -1483,6 +1518,8 @@ def prepare_checkpoint() -> tuple[bool, str]:
 def set_mode(mode: str) -> dict:
     if mode not in {"running", "stopped"}:
         return {"ok": False, "error": "invalid mode"}
+    if mode == "stopped":
+        stop_apply_batch()
     if mode == "running":
         ok, error = prepare_checkpoint()
         if not ok:
@@ -1505,27 +1542,6 @@ def set_mode(mode: str) -> dict:
             return {"ok": False, "error": _output(check) or "checkpoint validation failed",
                     "output": output, "brief": boot().get("brief", {})}
     return {"ok": True, "output": output, "brief": boot().get("brief", {})}
-
-
-def set_choice(key: str, choice: str) -> dict:
-    if choice not in {"manual", "agent"}:
-        return {"ok": False, "error": "invalid choice; use agent or manual", "_status": 400}
-    if not key or "/" in key or "\\" in key or ".." in key:
-        return {"ok": False, "error": "job not found", "_status": 404}
-    if _find_job(key) is None:
-        return {"ok": False, "error": "job not found", "_status": 404}
-    choices = apply_choices()
-    choices[key] = choice
-    payload = {"apply_choices": choices}
-    handle, name = tempfile.mkstemp(prefix="choice-", suffix=".json", dir=str(DATA / "state"))
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            json.dump(payload, stream)
-        result = run("scripts/runtime/checkpoint.py", "save", "--file", name)
-        return {"ok": result.returncode == 0, "choice": choice,
-                "output": (result.stdout + result.stderr).strip()}
-    finally:
-        Path(name).unlink(missing_ok=True)
 
 
 def _find_job(key: str) -> dict | None:
@@ -1622,8 +1638,9 @@ def live_payload() -> dict:
     return {"ok": True, "jobs": jobs(),
             "metrics": metrics_payload().get("metrics") or {},
             "applied_jobs": summary.get("applied_jobs") or [],
+            "apply_batch": dict(_APPLY_BATCH),
             "tailoring": tailoring_state(), "applying": apply_job_state(),
-            "batch": batch_state()}
+            }
 
 
 def queue_rows() -> dict:
@@ -1730,21 +1747,12 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith("/api/jobs/") and path.endswith("/retry"):
             key = unquote(path.removeprefix("/api/jobs/").removesuffix("/retry")).strip("/")
             self._json(retry_tailoring(key))
-        elif path.startswith("/api/jobs/"):
-            key = unquote(path.removeprefix("/api/jobs/")).strip("/")
-            result = set_choice(key, str(payload.get("choice", "")))
-            status = int(result.pop("_status", 200))
-            self._json(result, status)
         elif path == "/api/focus":
             self._json(set_focus(str(payload.get("focus", ""))))
         elif path == "/api/search/start":
             result = start_search(payload.get("keys"))
             status = int(result.pop("_status", 200))
             self._json(result, status)
-        elif path == "/api/batch/start":
-            self._json(start_batch())
-        elif path == "/api/batch/stop":
-            self._json(stop_batch())
         elif path == "/api/candidate/jd":
             self._json(prepare_candidate(payload))
         elif path == "/api/candidate/tailor":
@@ -1752,6 +1760,24 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith("/api/candidates/") and path.endswith("/skip"):
             key = unquote(path.removeprefix("/api/candidates/").removesuffix("/skip")).strip("/")
             result = skip_candidate_key(key)
+            status = int(result.pop("_status", 200))
+            self._json(result, status)
+        elif path == "/api/apply/start":
+            result = start_apply_batch(payload.get("keys"), payload.get("confirm"))
+            status = int(result.pop("_status", 200))
+            self._json(result, status)
+        elif path == "/api/apply/stop":
+            self._json(stop_apply_batch())
+        elif path == "/api/apply/answer":
+            result = apply_answer(payload)
+            status = int(result.pop("_status", 200))
+            self._json(result, status)
+        elif path == "/api/apply/attention":
+            result = mark_job_attention(payload)
+            status = int(result.pop("_status", 200))
+            self._json(result, status)
+        elif path == "/api/jobs/mark-manual":
+            result = mark_manual(payload.get("keys"))
             status = int(result.pop("_status", 200))
             self._json(result, status)
         elif path == "/api/tailoring/start":

@@ -222,11 +222,14 @@
     <section class="card">
       <h2>Prepared jobs <span id="jobsCount" class="badge">0</span>
         <span id="legalBadge" class="badge warn" hidden></span></h2>
-      <p class="muted">Live status updates automatically: Queued, Tailoring, Ready, Applying, Submitted or Needs my attention.</p>
+      <p class="muted">Select the jobs to apply to. The agent applies one at a time with a visible browser.</p>
+      <div id="applyAnswer" class="notice warn" hidden></div>
+      <div id="applyConfirm" class="notice warn" hidden></div>
       <div class="row">
-        <button id="batchApply" class="btn primary" type="button">Agent apply to remaining jobs</button>
-        <button id="batchStop" class="btn" type="button" hidden>Stop</button>
-        <span id="batchStatus" class="muted" hidden></span>
+        <button id="applySelected" class="btn primary" type="button">Agent apply (0)</button>
+        <button id="manualSelected" class="btn" type="button">Mark applied manually (0)</button>
+        <button id="applyStop" class="btn" type="button" hidden>Stop after current job</button>
+        <span id="applyProgress" class="muted" hidden></span>
       </div>
       <div id="jobsList" class="list"><div class="muted">Loading…</div></div>
     </section>
@@ -371,38 +374,6 @@ $("scanNow").onclick = async () => {
   }catch(error){ toast(error.message, true); }
   await refresh();
 };
-$("batchApply").onclick = async () => {
-  try{
-    const result = await post("/api/batch/start");
-    toast(result.ok ? `Batch started: ${result.total} job(s)`
-      : `Batch failed: ${display(result.error, "unknown error")}`, !result.ok);
-  }catch(error){ toast(error.message, true); }
-  await refresh();
-};
-$("batchStop").onclick = async () => {
-  try{
-    const result = await post("/api/batch/stop");
-    toast(result.ok ? "Stop requested; current job will finish first" : "Stop failed", !result.ok);
-  }catch(error){ toast(error.message, true); }
-  await refresh();
-};
-function renderBatch(batch){
-  const node = $("batchStatus");
-  const stop = $("batchStop");
-  const start = $("batchApply");
-  if(!batch || !Object.keys(batch).length){ node.hidden = true; stop.hidden = true; return; }
-  if(batch.running){
-    node.hidden = false; stop.hidden = false; start.disabled = true;
-    node.textContent = `Applying ${display(batch.index, 0)} of ${display(batch.total, 0)}: ${display(batch.current, "")}`;
-  }else{
-    start.disabled = false; stop.hidden = true;
-    const parked = (batch.parked || []).length;
-    node.hidden = !batch.finished_at;
-    node.textContent = batch.finished_at
-      ? `Batch finished${parked ? ` · ${parked} parked for your input` : ""}` : "";
-  }
-}
-
 function themeFilter(candidate){
   const boxes = [...document.querySelectorAll("#themeChips input[type=checkbox]")];
   if(!boxes.length) return true;
@@ -704,8 +675,93 @@ function jobsEditing(){
     .some(input => input.value.trim());
 }
 
+const uncheckedJobs = new Set();
+let confirmKeys = [];
+
+function jobBadge(job){
+  const applied = job.apply_status || "";
+  if(applied === "applying") return ["Applying", "warn"];
+  if(applied === "submitted") return ["Submitted", "good"];
+  if(applied === "needs_attention"){
+    const stage = job.apply_stage || "";
+    if(stage === "Waiting for you (CAPTCHA)") return ["Waiting for you (CAPTCHA)", "warn"];
+    if((job.questions || []).length) return ["Needs your answer", "warn"];
+    return [`Needs attention: ${display(job.apply_reason, "reason unknown")}`, "bad"];
+  }
+  return ["Ready", "good"];
+}
+
+function checkedJobs(){
+  return (latest.jobs || []).filter(job => !uncheckedJobs.has(job.key));
+}
+
+function renderApplyState(){
+  const batch = (latest.search || {}).apply_batch || {};
+  const checked = checkedJobs();
+  const apply = $("applySelected");
+  const manual = $("manualSelected");
+  apply.textContent = `Agent apply (${checked.length})`;
+  manual.textContent = `Mark applied manually (${checked.length})`;
+  apply.disabled = checked.length === 0 || Boolean(batch.running);
+  manual.disabled = checked.length === 0 || Boolean(batch.running);
+  $("applyStop").hidden = !batch.running;
+  const progress = $("applyProgress");
+  progress.hidden = !batch.running;
+  progress.textContent = batch.running
+    ? `Applying ${display(batch.index, 0)} of ${display(batch.total, 0)} - ${display(batch.current, "")}`
+    : "";
+}
+
+function renderAnswerPanel(){
+  const panel = $("applyAnswer");
+  clear(panel);
+  const waiting = (latest.jobs || []).find(job => (job.questions || []).length
+    && job.apply_status === "needs_attention");
+  if(!waiting){ panel.hidden = true; return; }
+  panel.hidden = false;
+  panel.appendChild(el("div", "", `Needs your answer: ${display(waiting.company)} · ${display(waiting.title)}`));
+  const inputs = {};
+  (waiting.questions || []).forEach(question => {
+    const row = el("label", "answer-row", question);
+    const input = el("input");
+    input.type = "text";
+    input.placeholder = "Your answer";
+    row.appendChild(input);
+    inputs[question] = input;
+    panel.appendChild(row);
+  });
+  const actions = el("div", "actions");
+  actions.appendChild(button("Save and continue", "small primary", async () => {
+    for(const [question, input] of Object.entries(inputs)){
+      const value = input.value.trim();
+      if(!value){
+        toast("Answer every field first", true);
+        return;
+      }
+      try{
+        const response = await post("/api/apply/answer", {job: waiting.key,
+                                                          field_id: question, value});
+        if(!response.ok) throw new Error(display(response.error, "could not save the answer"));
+      }catch(error){ toast(error.message, true); return; }
+    }
+    toast("Answer saved; continuing");
+    await refresh();
+  }));
+  actions.appendChild(button("Mark this job Needs attention", "small", async () => {
+    try{
+      await post("/api/apply/attention", {job: waiting.key});
+      toast("Marked Needs attention; continuing with the next job");
+    }catch(error){ toast(error.message, true); }
+    await refresh();
+  }));
+  panel.appendChild(actions);
+}
+
 function renderJobs(data){
   const jobs = data.jobs || [];
+  latest.jobs = jobs;
+  const known = new Set(jobs.map(job => job.key));
+  [...uncheckedJobs].forEach(key => { if(!known.has(key)) uncheckedJobs.delete(key); });
   const list = $("jobsList");
   clear(list);
   $("jobsCount").textContent = `${jobs.length} shown`;
@@ -713,20 +769,39 @@ function renderJobs(data){
   const legal = $("legalBadge");
   legal.hidden = !legalCount;
   legal.textContent = `${legalCount} legal blocker${legalCount === 1 ? "" : "s"} paused`;
-  if(!jobs.length){ list.appendChild(el("div", "muted", "No tailored jobs yet. Tailor a role from Search.")); return; }
+  if(!jobs.length){
+    list.appendChild(el("div", "muted", "No tailored jobs yet. Tailor a role from Search."));
+    renderApplyState();
+    renderAnswerPanel();
+    return;
+  }
   jobs.forEach(job => {
     const item = el("div", "item");
     const body = el("div", "stack");
-    body.appendChild(el("div", "item-title", `${display(job.company)} · ${display(job.title || job.key)}`));
-    const [stageLabel, stageClass] = jobStage(job);
+    const titleRow = el("div", "actions");
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = !uncheckedJobs.has(job.key);
+    box.dataset.job = job.key;
+    box.onchange = () => {
+      if(box.checked) uncheckedJobs.delete(job.key);
+      else uncheckedJobs.add(job.key);
+      renderApplyState();
+    };
+    titleRow.appendChild(box);
+    titleRow.appendChild(el("span", "item-title", `${display(job.company)} · ${display(job.title || job.key)}`));
+    body.appendChild(titleRow);
     const chips = el("div", "actions");
-    chips.appendChild(el("span", `badge ${stageClass}`, stageLabel));
-    chips.appendChild(el("span", `badge ${job.match ? "good" : ""}`, `Match ${display(job.match, 0)}%`));
-    chips.appendChild(el("span", "badge", `Visa: ${display(job.visa, "Not sure")}`));
+    const [label, badge] = jobBadge(job);
+    chips.appendChild(el("span", `badge ${badge}`, label));
+    if(job.tier) chips.appendChild(el("span", "badge", job.tier));
+    if(job.score !== undefined && job.score !== null && job.score !== ""){
+      chips.appendChild(el("span", "badge", `Score ${display(job.score, 0)}`));
+    }
     body.appendChild(chips);
-    if(job.apply_reason) body.appendChild(el("div", "item-meta", display(job.apply_reason)));
-    if(job.status === "error" && job.error) body.appendChild(el("div", "item-meta", display(job.error)));
-
+    if(job.apply_reason && job.apply_status === "needs_attention"){
+      body.appendChild(el("div", "item-meta", display(job.apply_reason)));
+    }
     const docs = el("div", "actions");
     if(job.resume){
       const link = el("a", "", "Resume");
@@ -743,7 +818,7 @@ function renderJobs(data){
       docs.appendChild(link);
     }
     if(job.job_md){
-      const link = el("a", "", "Job description");
+      const link = el("a", "", "Job.md");
       link.href = `/api/file/${encodeURIComponent(job.key)}/${encodeURIComponent(job.job_md)}`;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
@@ -757,127 +832,54 @@ function renderJobs(data){
       docs.appendChild(link);
     }
     body.appendChild(docs);
-
-    const choice = el("div", "actions job-choice");
-    choice.appendChild(el("span", "item-meta", "Apply mode:"));
-    [["agent", "Agent apply"], ["manual", "Manual"]].forEach(([value, label]) => {
-      const selected = (job.choice || "manual") === value;
-      const node = button(label, `small choice${selected ? " active" : ""}`, async () => {
-        choice.querySelectorAll("button").forEach(item => { item.disabled = true; });
-        try{
-          await post(`/api/jobs/${encodeURIComponent(job.key)}`, {choice: value});
-          toast(`Apply mode set to ${label.toLowerCase()}`);
-          await refresh();
-        }catch(error){
-          toast(error.message, true);
-          choice.querySelectorAll("button").forEach(item => { item.disabled = false; });
-        }
-      });
-      node.dataset.choice = value;
-      choice.appendChild(node);
-    });
-    body.appendChild(choice);
-
-    const actions = el("div", "actions job-actions");
-    if(job.status === "ready" && job.ready && !job.apply_status){
-      const agent = button("AGENT APPLY", "small", async () => {
-        actions.querySelectorAll("button").forEach(node => { node.disabled = true; });
-        await startAgentApply(job.key);
-      });
-      agent.classList.add("agent-apply");
-      const manual = button("APPLIED MANUALLY", "small", async () => {
-        actions.querySelectorAll("button").forEach(node => { node.disabled = true; });
-        await startManualApply(job.key);
-      });
-      manual.classList.add("manual-apply");
-      actions.appendChild(agent);
-      actions.appendChild(manual);
-    } else if(job.status === "error"){
-      const retry = button("Retry", "small", async () => {
-        retry.disabled = true;
-        await retryTailoring(job.key);
-      });
-      retry.classList.add("retry-action");
-      actions.appendChild(retry);
-    } else if(job.apply_status === "needs_attention"){
-      if((job.questions || []).length){
-        const form = el("div", "answer-form");
-        job.questions.forEach(question => {
-          const row = el("label", "answer-row", question);
-          const input = el("input");
-          input.type = "text";
-          input.dataset.question = question;
-          input.placeholder = "Your answer";
-          row.appendChild(input);
-          form.appendChild(row);
-        });
-        body.appendChild(form);
-      }
-      const retry = button((job.questions || []).length ? "SAVE ANSWERS & RETRY" : "RETRY AGENT APPLY", "small", async () => {
-        const answers = {};
-        body.querySelectorAll("[data-question]").forEach(input => {
-          if(input.value.trim()) answers[input.dataset.question] = input.value.trim();
-        });
-        if((job.questions || []).length && !Object.keys(answers).length){
-          toast("Answer at least one field first", true);
-          return;
-        }
-        actions.querySelectorAll("button").forEach(node => { node.disabled = true; });
-        if((job.questions || []).length){
-          await submitAnswers(job.key, answers);
-        } else {
-          await startAgentApply(job.key);
-        }
-      });
-      retry.classList.add("agent-apply");
-      const manual = button("APPLIED MANUALLY", "small", async () => {
-        actions.querySelectorAll("button").forEach(node => { node.disabled = true; });
-        await startManualApply(job.key);
-      });
-      manual.classList.add("manual-apply");
-      actions.appendChild(retry);
-      actions.appendChild(manual);
-    }
-    body.appendChild(actions);
     item.appendChild(body);
     list.appendChild(item);
   });
+  renderApplyState();
+  renderAnswerPanel();
 }
 
-async function startAgentApply(key){
-  try{
-    const response = await post(`/api/jobs/${encodeURIComponent(key)}/apply`);
-    if(!response.ok) throw new Error(display(response.error, "agent apply could not start"));
-    toast(response.already_running ? "Agent apply is already running"
-      : "Agent apply started: visible browser, guard and presubmit first");
-  }catch(error){ toast(error.message, true); }
-  await refresh();
+function renderConfirm(keys){
+  const panel = $("applyConfirm");
+  clear(panel);
+  confirmKeys = keys;
+  if(!keys.length){ panel.hidden = true; return; }
+  const chosen = (latest.jobs || []).filter(job => keys.includes(job.key));
+  panel.hidden = false;
+  panel.appendChild(el("div", "", `Apply to ${chosen.length} job(s) in this order?`));
+  chosen.forEach(job => panel.appendChild(el("div", "item-meta", `${display(job.company)} — ${display(job.title)}`)));
+  const actions = el("div", "actions");
+  actions.appendChild(button(`Apply to ${chosen.length} jobs`, "small primary", async () => {
+    try{
+      const response = await post("/api/apply/start", {keys: confirmKeys, confirm: true});
+      if(!response.ok) throw new Error(display(response.error, "apply could not start"));
+      panel.hidden = true;
+      toast(`Applying to ${display(response.total, 0)} job(s)`);
+    }catch(error){ toast(error.message, true); }
+    await refresh();
+  }));
+  actions.appendChild(button("Cancel", "small", () => { panel.hidden = true; }));
+  panel.appendChild(actions);
 }
-async function submitAnswers(key, answers){
+
+$("applySelected").onclick = () => renderConfirm(checkedJobs().map(job => job.key));
+$("manualSelected").onclick = async () => {
+  const keys = checkedJobs().map(job => job.key);
+  if(!keys.length) return;
   try{
-    const response = await post(`/api/jobs/${encodeURIComponent(key)}/answers`, {answers});
-    if(!response.ok) throw new Error(display(response.error, "answers could not be saved"));
-    toast(`Saved ${response.saved} answer${response.saved === 1 ? "" : "s"}; retrying Agent apply`);
-  }catch(error){ toast(error.message, true); }
-  await refresh();
-}
-async function startManualApply(key){
-  try{
-    const response = await post(`/api/jobs/${encodeURIComponent(key)}/manual`);
+    const response = await post("/api/jobs/mark-manual", {keys});
     if(!response.ok) throw new Error(display(response.error, "manual update failed"));
-    toast(response.already_running ? "This job is already being recorded"
-      : "Recorded as applied manually; tracker and dashboard updated");
+    toast(`Recorded ${keys.length} application(s) as manual`);
   }catch(error){ toast(error.message, true); }
   await refresh();
-}
-async function retryTailoring(key){
+};
+$("applyStop").onclick = async () => {
   try{
-    const response = await post(`/api/jobs/${encodeURIComponent(key)}/retry`);
-    if(!response.ok) throw new Error(display(response.error, "retry could not start"));
-    toast("Tailoring retry queued");
+    await post("/api/apply/stop");
+    toast("Stopping after the current job");
   }catch(error){ toast(error.message, true); }
   await refresh();
-}
+};
 
 function renderCounts(metrics){
   $("agentCount").textContent = display(metrics.agent_applied, 0);
@@ -936,11 +938,10 @@ async function refresh(){
     ]);
     latest = {brief:state.brief || {}, metrics:metricsResponse.metrics || {},
       jobs:jobResponse.jobs || [], summary:tracker.summary || {}, queue:queue.queue || [],
-      search:searchResponse.search || {}, batch:live.batch || {}};
+      search:searchResponse.search || {}, applyBatch:live.apply_batch || {}};
     renderMode(latest.brief);
     renderCounts(latest.metrics);
     renderAppliedJobs(latest.summary.applied_jobs || []);
-    renderBatch(latest.batch);
     renderSearch(latest.search);
     renderJobs(jobResponse);
   }catch(error){ toast(`Refresh failed: ${error.message}`, true); }
@@ -954,8 +955,8 @@ setInterval(async () => {
     latest.metrics = live.metrics || latest.metrics;
     renderCounts(latest.metrics);
     if(live.applied_jobs) renderAppliedJobs(live.applied_jobs);
-    latest.batch = live.batch || latest.batch;
-    renderBatch(latest.batch);
+    latest.search = {...(latest.search || {}), apply_batch: live.apply_batch || {}};
+    renderApplyState();
     if(!jobsEditing()) renderJobs({jobs: live.jobs || []});
     const scanActive = latest.search.job && latest.search.job.status === "running";
     if(!$("view-search").hidden || scanActive){
