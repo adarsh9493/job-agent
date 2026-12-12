@@ -230,9 +230,14 @@ def record_scan(payload: dict) -> dict:
         key = str(entry.get("key") or "")
         counts = Counter()
         entry_rejections: Counter[str] = Counter()
-        for reason in (entry.get("rejected") or []):
-            value = str(reason.get("reason") or "unknown")
-            entry_rejections[value] += 1
+        gate_counts = entry.get("rejection_counts")
+        if isinstance(gate_counts, dict) and gate_counts:
+            for reason, count in gate_counts.items():
+                entry_rejections[str(reason)] += int(count or 0)
+        else:
+            for reason in (entry.get("rejected") or []):
+                value = str(reason.get("reason") or "unknown")
+                entry_rejections[value] += 1
         counts["found"] = int((entry.get("counts") or {}).get("found") or 0)
         counts["title"] = int((entry.get("counts") or {}).get("title") or 0)
 
@@ -347,6 +352,7 @@ def _funnel_row(run_id: str, payload: dict, entry: dict, counts: Counter,
         "fresh": counts.get("fresh", 0), "eligible": counts.get("eligible", 0),
         "not_duplicate": counts.get("not_duplicate", 0), "jd_pass": counts.get("jd_pass", 0),
         "rejections": dict(sorted(rejections.items())),
+        "rejection_counts": dict(sorted(rejections.items())),
     }
 
 

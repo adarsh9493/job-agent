@@ -370,38 +370,45 @@ def _pid_alive(pid) -> bool:
     return True
 
 
-def _reset_running_mode(state_path) -> str:
-    """Turn a stale "running" mode into "stopped"; return the mode now on disk."""
+def _reset_running_mode(state_path) -> tuple[bool, str]:
+    """Turn a stale "running" mode into "stopped".
+
+    Returns (changed, mode). `changed` is True only when this call wrote the state.
+    """
     try:
         payload = read_state(state_path)
     except (OSError, ValueError):
-        return ""
+        return False, ""
     if not isinstance(payload, dict):
-        return ""
+        return False, ""
     mode = str(payload.get("mode") or "")
     if mode != "running":
-        return mode
+        return False, mode
     payload["mode"] = "stopped"
     payload["last_stop_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
     payload["last_updated"] = payload["last_stop_at"]
     write_state_atomically(state_path, payload)
-    return "stopped"
+    return True, "stopped"
 
 
 def reap_stale_lock(state_path=None, path=None) -> dict:
-    """Release an expired lease whose owner is gone and reset a stale "running" mode."""
+    """Release an expired lease whose owner is gone and reset a stale "running" mode.
+
+    `reaped` is True only when this call actually released a lease or reset the mode,
+    so callers can log exactly what happened.
+    """
     path = Path(DEFAULT_STATE.parent / "run.lock" if path is None else path)
     state_path = Path(DEFAULT_STATE if state_path is None else state_path)
     if not path.is_file():
         # No lease at all: a "running" mode cannot be real.
-        mode = _reset_running_mode(state_path)
-        return {"reaped": mode == "stopped", "reason": "no lock", "mode": mode}
+        changed, mode = _reset_running_mode(state_path)
+        return {"reaped": changed, "reason": "no lock", "mode": mode}
     pid = None
     with _locked_file(path) as handle:
         info = _read_lock(handle)
         if not info or info.get("released"):
-            mode = _reset_running_mode(state_path)
-            return {"reaped": mode == "stopped", "reason": "free", "mode": mode}
+            changed, mode = _reset_running_mode(state_path)
+            return {"reaped": changed, "reason": "free", "mode": mode}
         status = _lock_state(info)
         pid = info.get("pid")
         if _pid_alive(pid):
@@ -420,7 +427,7 @@ def reap_stale_lock(state_path=None, path=None) -> dict:
     if path.is_file():
         path.unlink(missing_ok=True)
 
-    mode = _reset_running_mode(state_path)
+    _changed, mode = _reset_running_mode(state_path)
     return {"reaped": True, "pid": pid, "mode": mode}
 
 

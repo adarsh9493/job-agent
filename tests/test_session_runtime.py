@@ -412,6 +412,32 @@ class StaleLockTests(unittest.TestCase):
             self.assertTrue(lock.exists())
             self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["mode"], "running")
 
+    def test_repeated_reap_on_a_stopped_session_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            state = write_state(root / "state.json", {**STATE, "mode": "stopped"})
+            lock = root / "run.lock"
+
+            results = [checkpoint.reap_stale_lock(state_path=state, path=lock)
+                       for _ in range(10)]
+
+            self.assertTrue(all(result["reaped"] is False for result in results), results)
+            self.assertTrue(all(result["reason"] == "no lock" for result in results))
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["mode"], "stopped")
+
+    def test_released_lock_with_a_stopped_mode_is_not_a_reap(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            state = write_state(root / "state.json", {**STATE, "mode": "stopped"})
+            lock = root / "run.lock"
+            lock.write_text(json.dumps({"pid": os.getpid(), "released": True}),
+                            encoding="utf-8")
+
+            result = checkpoint.reap_stale_lock(state_path=state, path=lock)
+
+            self.assertFalse(result["reaped"])
+            self.assertEqual(result["reason"], "free")
+
     def test_running_mode_without_a_lock_resets_to_stopped(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

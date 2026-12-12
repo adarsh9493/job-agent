@@ -155,6 +155,17 @@ TESTER = re.compile(
     r"\b(test|testing|validation|verif\w*|integration|hils?|sils?|mils?|"
     r"simulation|sensor validation|test automation|reliability\s+(test|validation))\b", re.I)
 
+REJECT_SAMPLE_LIMIT = 40
+
+
+def _reject(entry: dict, reason: str, title: str = "", url: str = "") -> None:
+    """Count every rejection by gate; keep only the first 40 for display."""
+    counts = entry.setdefault("rejection_counts", {})
+    counts[reason] = int(counts.get(reason) or 0) + 1
+    sample = entry.setdefault("rejected", [])
+    if len(sample) < REJECT_SAMPLE_LIMIT:
+        sample.append({"reason": reason, "title": title, "url": url})
+
 # Session-selected keyword focus. Config is the single source of truth; legacy
 # keys remain accepted for existing checkpoints but are not shown in the UI.
 ROLE_FOCI = search_profile.allowed(include_aliases=True)
@@ -591,13 +602,13 @@ def scan_company(key: str, company: str, focus: str = DEFAULT_FOCUS, max_days: i
         "key": key, "company": company, "status": "no_adapter", "adapter": None,
         "posted_total": 0, "fresh_total": 0, "filtered": 0,
         "candidates": [], "ambiguous": [], "postings": [], "rejected": [],
-        "blocked": blocked,
+        "rejection_counts": {}, "blocked": blocked,
         "counts": {"found": 0, "title": 0, "fresh": 0, "eligible": 0,
                    "not_duplicate": 0, "jd_pass": 0},
     }
     specs = BOARDS.get(key, []) + BOARD_FIXES.get(key, [])
     if not specs:
-        entry["rejected"].append({"reason": "no-adapter", "title": "", "url": ""})
+        _reject(entry, "no-adapter")
         return entry
 
     jobs = None
@@ -609,7 +620,7 @@ def scan_company(key: str, company: str, focus: str = DEFAULT_FOCUS, max_days: i
             break
     if jobs is None:
         entry["status"] = "unreachable"
-        entry["rejected"].append({"reason": "board-unreachable", "title": "", "url": ""})
+        _reject(entry, "board-unreachable")
         return entry
 
     entry["status"] = "ok"
@@ -636,7 +647,7 @@ def scan_company(key: str, company: str, focus: str = DEFAULT_FOCUS, max_days: i
             posting["title_bucket"] = bucket
             posting["title_reason"] = title_reason
         if reason:
-            entry["rejected"].append({"reason": reason, "title": title, "url": posting["url"]})
+            _reject(entry, reason, title, posting["url"])
             continue
         entry["counts"]["title"] += 1
 
@@ -644,7 +655,7 @@ def scan_company(key: str, company: str, focus: str = DEFAULT_FOCUS, max_days: i
         posting["freshness"] = label
         posting["freshness_rank"] = rank
         if rank == 9:
-            entry["rejected"].append({"reason": "stale", "title": title, "url": posting["url"]})
+            _reject(entry, "stale", title, posting["url"])
             continue
         entry["counts"]["fresh"] += 1
         entry["counts"]["eligible"] += 1
@@ -660,7 +671,6 @@ def scan_company(key: str, company: str, focus: str = DEFAULT_FOCUS, max_days: i
         else:
             entry["candidates"].append(row)
     entry["fresh_total"] = len(entry["candidates"]) + len(entry["ambiguous"])
-    entry["rejected"] = entry["rejected"][:40]
     return entry
 
 

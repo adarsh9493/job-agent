@@ -885,6 +885,80 @@ class DashboardMetricsTests(unittest.TestCase):
 MAIL_SINCE = (date.today() - timedelta(days=5)).isoformat()
 
 
+class ScanFunnelCountTests(unittest.TestCase):
+    """Part A2: rejection counts are true totals even though the sample is capped."""
+
+    def _postings(self):
+        rows = []
+        for index in range(60):
+            rows.append({"title": f"Accountant {index}", "location": "Austin, TX",
+                         "posted": "2026-12-10", "url": f"https://fixture.test/a{index}"})
+        for index in range(25):
+            rows.append({"title": f"Test Engineer {index}", "location": "Berlin, Germany",
+                         "posted": "2026-12-10", "url": f"https://fixture.test/b{index}"})
+        for index in range(15):
+            rows.append({"title": f"Validation Engineer {index}", "location": "Austin, TX",
+                         "posted": "2020-01-01", "url": f"https://fixture.test/c{index}"})
+        return rows
+
+    def test_counts_are_true_totals_while_the_sample_stays_capped(self):
+        with patch.object(fresh_scan, "BOARDS", {"fixture": [{"type": "fixture"}]}), \
+             patch.object(fresh_scan, "BOARD_FIXES", {}), \
+             patch.object(fresh_scan, "fetch_board", return_value=self._postings()):
+            entry = fresh_scan.scan_company("fixture", "Fixture Co", "all", 7, False, False)
+
+        self.assertEqual(entry["counts"]["found"], 100)
+        self.assertEqual(entry["rejection_counts"],
+                         {"no-tester-keyword": 60, "non-US": 25, "stale": 15})
+        self.assertEqual(len(entry["rejected"]), 40)
+
+    def test_funnel_row_carries_the_gate_counts(self):
+        with patch.object(fresh_scan, "BOARDS", {"fixture": [{"type": "fixture"}]}), \
+             patch.object(fresh_scan, "BOARD_FIXES", {}), \
+             patch.object(fresh_scan, "fetch_board", return_value=self._postings()):
+            entry = fresh_scan.scan_company("fixture", "Fixture Co", "all", 7, False, False)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            with patch.object(discovery, "SNAPSHOT_PATH", root / "snapshot.json"), \
+                 patch.object(discovery, "FUNNEL_PATH", root / "funnel.jsonl"), \
+                 patch.object(discovery, "_save_state",
+                              return_value={"ok": True, "output": ""}), \
+                 patch.object(discovery, "_company_gate",
+                              return_value=("pass", "", False)), \
+                 patch.object(discovery, "_duplicate", return_value=(False, False, "")):
+                result = discovery.record_scan({"run_id": "r1", "focus": "all",
+                                                "baseline": True, "companies": [entry]})
+
+        row = result["funnel"][0]
+        self.assertEqual(row["rejection_counts"]["no-tester-keyword"], 60)
+        self.assertEqual(row["rejection_counts"]["non-US"], 25)
+        self.assertEqual(row["rejection_counts"]["stale"], 15)
+        self.assertEqual(row["rejections"], row["rejection_counts"])
+
+
+class StaleLockLogTests(unittest.TestCase):
+    """Part A1: a check that changes nothing must not write a log line."""
+
+    def test_ten_checks_in_a_stopped_session_write_no_log(self):
+        state_path = ui_server.DATA / "state" / "state.json"
+        payload = checkpoint.read_state(state_path)
+        payload["mode"] = "stopped"
+        checkpoint.write_state_atomically(state_path, payload)
+        (ui_server.DATA / "state" / "run.lock").unlink(missing_ok=True)
+        log = ui_server.DATA / "state" / "ui.log"
+        before = log.read_text(encoding="utf-8") if log.exists() else ""
+
+        results = []
+        for _ in range(10):
+            ui_server._REAP_AT[0] = 0.0
+            results.append(ui_server._reap_stale_lock())
+
+        after = log.read_text(encoding="utf-8") if log.exists() else ""
+        self.assertTrue(all(result["reaped"] is False for result in results), results)
+        self.assertEqual(after, before)
+
+
 class MailReadTests(unittest.TestCase):
     """The mailbox reader must stay a one-domain + date-window query (hard rule 2)."""
 
