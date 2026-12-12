@@ -19,6 +19,8 @@ The primary orchestrator owns Start/Stop, routing, the localhost-only UI, and th
 
 Non-negotiables: company portals only, scanner-only discovery, one visible browser page, per-job choice with legal gates failing closed, Start/Stop only, and no credentials in repo config or UI. A search click scans every approved board; it does not apply to a role.
 
+Career profile: `python scripts/profile/build_career_profile.py` (reads `data/master/`, writes `data/profile/career-profile.json`).
+
 ## Architecture diagram
 
 This README is the single architecture overview: GitHub renders the Mermaid flowchart below, and the raw Mermaid source stays readable in any text editor. `AGENTS.md` remains the binding contract.
