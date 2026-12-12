@@ -56,6 +56,7 @@ def run(*args: str) -> subprocess.CompletedProcess:
 
 
 _STATE_CACHE = {"key": None, "payload": {}}
+_PROFILE_CACHE = {"key": None, "payload": {}}
 
 
 def _read_state() -> dict:
@@ -94,6 +95,33 @@ def _state_get(path: str, default=None):
         else:
             return default
     return default if node is None else node
+
+
+def _profile_payload() -> dict:
+    """Read profile.json once per change; never held open."""
+    path = DATA / "profile" / "profile.json"
+    try:
+        stat = path.stat()
+    except OSError:
+        return {}
+    key = (stat.st_mtime_ns, stat.st_size)
+    if _PROFILE_CACHE["key"] != key:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            return {}
+        _PROFILE_CACHE["payload"] = payload if isinstance(payload, dict) else {}
+        _PROFILE_CACHE["key"] = key
+    return _PROFILE_CACHE["payload"]
+
+
+def resolved_choice(key: str) -> dict:
+    """Explicit per-job choice wins; otherwise the profile default (manual when unset)."""
+    explicit = str(apply_choices().get(key) or "").strip().lower()
+    if explicit in {"agent", "manual"}:
+        return {"choice": explicit, "source": "job"}
+    mode = str(_profile_payload().get("application_mode") or "manual").strip().lower()
+    return {"choice": "agent" if mode == "agent" else "manual", "source": "profile"}
 
 
 def last_checkpoint() -> str:
@@ -482,9 +510,12 @@ def _batch_candidates() -> list[dict]:
         if not key or key in skipped:
             continue
         stage = _best_stage(key, str(candidate.get("url") or ""))
+        folder = str(stage.get("folder") or "")
+        if resolved_choice(folder or key)["choice"] != "agent":
+            continue  # never auto-apply a job the user left on manual
         if stage.get("stage") in {"candidate", "tailored"}:
             rows.append({**candidate, "stage": stage.get("stage"),
-                         "folder": stage.get("folder", "")})
+                         "folder": folder})
     return rows
 
 
@@ -742,6 +773,11 @@ def start_agent_apply(key: str) -> dict:
     if job is None:
         _ui_log("apply_not_found", key=key)
         return {"ok": False, "error": "job not found"}
+    choice = resolved_choice(key)
+    if choice["choice"] != "agent":
+        _ui_log("apply_refused_manual", key=key, source=choice["source"])
+        return {"ok": False, "choice": "manual", "source": choice["source"],
+                "error": "This job is set to manual. Choose Agent apply for this job to override."}
     if not job.get("ready"):
         docs = _ready_docs(_current() / key)
         if not docs.get("ready"):
@@ -1198,10 +1234,12 @@ def jobs() -> list[dict]:
             (_norm(docs["company"]), _norm(docs["title"])))
         if str((match or {}).get("reason") or "") == "closed":
             continue
+        choice = resolved_choice(folder.name)
         row = {
             "key": folder.name, **docs,
             "candidate_key": stage.get("candidate_key") or "",
             "status": "ready", "stage": "Ready", "error": "",
+            "choice": choice["choice"], "choice_source": choice["source"],
         }
         applied_now = applying.get(folder.name) or {}
         if applied_now.get("status") in {"applying", "needs_attention"}:
@@ -1307,8 +1345,12 @@ def set_mode(mode: str) -> dict:
 
 
 def set_choice(key: str, choice: str) -> dict:
-    if choice not in {"manual", "agent"} or not key or "/" in key or "\\" in key:
-        return {"ok": False, "error": "invalid job key or choice"}
+    if choice not in {"manual", "agent"}:
+        return {"ok": False, "error": "invalid choice; use agent or manual", "_status": 400}
+    if not key or "/" in key or "\\" in key or ".." in key:
+        return {"ok": False, "error": "job not found", "_status": 404}
+    if _find_job(key) is None:
+        return {"ok": False, "error": "job not found", "_status": 404}
     choices = apply_choices()
     choices[key] = choice
     payload = {"apply_choices": choices}
@@ -1317,7 +1359,8 @@ def set_choice(key: str, choice: str) -> dict:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
             json.dump(payload, stream)
         result = run("scripts/runtime/checkpoint.py", "save", "--file", name)
-        return {"ok": result.returncode == 0, "output": (result.stdout + result.stderr).strip(), "choice": choice}
+        return {"ok": result.returncode == 0, "choice": choice,
+                "output": (result.stdout + result.stderr).strip()}
     finally:
         Path(name).unlink(missing_ok=True)
 
@@ -1520,7 +1563,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(retry_tailoring(key))
         elif path.startswith("/api/jobs/"):
             key = unquote(path.removeprefix("/api/jobs/")).strip("/")
-            self._json(set_choice(key, str(payload.get("choice", ""))))
+            result = set_choice(key, str(payload.get("choice", "")))
+            status = int(result.pop("_status", 200))
+            self._json(result, status)
         elif path == "/api/focus":
             self._json(set_focus(str(payload.get("focus", ""))))
         elif path == "/api/search/start":

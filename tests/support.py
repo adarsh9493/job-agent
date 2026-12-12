@@ -40,22 +40,6 @@ PROFILE = {
     "application_basics": {},
 }
 
-STATE = {
-    "schema_version": 1,
-    "mode": "stopped",
-    "started_at": "",
-    "last_stop_at": "",
-    "last_updated": "",
-    "applications_this_session": 0,
-    "current": {},
-    "queue": [],
-    "job_stages": {},
-    "apply_jobs": {},
-    "apply_choices": {},
-    "tailoring_jobs": {},
-}
-
-
 def _write_json(path: Path, payload) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -78,7 +62,6 @@ def seed(data_dir: Path) -> None:
     _write_json(data_dir / "profile" / "companies.json", {"companies": []})
     _write_json(data_dir / "profile" / "tailoring-base.json",
                 {"PROJECTS": {}, "EXPERIENCE": "", "EDUCATION": ""})
-    _write_json(data_dir / "state" / "state.json", STATE)
 
     companies = FIXTURES / "companies.md"
     if companies.is_file():
@@ -91,7 +74,15 @@ def seed(data_dir: Path) -> None:
         helper = ROOT / "scripts" / sub
         if str(helper) not in sys.path:
             sys.path.append(str(helper))
+    # Build the checkpoint with the runtime's own initializer, so the fixture keeps matching
+    # the schema as the project grows.
+    import checkpoint  # noqa: E402  (import after the env var is set)
     import tracker  # noqa: E402  (import after the env var is set)
+    state_path = data_dir / "state" / "state.json"
+    checkpoint.initialize_state(state_path)
+    payload = checkpoint.read_state(state_path)
+    payload.update({"apply_jobs": {}, "tailoring_jobs": {}})
+    checkpoint.write_state_atomically(state_path, payload)
     tracker.initialize(data_dir / "tracker" / "applications.xlsx")
 
     (data_dir / ".test-isolated").write_text("temporary test data\n", encoding="utf-8")

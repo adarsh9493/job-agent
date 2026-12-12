@@ -1781,6 +1781,7 @@ class ApplicationFlowTests(unittest.TestCase):
                 "key": "ACME_1", "company": "ACME", "title": "Role",
                 "url": "https://x/1", "match": 74, "ready": True}), \
              patch.object(ui_server, "_ensure_running", return_value={"ok": True}), \
+             patch.object(ui_server, "apply_choices", return_value={"ACME_1": "agent"}), \
              patch.object(ui_server, "_set_apply",
                           side_effect=lambda key, patch_value: started.append(patch_value)), \
              patch.object(ui_server, "apply_job_state", return_value={}), \
@@ -1792,6 +1793,7 @@ class ApplicationFlowTests(unittest.TestCase):
         thread.assert_called_once()
 
         with patch.object(ui_server, "_find_job", return_value={"ready": True}), \
+             patch.object(ui_server, "apply_choices", return_value={"ACME_1": "agent"}), \
              patch.object(ui_server, "apply_job_state",
                           return_value={"ACME_1": {"status": "applying"}}):
             second = ui_server.start_agent_apply("ACME_1")
@@ -1860,6 +1862,7 @@ class ApplicationFlowTests(unittest.TestCase):
                 "url": "https://x/1", "match": 74, "apply_status": "needs_attention"}), \
              patch.object(ui_server, "_ready_docs", return_value={"ready": True}), \
              patch.object(ui_server, "_ensure_running", return_value={"ok": True}), \
+             patch.object(ui_server, "apply_choices", return_value={"ACME_1": "agent"}), \
              patch.object(ui_server, "_set_apply",
                           side_effect=lambda key, patch_value: started.append(patch_value)), \
              patch.object(ui_server, "apply_job_state", return_value={
@@ -1869,6 +1872,65 @@ class ApplicationFlowTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(started[0]["status"], "applying")
         thread.assert_called_once()
+
+    def test_agent_apply_refuses_a_job_left_on_the_manual_default(self):
+        with patch.object(ui_server, "_find_job", return_value={
+                "key": "ACME_1", "company": "ACME", "title": "Role",
+                "url": "https://x/1", "match": 74, "ready": True}), \
+             patch.object(ui_server, "apply_choices", return_value={}), \
+             patch.object(ui_server, "_profile_payload",
+                          return_value={"application_mode": "manual"}), \
+             patch.object(ui_server, "_set_apply") as set_apply, \
+             patch.object(ui_server.threading, "Thread") as thread:
+            result = ui_server.start_agent_apply("ACME_1")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"],
+                         "This job is set to manual. Choose Agent apply for this job to override.")
+        self.assertEqual(result["source"], "profile")
+        set_apply.assert_not_called()
+        thread.assert_not_called()
+
+    def test_agent_apply_proceeds_on_an_explicit_per_job_choice(self):
+        started = []
+        with patch.object(ui_server, "_find_job", return_value={
+                "key": "ACME_1", "company": "ACME", "title": "Role",
+                "url": "https://x/1", "match": 74, "ready": True}), \
+             patch.object(ui_server, "apply_choices", return_value={"ACME_1": "agent"}), \
+             patch.object(ui_server, "_profile_payload",
+                          return_value={"application_mode": "manual"}), \
+             patch.object(ui_server, "_ensure_running", return_value={"ok": True}), \
+             patch.object(ui_server, "_set_apply",
+                          side_effect=lambda key, patch_value: started.append(patch_value)), \
+             patch.object(ui_server, "apply_job_state", return_value={}), \
+             patch.object(ui_server.threading, "Thread") as thread:
+            result = ui_server.start_agent_apply("ACME_1")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "applying")
+        self.assertEqual(started[0]["status"], "applying")
+        thread.assert_called_once()
+
+    def test_unknown_job_key_is_a_404(self):
+        with patch.object(ui_server, "_find_job", return_value=None):
+            result = ui_server.set_choice("NOPE_999", "agent")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["_status"], 404)
+
+    def test_invalid_choice_is_a_400(self):
+        result = ui_server.set_choice("ACME_1", "sometimes")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["_status"], 400)
+
+    def test_choice_route_sets_the_agent_override(self):
+        saved = []
+        with patch.object(ui_server, "_find_job", return_value={"key": "ACME_1"}), \
+             patch.object(ui_server, "apply_choices", return_value={}), \
+             patch.object(ui_server, "run",
+                          side_effect=lambda *args: saved.append(args) or subprocess.CompletedProcess(
+                              args, 0, "{}", "")):
+            result = ui_server.set_choice("ACME_1", "agent")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["choice"], "agent")
+        self.assertTrue(saved and "save" in saved[0])
 
     def test_agent_worker_finalizes_only_after_a_real_submit(self):
         statuses = []

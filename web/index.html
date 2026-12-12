@@ -710,6 +710,26 @@ function renderJobs(data){
     }
     body.appendChild(docs);
 
+    const choice = el("div", "actions job-choice");
+    choice.appendChild(el("span", "item-meta", "Apply mode:"));
+    [["agent", "Agent apply"], ["manual", "Manual"]].forEach(([value, label]) => {
+      const selected = (job.choice || "manual") === value;
+      const node = button(label, `small choice${selected ? " active" : ""}`, async () => {
+        choice.querySelectorAll("button").forEach(item => { item.disabled = true; });
+        try{
+          await post(`/api/jobs/${encodeURIComponent(job.key)}`, {choice: value});
+          toast(`Apply mode set to ${label.toLowerCase()}`);
+          await refresh();
+        }catch(error){
+          toast(error.message, true);
+          choice.querySelectorAll("button").forEach(item => { item.disabled = false; });
+        }
+      });
+      node.dataset.choice = value;
+      choice.appendChild(node);
+    });
+    body.appendChild(choice);
+
     const actions = el("div", "actions job-actions");
     if(job.status === "ready" && job.ready && !job.apply_status){
       const agent = button("AGENT APPLY", "small", async () => {
