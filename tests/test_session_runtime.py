@@ -9,6 +9,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -296,6 +298,63 @@ class EventLogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             with self.assertRaises(ValueError):
                 events.append("", path=Path(temp_dir) / "events.jsonl")
+
+
+class StateWriteTests(unittest.TestCase):
+    def test_atomic_write_survives_a_reader_holding_the_file(self):
+        from _common import write_json
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "state.json"
+            write_json(path, {"n": 0})
+            stop = threading.Event()
+
+            def reader():
+                while not stop.is_set():
+                    try:
+                        with open(path, encoding="utf-8") as handle:
+                            handle.read()
+                            time.sleep(0.002)
+                        # Real readers close between polls; leave the same short gap.
+                        time.sleep(0.005)
+                    except OSError:
+                        # A read racing an atomic replace is expected; production treats it as
+                        # "no state" and moves on. The assertion below covers the write side.
+                        time.sleep(0.002)
+
+            thread = threading.Thread(target=reader, daemon=True)
+            thread.start()
+            try:
+                for index in range(200):
+                    write_json(path, {"n": index})
+            finally:
+                stop.set()
+                thread.join(timeout=5)
+
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["n"], 199)
+
+    def test_replace_waits_for_a_short_lived_lock(self):
+        from _common import replace_with_retry
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "state.json"
+            target.write_text("old", encoding="utf-8")
+            source = Path(temp_dir) / ".state.json.tmp"
+            source.write_text("new", encoding="utf-8")
+            released = threading.Event()
+
+            def holder():
+                with open(target, encoding="utf-8"):
+                    time.sleep(0.15)
+                released.set()
+
+            thread = threading.Thread(target=holder)
+            thread.start()
+            time.sleep(0.02)
+            replace_with_retry(str(source), str(target), attempts=8)
+            thread.join(timeout=5)
+            self.assertTrue(released.is_set())
+            self.assertEqual(target.read_text(encoding="utf-8"), "new")
 
 
 if __name__ == "__main__":

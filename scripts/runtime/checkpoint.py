@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 import events
+from _common import replace_with_retry
 
 from paths import DATA, ROOT as REPO_ROOT  # noqa: E402
 
@@ -194,7 +195,7 @@ def write_state_atomically(path, state):
             temporary.write("\n")
             temporary.flush()
             os.fsync(temporary.fileno())
-        os.replace(temporary_path, path)
+        replace_with_retry(temporary_path, path)
     finally:
         if temporary_path is not None and temporary_path.exists():
             temporary_path.unlink()

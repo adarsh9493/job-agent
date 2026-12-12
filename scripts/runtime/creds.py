@@ -20,7 +20,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from _common import DATA, emit, norm
+from _common import DATA, emit, norm, replace_with_retry
 
 VAULT = DATA / "vault" / "credentials.txt"
 
@@ -154,7 +154,7 @@ def _write_vault(text: str) -> None:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, VAULT)
+        replace_with_retry(temporary, VAULT)
     finally:
         if temporary is not None and temporary.exists():
             temporary.unlink()

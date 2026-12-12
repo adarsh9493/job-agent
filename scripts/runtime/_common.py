@@ -9,6 +9,7 @@ import json
 import os
 import re
 import tempfile
+import time
 from datetime import date
 from pathlib import Path
 
@@ -32,6 +33,30 @@ STOPWORDS = {
 }
 
 
+REPLACE_ATTEMPTS = 8
+
+
+def replace_with_retry(source, target, attempts=REPLACE_ATTEMPTS) -> None:
+    """Atomically replace `source` with `target`, retrying while a reader holds it open.
+
+    Windows raises PermissionError (WinError 5) when os.replace runs while another process or
+    thread has the target open. Readers are short-lived, so a short exponential backoff is enough.
+    """
+    delay = 0.02
+    last = None
+    for attempt in range(attempts):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError as error:
+            last = error
+            if attempt == attempts - 1:
+                break
+            time.sleep(delay)
+            delay = min(delay * 2, 0.25)
+    raise last if last is not None else OSError("replace failed")
+
+
 def read_json(path, default=None):
     try:
         with open(path, encoding="utf-8-sig") as handle:
@@ -49,7 +74,7 @@ def write_json(path, payload):
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
             json.dump(payload, stream, ensure_ascii=False, separators=(",", ":"))
             stream.write("\n")
-        os.replace(tmp, path)
+        replace_with_retry(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)

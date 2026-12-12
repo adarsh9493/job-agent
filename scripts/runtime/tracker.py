@@ -19,7 +19,7 @@ import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from _common import DATA, TRACKER_PATH, emit, norm, today
+from _common import (DATA, TRACKER_PATH, emit, norm, replace_with_retry, today)
 
 COLUMNS = (
     "Date Applied", "Company", "Job Title", "Job ID", "Job URL", "Location",
@@ -140,7 +140,7 @@ def initialize(path=TRACKER_PATH) -> dict:
         workbook.save(temporary)
         if path.exists():
             return {"ok": True, "created": False, "path": str(path)}
-        os.replace(temporary, path)
+        replace_with_retry(temporary, path)
         return {"ok": True, "created": True, "path": str(path)}
     finally:
         if temporary is not None and temporary.exists():

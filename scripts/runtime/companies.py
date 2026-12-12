@@ -21,7 +21,8 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-from _common import COMPANIES_JSON, COMPANIES_MD, emit, read_json, today, write_json
+from _common import (COMPANIES_JSON, COMPANIES_MD, emit, read_json, replace_with_retry,
+                     today, write_json)
 
 STALE_DAYS = 180
 VERSION = 1
@@ -110,7 +111,7 @@ def remove(name: str, path=None) -> dict:
             handle.flush()
             os.fsync(handle.fileno())
             temporary = Path(handle.name)
-        os.replace(temporary, path)
+        replace_with_retry(temporary, path)
     finally:
         if temporary is not None and temporary.exists():
             temporary.unlink()

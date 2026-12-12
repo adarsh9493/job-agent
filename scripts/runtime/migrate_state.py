@@ -18,6 +18,7 @@ import tempfile
 from pathlib import Path
 
 import checkpoint
+from _common import replace_with_retry
 
 CURRENT_SCHEMA = checkpoint.SCHEMA_VERSION
 
@@ -91,7 +92,7 @@ def migrate_file(path: Path, apply: bool = False) -> dict:
                     handle.write(raw)
                     handle.flush()
                     os.fsync(handle.fileno())
-                os.replace(temporary, backup)
+                replace_with_retry(temporary, backup)
             finally:
                 if temporary is not None and temporary.exists():
                     temporary.unlink()

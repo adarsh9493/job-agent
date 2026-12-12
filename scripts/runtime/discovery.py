@@ -18,7 +18,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-from _common import DATA, TRACKER_PATH, emit, norm
+from _common import DATA, TRACKER_PATH, emit, norm, replace_with_retry
 import checkpoint
 import company_policy
 import tracker
@@ -58,7 +58,7 @@ def _write_json(path: Path, payload) -> None:
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        replace_with_retry(temporary, path)
     finally:
         if temporary is not None and temporary.exists():
             temporary.unlink()

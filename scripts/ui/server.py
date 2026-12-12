@@ -54,13 +54,49 @@ def run(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run([PYTHON, *args], cwd=ROOT, capture_output=True, text=True, check=False)
 
 
-def last_checkpoint() -> str:
+_STATE_CACHE = {"key": None, "payload": {}}
+
+
+def _read_state() -> dict:
+    """One read-and-close of state.json, cached until the file changes.
+
+    Readers never keep the file open, so an atomic replace can always complete.
+    """
     path = DATA / "state" / "state.json"
     try:
-        state = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return ""
-    return str(state.get("last_updated") or "")
+        stat = path.stat()
+    except OSError:
+        return {}
+    key = (stat.st_mtime_ns, stat.st_size)
+    if _STATE_CACHE["key"] != key:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            return {}
+        _STATE_CACHE["payload"] = payload if isinstance(payload, dict) else {}
+        _STATE_CACHE["key"] = key
+    return _STATE_CACHE["payload"]
+
+
+def _state_get(path: str, default=None):
+    node = _read_state()
+    for part in [p for p in str(path).split(".") if p]:
+        if isinstance(node, dict):
+            if part not in node:
+                return default
+            node = node[part]
+        elif isinstance(node, list):
+            try:
+                node = node[int(part)]
+            except (ValueError, IndexError):
+                return default
+        else:
+            return default
+    return default if node is None else node
+
+
+def last_checkpoint() -> str:
+    return str(_read_state().get("last_updated") or "")
 
 
 def _jsonc_model(path: Path) -> str:
@@ -96,8 +132,6 @@ def configured_model() -> dict:
 
 
 def boot() -> dict:
-    # Keep a live checkpoint valid across the removed "all roles" focus.
-    run("scripts/runtime/migrate_state.py", "--apply")
     result = run("scripts/runtime/boot.py")
     if result.returncode != 0:
         return {"ok": False, "error": result.stderr.strip() or "boot failed"}
@@ -110,24 +144,12 @@ def boot() -> dict:
 
 
 def apply_choices() -> dict:
-    result = run("scripts/runtime/state.py", "get", "apply_choices")
-    if result.returncode != 0:
-        return {}
-    try:
-        value = json.loads(result.stdout.strip() or "{}")
-        return value if isinstance(value, dict) else {}
-    except ValueError:
-        return {}
+    value = _state_get("apply_choices", {})
+    return value if isinstance(value, dict) else {}
 
 
 def search_focus() -> str:
-    result = run("scripts/runtime/state.py", "get", "search_focus")
-    if result.returncode != 0:
-        return DEFAULT_FOCUS
-    try:
-        value = json.loads(result.stdout.strip() or '""')
-    except ValueError:
-        value = ""
+    value = _state_get("search_focus", "")
     return value if value in SEARCH_FOCI else DEFAULT_FOCUS
 
 
@@ -157,15 +179,8 @@ def _now() -> str:
 
 
 def state_value(path: str, default=None):
-    """Read one checkpoint field through the runtime helper (never directly)."""
-    result = run("scripts/runtime/state.py", "get", path)
-    if result.returncode != 0:
-        return default
-    try:
-        value = json.loads(result.stdout.strip() or "null")
-        return default if value is None else value
-    except ValueError:
-        return default
+    """Read one cached checkpoint field (never holds the file open)."""
+    return _state_get(path, default)
 
 
 def save_state(payload: dict) -> dict:
@@ -426,7 +441,7 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
 
 
 def batch_state() -> dict:
-    value = state_value("batch_apply", {})
+    value = _state_get("batch_apply", {})
     return value if isinstance(value, dict) else {}
 
 
@@ -915,12 +930,12 @@ def _status_lookup(summary: dict) -> dict:
 
 
 def tailoring_state() -> dict:
-    value = state_value("tailoring_jobs", {})
+    value = _state_get("tailoring_jobs", {})
     return value if isinstance(value, dict) else {}
 
 
 def job_stages() -> dict:
-    value = state_value("job_stages", {})
+    value = _state_get("job_stages", {})
     return value if isinstance(value, dict) else {}
 
 
@@ -1065,7 +1080,7 @@ def ensure_stages() -> dict:
 
 
 def apply_job_state() -> dict:
-    value = state_value("apply_jobs", {})
+    value = _state_get("apply_jobs", {})
     return value if isinstance(value, dict) else {}
 
 
@@ -1383,13 +1398,7 @@ def live_payload() -> dict:
 
 
 def queue_rows() -> dict:
-    result = run("scripts/runtime/state.py", "get", "queue")
-    if result.returncode != 0:
-        return {"ok": True, "queue": []}
-    try:
-        value = json.loads(result.stdout.strip() or "[]")
-    except ValueError:
-        value = []
+    value = _state_get("queue", [])
     return {"ok": True, "queue": value if isinstance(value, list) else []}
 
 
@@ -1525,6 +1534,8 @@ class LocalServer(ThreadingHTTPServer):
 
 def main() -> int:
     port = int(os.environ.get("JOB_AGENT_UI_PORT", "8765"))
+    # Migrate once at startup, never on a request path.
+    run("scripts/runtime/migrate_state.py", "--apply")
     ensure_stages()
     try:
         server = LocalServer(("127.0.0.1", port), Handler)
