@@ -395,6 +395,34 @@ class StaleLockTests(unittest.TestCase):
             self.assertTrue(lock.exists())
             self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["mode"], "running")
 
+    def test_fresh_lease_owned_by_a_finished_cli_is_not_reaped(self):
+        """`checkpoint.py set-mode` takes the lease and exits; that run is real."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            state = write_state(root / "state.json", self._payload())
+            lock = root / "run.lock"
+            lock.write_text(json.dumps({
+                "pid": 2147483647, "since": datetime.now().astimezone().isoformat(),
+                "released": False}), encoding="utf-8")
+
+            result = checkpoint.reap_stale_lock(state_path=state, path=lock)
+
+            self.assertFalse(result["reaped"])
+            self.assertEqual(result["reason"], "fresh")
+            self.assertTrue(lock.exists())
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["mode"], "running")
+
+    def test_running_mode_without_a_lock_resets_to_stopped(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            state = write_state(root / "state.json", self._payload())
+
+            result = checkpoint.reap_stale_lock(state_path=state, path=root / "run.lock")
+
+            self.assertTrue(result["reaped"])
+            self.assertEqual(result["reason"], "no lock")
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["mode"], "stopped")
+
 
 if __name__ == "__main__":
     unittest.main()

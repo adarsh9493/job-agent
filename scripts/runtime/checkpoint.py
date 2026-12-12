@@ -370,20 +370,47 @@ def _pid_alive(pid) -> bool:
     return True
 
 
+def _reset_running_mode(state_path) -> str:
+    """Turn a stale "running" mode into "stopped"; return the mode now on disk."""
+    try:
+        payload = read_state(state_path)
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    mode = str(payload.get("mode") or "")
+    if mode != "running":
+        return mode
+    payload["mode"] = "stopped"
+    payload["last_stop_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+    payload["last_updated"] = payload["last_stop_at"]
+    write_state_atomically(state_path, payload)
+    return "stopped"
+
+
 def reap_stale_lock(state_path=None, path=None) -> dict:
-    """Release a lease whose PID is dead and reset a stale "running" mode to stopped."""
+    """Release an expired lease whose owner is gone and reset a stale "running" mode."""
     path = Path(DEFAULT_STATE.parent / "run.lock" if path is None else path)
     state_path = Path(DEFAULT_STATE if state_path is None else state_path)
     if not path.is_file():
-        return {"reaped": False, "reason": "no lock"}
+        # No lease at all: a "running" mode cannot be real.
+        mode = _reset_running_mode(state_path)
+        return {"reaped": mode == "stopped", "reason": "no lock", "mode": mode}
     pid = None
     with _locked_file(path) as handle:
         info = _read_lock(handle)
         if not info or info.get("released"):
-            return {"reaped": False, "reason": "free"}
+            mode = _reset_running_mode(state_path)
+            return {"reaped": mode == "stopped", "reason": "free", "mode": mode}
+        status = _lock_state(info)
         pid = info.get("pid")
         if _pid_alive(pid):
             return {"reaped": False, "reason": "live", "pid": pid}
+        if status.get("held"):
+            # A fresh lease belongs to the run the session just started: `checkpoint.py
+            # set-mode` takes the lease and exits immediately. Only an expired lease
+            # whose owner is gone is a crashed run.
+            return {"reaped": False, "reason": "fresh", "pid": pid}
         now = datetime.now().astimezone().isoformat(timespec="seconds")
         info["released"] = True
         info["released_at"] = now
@@ -393,19 +420,7 @@ def reap_stale_lock(state_path=None, path=None) -> dict:
     if path.is_file():
         path.unlink(missing_ok=True)
 
-    mode = ""
-    try:
-        payload = read_state(state_path)
-    except (OSError, ValueError):
-        payload = None
-    if isinstance(payload, dict):
-        mode = str(payload.get("mode") or "")
-        if mode == "running":
-            payload["mode"] = "stopped"
-            payload["last_stop_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
-            payload["last_updated"] = payload["last_stop_at"]
-            write_state_atomically(state_path, payload)
-            mode = "stopped"
+    mode = _reset_running_mode(state_path)
     return {"reaped": True, "pid": pid, "mode": mode}
 
 
