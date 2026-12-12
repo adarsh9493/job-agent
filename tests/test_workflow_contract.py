@@ -72,9 +72,7 @@ ALLOWED_ROOT_FILES = {
     "AGENTS.md",
     "CHANGELOG.md",
     "LICENSE",
-    "AUDIT_REPORT.md",
     "MORNING_REPORT.md",
-    "PHASE0_REPORT.md",
     "NEEDS_MY_INPUT.md",
     "PREREQUISITES.md",
     "README.md",
@@ -91,6 +89,7 @@ ALLOWED_ROOT_DIRS = {
     "agent",
     "config",
     "data",
+    "docs",
     "scripts",
     "templates",
     "tests",
@@ -223,7 +222,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(stray, [])
         self.assertEqual(list((ROOT / "agent").rglob("*.py")), [])
         self.assertEqual(list(ROOT.glob("skills")), [])
-        self.assertEqual(list(ROOT.glob("docs")), [])
+        self.assertEqual([p.name for p in ROOT.glob("docs/*")], ["audits"])
 
 
 class OpenCodeTests(unittest.TestCase):
