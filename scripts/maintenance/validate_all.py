@@ -33,7 +33,8 @@ def main(argv: list[str] | None = None) -> int:
     results = {}
     for name, command in GATES:
         completed = subprocess.run(
-            command, cwd=ROOT, capture_output=True, text=True, check=False
+            command, cwd=ROOT, capture_output=True, text=True, check=False,
+            encoding="utf-8", errors="replace",
         )
         results[name] = completed.returncode == 0
         if args.verbose or completed.returncode != 0:

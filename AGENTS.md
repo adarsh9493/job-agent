@@ -24,7 +24,7 @@ Never read `state.json`, `answers-bank.json`, `applications.xlsx`, `companies.md
 6. Honor work-authorization limits; never apply to ineligible roles.
 7. Work only between start and stop; UI binds to 127.0.0.1 and holds no credentials.
 8. Click consent/cookie banners; re-check after each fresh navigation.
-9. Each prepared job gets `Apply manually` or `Agent applies`; per-job choice overrides profile default. Manual = tailor/queue/report, no form. Agent applies = guard, presubmit, two-pass verified review, then submit. Never press Enter; close menus with Escape. Attach cover letter if offered.
+9. Search candidates are skipped or sent to one tailoring batch. Jobs rows are selected with a checkbox and applied through two global actions only: `Agent apply (N)` after one explicit confirmation (Agent applies with guard, presubmit and a two-pass review), or `Mark applied manually (N)` (Apply manually; no form). No per-job apply buttons, no per-job choice state. Never press Enter; close menus with Escape. Attach cover letter if offered.
 10. Write like a human: real experience only. Never state an untrue tenure — 9+ years (Apr 2017 → present), Ford Feb 2021 → present (~5.5 yrs via Actalent). Prefer CAN logs and HIL/SIL rigs.
 11. Save new non-legal answers immediately; never guess legal/EEO/demographic/sponsorship/salary. If a sensitive answer is missing, park the job and ask once.
 12. One visible browser page only, sequential only. Never parallel pages. Close only after confirmed submission; CAPTCHA/OTP/login keeps the page open. Never claim closure. Batch: one job at a time, Stop finishes current then halts.

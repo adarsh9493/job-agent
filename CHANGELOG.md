@@ -2,6 +2,15 @@
 
 All notable changes to this project. Maintenance sessions follow the phase plan in the maintenance brief; every phase records its test state here.
 
+## [Unreleased] - Scan fix: profile-driven discovery, one apply path (2026-12-12)
+
+- **Scan from the resume:** `scripts/profile/build_career_profile.py` extracts the master resume into `data/profile/career-profile.json`; scanning scores postings against it and the JD, not a keyword dropdown.
+- **JD-driven gates and tiers:** location -> age -> visa -> excluded title -> loose test/validation title -> duplicate -> JD; alignment/overlap score with Strong/Stretch/Adjacent tiers, JD evidence, gaps and a provisional path when a JD is unavailable.
+- **Honest counts:** every rejection is counted per gate before the 40-item display sample; the Search page shows boards read, postings, title passes, JDs scored (fetched/cached/unavailable) and candidates.
+- **Retry failed boards:** the banner offers a retry of just the boards that failed to fetch, validated server-side.
+- **One candidate action:** each candidate has one `Skip`; one `Proceed with tailoring (N)` button tailors the rest one at a time and reports failures as Needs attention.
+- **One apply path:** Jobs rows have no per-job buttons; checked rows use `Agent apply (N)` after one confirmation or `Mark applied manually (N)`. The new `apply_batch.py` keeps one visible browser, waits between jobs, pauses for CAPTCHA and missing answers, and finalizes through the single path.
+
 ## [Unreleased] - Phase 1A cleanup (2026-12-12)
 
 - **Dead code, batch 1:** four unused imports removed (`sys` in `check_opencode.py`, `datetime` in `mail_read.py` and `tracker.py`, `write_json` in `runtime_queue.py`).

@@ -1902,6 +1902,22 @@ class StageTests(unittest.TestCase):
 
 
 
+class InteractionContractTests(unittest.TestCase):
+    """Part G13 (static half): one Skip per Search row, no per-job actions on Jobs."""
+
+    def test_search_rows_have_exactly_one_button_and_jobs_rows_none(self):
+        html = read(ROOT / "web" / "index.html")
+        search_block = html[html.index("function renderSearch"):html.index("function renderScanDetails")]
+        self.assertEqual(search_block.count('button("'), 1)
+        self.assertIn('button("Skip"', search_block)
+        jobs_block = html[html.index("function renderJobs"):html.index("function renderConfirm")]
+        self.assertNotIn("button(", jobs_block)
+        self.assertNotIn("AGENT APPLY", html)
+        self.assertNotIn("APPLIED MANUALLY", html)
+        for element in ('id="applySelected"', 'id="manualSelected"'):
+            self.assertIn(element, html)
+
+
 class ApplyBatchTests(unittest.TestCase):
     """Part F: validation, event mapping and safe stop for the apply batch."""
 

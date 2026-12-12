@@ -37,7 +37,10 @@ CACHE_DIR = DATA / "discovery" / "jd-cache"
 # Words that turn a requirement line into prose rather than a term.
 PHRASE_STOP = {"of", "in", "with", "and", "the", "for", "to", "a", "an", "or", "on", "by",
                "years", "year", "experience", "knowledge", "ability", "familiarity",
-               "understanding", "degree", "minimum", "preferred", "required", "plus"}
+               "understanding", "degree", "minimum", "preferred", "required", "plus",
+               "we", "our", "you", "your", "they", "their", "it", "this", "that",
+               "build", "work", "team", "role", "company", "join", "help", "make",
+               "use", "using", "strong", "good", "excellent"}
 
 # "Above my band" words for the seniority penalty (kept senior). Manager/director are
 # hard-excluded earlier through want.excluded_roles.
@@ -293,7 +296,8 @@ def tier_for(score: float, overlap: float | None, alignment: float, scoring: dic
     return "rejected"
 
 
-def score_text(title: str, jd: str, profile: dict, scoring: dict) -> dict:
+def score_text(title: str, jd: str, profile: dict, scoring: dict,
+               requirements: bool = True) -> dict:
     """Alignment/overlap/score/penalties/gaps/evidence for one posting."""
     alias_map = aliases(profile)
     weights = scoring_terms(profile)
@@ -310,7 +314,7 @@ def score_text(title: str, jd: str, profile: dict, scoring: dict) -> dict:
         pattern = term_pattern(term)
         return any(pattern.search(item) for item in have)
 
-    req = requirement_terms(jd, profile)
+    req = requirement_terms(jd, profile) if requirements else []
     req_terms = [term for term, _pos in req]
     overlap = None
     if req_terms:
@@ -450,7 +454,7 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
     provisional = jd_status == "unavailable"
     if provisional:
         title_text = f"{title}\n{location}\n{posting.get('description') or ''}"
-        scored = score_text(title, title_text, profile, scoring)
+        scored = score_text(title, title_text, profile, scoring, requirements=False)
         tier = "Adjacent" if scored["score"] >= float(scoring.get("adjacent_min_score", 40)) \
             else "rejected"
         scored["gaps"] = []

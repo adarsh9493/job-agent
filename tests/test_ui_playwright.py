@@ -208,6 +208,42 @@ class PlaywrightUiTests(unittest.TestCase):
             self.assertEqual(calls[0]["value"], "Yes")
             browser.close()
 
+    def test_search_and_jobs_expose_only_the_global_actions(self):
+        candidate = dict(TORC, tier="Stretch", score=61, posted="2026-12-09",
+                         matched=["adas", "hil"], gaps=["sotif"], jd_status="fetched",
+                         provisional=False, themes=["ADAS/AV validation"])
+        job = {
+            "key": TORC["key"], "company": TORC["company"], "title": TORC["title"],
+            "url": TORC["url"], "resume": "r.pdf", "cover": "c.pdf", "job_md": "Job.md",
+            "ready": True, "status": "ready", "stage": "Ready", "error": "",
+            "tier": "Stretch", "score": 61, "match": 61,
+        }
+        search_payload = json.loads(json.dumps(SEARCH))
+        search_payload["search"]["candidates"] = [candidate]
+        with sync_playwright() as runtime:
+            browser = runtime.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.route("**/api/search", lambda route: route.fulfill(
+                status=200, content_type="application/json", body=json.dumps(search_payload)))
+            page.route("**/api/jobs", lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"ok": True, "jobs": [job]})))
+            page.route("**/api/live", lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"ok": True, "jobs": [job], "metrics": {},
+                                 "tailoring": {}, "applying": {},
+                                 "apply_batch": {"running": False}})))
+            page.goto(f"http://127.0.0.1:{self.port}/", wait_until="domcontentloaded")
+            page.locator("#candidates .item").wait_for(timeout=10000)
+            self.assertEqual(page.locator("#candidates .item button").count(), 1)
+            self.assertEqual(page.locator("#candidates .item button").inner_text(), "Skip")
+            page.get_by_role("button", name="Jobs", exact=True).click()
+            page.locator("#jobsList .item").wait_for(timeout=10000)
+            self.assertEqual(page.locator("#jobsList .item button").count(), 0)
+            self.assertEqual(page.locator("#applySelected").count(), 1)
+            self.assertEqual(page.locator("#manualSelected").count(), 1)
+            browser.close()
+
     def test_dashboard_shows_only_agent_and_manual_applications(self):
         applied = [
             {"company": "Torc Robotics", "title": "Integration Engineer",

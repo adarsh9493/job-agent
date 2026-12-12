@@ -2,7 +2,7 @@
 
 Branch `scan-fix` (from `phase1a-cleanup`). Tags: `scan-fix-part-a`, `-b`, `-c`, `-c2`.
 
-## Part C - JD-driven scan (pipeline only; scan logic and UI still unchanged)
+## Part C - JD-driven scan (pipeline + replay; the live scan was wired in Part D)
 
 New files: `scripts/scan/jd_score.py` (gates, JD provider, scoring, tiers) and
 `scripts/scan/replay_scan.py` (replay harness). `config/search-profile.json` gains the `scan`
@@ -35,7 +35,7 @@ Findings from the replay:
 5. 5 JD fetches were unavailable (remote page errors or shorter than 400 chars); those postings
    were scored provisionally from the title and capped at Adjacent, per C3.
 
-No scan has been run against the new pipeline beyond these replays, and no UI file changed.
+At checkpoint 2 no live scan or UI change had happened; Part D then wired this pipeline into `_run_full_scan` and the Search page.
 
 ## Part D - Search page (scan side)
 
@@ -206,6 +206,114 @@ event-to-badge mapping, mark-manual, safe stop).
 Legacy routes that no longer have a UI caller (`/api/jobs/<key>/apply`, `/manual`, `/answers`,
 `/retry`, `/status`, `/regenerate`) are left in place and listed in "noticed, not fixed".
 
+## Replay candidate detail (evidence per candidate)
+
+| Company | Title | Matched (weight order) | Gaps | Evidence (JD sentences, 25 words max) |
+|---|---|---|---|---|
+| Lucid Motors | Sr. Test Engineer, DU | validation, verification, integration | mechatronics, traction-motor, eol, dynamometer, nvh | Maintain angle-torque verification standards and DC/EC tool integration, calibration status and traceability for DU assemblies. / The Senior Test Engineer role will be responsible for production test engineering across Drive Unit end-of-line (EOL), noise, vibration and harshness (NVH), electrical and torque-verification / Validation, Correlation and Diagnostic Coverage / Support FAT/SAT, commissioning, equipment acceptance, safe launch, run-at-rate and capacity verification with objective evidence and disciplined punch-list closure. / Control test-application, database, product-configuration, process, software and limit changes through documented risk assessment, approval, validation, revision history and rollback or containment planning. |
+| General Motors | Principal TLM, Driving Behavior Validation | autonomous vehicle, autonomous driving, av, perception, validation, v&v | machine learning, robotics, software engineering, data science, qualifications | Experience with autonomous driving, robotics, or other safety-critical domains , especially in perception, prediction, planning, validation, safety, or systems engineering roles. / As a Principal TLM - Driving Behavior Validation on the Software Validation team within the AV organization, you will lead a team focused on building / The Autonomous Vehicle (AV) organization is dedicated to advancing the development of autonomous vehicles through cutting-edge simulation technologies and novel iterative development processes. / You will partner closely with autonomy, simulation, safety, and product teams to define how behavior is judged against human drivers and integrate behavior critic signals / The Software Validation team focuses on unlocking software launches and continuous release decisions via simulation-led verification and validation strategies, prototypes, and protocols. |
+| General Motors | Staff Software Systems Engineer - Autonomous Vehicles Validation Confidence | adas, autonomous vehicle, av, validation | av, safety-relevant systems, automated triage, scorecards, confidence metrics | Set technical direction for how we evaluate autonomous vehicle (AV) software and establish confidence in its performance. / Set and evolve the strategy for AV validation confidence across simulation and on-road testing, including coverage, sampling, metrics, confidence, and regression detection. / Lead analysis and triage of AV deficiencies, regressions, uncertainty, and data issues; improve validation throughput and repeatability. / Experience with AV testing, simulation, scenario-based evaluation, large-scale test execution, or validation infrastructure. / Experience with production AV or ADAS stacks, safety-relevant systems, automated triage, or behavioral failure analysis. |
+
+## Route mapping after Parts C-G
+
+| Route | State | Caller now |
+|---|---|---|
+| GET `/`, `/favicon.ico`, `/api/state`, `/api/jobs`, `/api/live`, `/api/health`, `/api/tracker`, `/api/metrics`, `/api/queue`, `/api/search`, `/api/search/profile`, `/api/file/<key>/<name>` | kept | page / poll / links |
+| POST `/api/start`, `/api/stop` | kept | sidebar (Stop also requests the apply batch stop) |
+| POST `/api/search/start` | kept + `keys` | Scan now / Retry failed boards |
+| POST `/api/candidates/<key>/skip` | **new** | candidate Skip |
+| POST `/api/tailoring/start` | **new** | Proceed with tailoring |
+| POST `/api/apply/start`, `/api/apply/stop`, `/api/apply/answer`, `/api/apply/attention` | **new** | Jobs global actions and answer panel |
+| POST `/api/jobs/mark-manual` | **new** | Mark applied manually |
+| POST `/api/focus` | kept | only the no-profile fallback select |
+| POST `/api/held/<key>` | kept | Promote in Scan details |
+| POST `/api/validate`, `/api/dry-run`, `/api/candidate/jd`, `/api/candidate/tailor`, `/api/candidate/review` | kept, no UI caller | - |
+| POST `/api/jobs/<key>/apply`, `/manual`, `/answers`, `/retry`, `/status`, `/regenerate` | kept, no UI caller | - |
+| POST `/api/batch/start`, `/api/batch/stop` | **removed** | - |
+| POST `/api/jobs/<key>` (choice) | **removed** | - |
+| POST `/api/candidate/skip` (reason) | **removed** | - |
+
+## Final UI diff (Step 0.4 baseline -> after Part F)
+
+| Element | Before | After | Class |
+|---|---|---|---|
+| Search focus select | present | removed; profile line + Advanced theme chips | removed-intended / new |
+| `scanningFor` line | - | `Scanning for: themes · band` | new |
+| `scanSummary` line | - | exact D3 template | new |
+| Banner | one `Unscanned boards:` line | no-adapter line + failed line + `Retry failed boards` | changed |
+| Scan details | 8 columns | Company/Found/Title/JD pass/Rejections + Totals | changed |
+| Candidate row | Official posting, Proceed with tailoring, skip reason select, Skip | tier, Score, matched/gaps, provisional, Official posting, one Skip | changed |
+| Candidates header | counter only | `Proceed with tailoring (N)` + progress | new |
+| Sidebar run group | mode dot + Start/Refresh | `Session (Start/Stop)` + subtitle | changed |
+| Jobs row | Agent apply / Manual toggle, AGENT APPLY, APPLIED MANUALLY, Retry | checkbox, badge, tier/score, links only | changed |
+| Jobs global actions | `Agent apply to remaining jobs` batch | `Agent apply (N)`, `Mark applied manually (N)`, confirmation panel | changed |
+| Answer panel | per-card inputs + SAVE ANSWERS & RETRY | one top panel with Save and continue / Mark Needs attention | changed |
+| Stop/progress | batch Stop + status | `Stop after current job` + `Applying i of N - company, title` | changed |
+| Dashboard | Agent/Manual counts + applied list | unchanged | kept |
+| Start/Stop, Refresh, nav, links | unchanged behaviour | unchanged | kept |
+
+## Verification per part
+
+| Part | Suite | validate_all | py_compile + node | UI inventory |
+|---|---|---|---|---|
+| 0 baseline | - | - | - | recorded on 8830 |
+| A | 202 OK | ok | 0 / 0 | identical (repeated Promote counts only) |
+| B | 207 OK | ok | 0 / 0 | identical |
+| C | 207 OK | ok | 0 / 0 | identical |
+| C2 | 210 OK | ok | 0 / 0 | identical |
+| D | 214 OK | ok | 0 / 0 | intended Search diff (select removed, chips/summary/retry added) |
+| E | 219 OK | ok | 0 / 0 | candidate row single Skip; tailoring 200/409/progress live |
+| F | 220 OK | ok | 0 / 0 | Jobs rows 0 buttons, 2 global buttons; apply validation live |
+| G (final) | 235 OK (6 browser tests skipped) | {"ok":true} | 0 / 0 | static + gated G13 checks pass |
+
+## New risks
+
+1. **Scoring calibration** - JD requirement extraction from prose keeps overlap low, so real
+   validation roles land at 35-50. Thresholds are applied exactly as configured; expect tuning.
+2. **Shared browser page** - the batch reuses one Playwright page for every job. The persistent
+   Chrome profile is the same as before, but a portal that caches per-tab state could behave
+   differently from the old one-window-per-job flow.
+3. **Answer labels** - the panel sends the exact validation text. `apply` can report generic
+   issues ("missing required field"), so the panel may ask for a field that is really a widget.
+4. **Skip identity** - a skipped key is `company|job_id-or-url`. If a board changes its id/url,
+   the same role can reappear.
+5. **Poll weight** - the Search view now polls `/api/search` every 4 s; the payload includes the
+   funnel (120 rows), which is heavier than the old poll.
+6. **Blocking waits** - the batch thread waits up to `answer_wait_seconds` for a human; the rest
+   of the batch is paused for that job by design.
+7. **Dry-run switch** - only `JOB_AGENT_APPLY_DRY_RUN=1` / `--dry-run`; no UI toggle.
+
+## Noticed but NOT fixed (out of this prompt)
+
+- `discovery.record_skip` has no UI caller after E.
+- Legacy routes listed above remain (per-job apply/manual/answers/retry/status/regenerate,
+  `/api/candidate/jd|tailor|review`, `/api/validate`, `/api/dry-run`).
+- Dashboard renders 5 legacy rows with `href="Applied - manual"` (status text used as a URL).
+- GM "Integration and Validation engineer" is listed as United States but its JD places the role
+  in Herzliya, Israel.
+- `apply.py` still launches its own browser for the legacy per-job route; only the batch path
+  shares one page.
+- `FOCUS_LABELS` and `loadFocusOptions()` are now used only by the no-profile fallback.
+
+## Commits and tags
+
+```
+387337f  docs: keep audit and phase 0 reports
+d5a8dbe  fix: keep the fresh lease a started run just took
+fde1856  cleanup batch 1 ...
+28cc2d8  cleanup batch 2 ...
+8a89eef  docs: phase 1a changelog and report
+726f735  docs: scan-fix step 0 routes, ui baseline and scan diagnosis
+d1b4f65  scan-fix part a  (tag scan-fix-part-a)
+293ad17  scan-fix part b  (tag scan-fix-part-b)
+b8ae13a  scan-fix part c  (tag scan-fix-part-c)
+bc752d6  scan-fix part c2 (tag scan-fix-part-c2)
+8909b83  scan-fix part d  (tag scan-fix-part-d)
+7136ede  scan-fix part e  (tag scan-fix-part-e)
+db8cead  scan-fix part f  (tag scan-fix-part-f)
+<next>   scan-fix part g  (tag scan-fix-part-g)
+```
+
 <!-- replay:start -->
 ## Part C replay - old vs JD-driven scan (12/12/2026 capture)
 
@@ -261,7 +369,7 @@ Postings replayed: **4954**, from the same capture as `SCAN_DIAGNOSIS.md`. JDs c
 | exclude:EV charging | 2 |
 | exclude:algorithm engineer | 1 |
 
-JD acquisition: fetched **14**, cached 0, skipped by cap 0, unavailable 5, from listing text 0. Only postings that reached the JD stage were fetched; the cap was not reached.
+JD acquisition: fetched **13**, cached 0, skipped by cap 0, unavailable 6, from listing text 0. Only postings that reached the JD stage were fetched; the cap was not reached.
 
 ### Candidates
 
@@ -275,22 +383,22 @@ JD acquisition: fetched **14**, cached 0, skipped by cap 0, unavailable 5, from 
 
 | Company | Title | Score | Align | Overlap | JD |
 |---|---|---|---|---|---|
-| Waymo | Systems Test Engineer | 0 | 0.0 | 0.0 | fetched |
+| Waymo | Systems Test Engineer | 0 | 0.0 | None | unavailable (provisional) |
 | Lucid Motors | Sr. Test Engineer, Inverter | 28 | 50.0 | 0.0 | fetched |
 | Lucid Motors | Sr. Testing Engineer, Calibration | 28 | 50.0 | 0.0 | fetched |
 | General Motors | Integration and Validation engineer | 38 | 50.0 | 22.2 | fetched |
 | General Motors | Staff Hardware Validation Engineer, SDV Aggregator | 37 | 100.0 | 4.0 | fetched |
-| General Motors | Staff Engineer, Systems Test / QA | 38 | 100.0 | 6.9 | fetched |
+| General Motors | Staff Engineer, Systems Test / QA | 38 | 100.0 | 7.1 | fetched |
 | Stellantis | Test Tech & Analysis | 0 | 0.0 | 0.0 | fetched |
 | PACCAR | Electrical Validation Engineer | 14 | 25.0 | 0.0 | fetched |
 | PACCAR | ECU Test Engineer | 0 | 0.0 | 0.0 | fetched |
-| Bosch | Content Artist (3D), Testing & Technical Deployment Consultant | 0 | 0.0 | 0.0 | unavailable (provisional) |
-| Bosch | eAxle Transmission Validation Team Leader | 14 | 25.0 | 0.0 | unavailable (provisional) |
-| Bosch | eAxle Validation Engineer | 14 | 25.0 | 0.0 | unavailable (provisional) |
-| Bosch | Backend development és QA support gyakornok | 0 | 0.0 | 0.0 | unavailable (provisional) |
-| ZF Group | Test Engineer | 0 | 0.0 | 8.0 | fetched |
+| Bosch | Content Artist (3D), Testing & Technical Deployment Consultant | 0 | 0.0 | None | unavailable (provisional) |
+| Bosch | eAxle Transmission Validation Team Leader | 25 | 25.0 | None | unavailable (provisional) |
+| Bosch | eAxle Validation Engineer | 25 | 25.0 | None | unavailable (provisional) |
+| Bosch | Backend development és QA support gyakornok | 0 | 0.0 | None | unavailable (provisional) |
+| ZF Group | Test Engineer | 0 | 0.0 | 8.3 | fetched |
 | Scout Motors | Engineer, Range Extender Calibration and Testing | 28 | 50.0 | 0.0 | fetched |
-| Gentex | Laboratory Validation Engineer I - Mechanical Test Lab | 14 | 25.0 | 0.0 | unavailable (provisional) |
+| Gentex | Laboratory Validation Engineer I - Mechanical Test Lab | 25 | 25.0 | None | unavailable (provisional) |
 
 ### The ten example rows
 
