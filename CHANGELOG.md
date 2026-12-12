@@ -2,6 +2,11 @@
 
 All notable changes to this project. Maintenance sessions follow the phase plan in the maintenance brief; every phase records its test state here.
 
+## [Unreleased] - Phase 1A cleanup (2026-12-12)
+
+- **Dead code, batch 1:** four unused imports removed (`sys` in `check_opencode.py`, `datetime` in `mail_read.py` and `tracker.py`, `write_json` in `runtime_queue.py`).
+- **Dead code, batch 2:** removed `_job_title`, the unused `statusGroup()` helper, the dead `.topbar/.tabs/.tiles/.tile/.board` styles and the unused `scanDetails` id.
+
 ## [Unreleased] - Overnight improvements (2026-12-02)
 
 - **Dry-run apply:** browser opens, fills the form, passes two verification checks and presubmit, then stops before final Submit; saves `dry_run.md`, `dry_run_screenshot.png` and `answers_used.md`. Real submit remains enabled.
