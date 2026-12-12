@@ -46,8 +46,11 @@ SEARCH = {
         "next": "", "job": {"status": "idle", "progress": "No search has been run yet."},
         "last_run": {}, "candidates": [TORC], "plan": [], "batch": [],
         "coverage": {}, "funnel": [], "held": [], "proposals": [],
-        "skip_reasons": ["not-ad-validation", "wrong-location", "duplicate", "other"],
-        "tailoring": {},
+        "tailoring": {}, "tailoring_batch": {"running": False, "index": 0, "total": 0,
+                                             "current": ""},
+        "scan_summary": {}, "failed": [], "rejection_counts": {},
+        "profile": {"ready": True, "themes": ["ADAS/AV validation", "HIL/SIL"],
+                    "band": "senior engineer", "target_terms": ["ADAS", "HIL"]},
     },
 }
 
@@ -106,7 +109,7 @@ class PlaywrightUiTests(unittest.TestCase):
                             "the UI server is stale; restart it with start-ui.cmd")
         self.assertIn("company", payload.get("error", ""))
 
-    def test_proceed_with_tailoring_calls_the_backend_and_moves_to_jobs(self):
+    def test_proceed_with_tailoring_calls_the_backend(self):
         with sync_playwright() as runtime:
             browser = runtime.chromium.launch(headless=True)
             page = browser.new_page()
@@ -119,21 +122,17 @@ class PlaywrightUiTests(unittest.TestCase):
             def tailor(route):
                 calls.append(route.request.post_data_json)
                 route.fulfill(status=200, content_type="application/json", body=json.dumps({
-                    "ok": True, "key": "TorcRobotics_8945038002", "status": "queued"}))
+                    "ok": True, "total": 1}))
 
             page.route("**/api/search", search)
-            page.route("**/api/candidate/tailor", tailor)
+            page.route("**/api/tailoring/start", tailor)
             page.goto(f"http://127.0.0.1:{self.port}/", wait_until="domcontentloaded")
-            self.assertNotIn("All in-scope roles",
-                             page.locator("#scanFocus option").all_inner_texts())
-            page.get_by_role("button", name="Proceed with tailoring").click()
+            page.locator("#tailoringStart").click()
             page.locator("#toast.show").wait_for(state="visible", timeout=10000)
-            self.assertEqual(calls[0]["key"], TORC["key"])
-            self.assertIn("Torc Robotics", page.inner_text("#toast"))
-            self.assertTrue(page.is_visible("#view-jobs"))
-            self.assertFalse(page.is_visible("#view-search"))
+            self.assertTrue(calls, "the tailoring batch route was not called")
+            self.assertIn("Tailoring", page.inner_text("#toast"))
+            self.assertIn("(1)", page.inner_text("#tailoringStart"))
             browser.close()
-
 
     def test_ready_card_shows_exactly_two_actions_and_the_document_links(self):
         job = {

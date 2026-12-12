@@ -96,6 +96,51 @@ Also fixed while wiring: `jd_scan` sets `counts.title` so the details Totals row
 counts, and `search_snapshot` filters funnel rows to the current `run_id` so totals are not summed
 across old runs.
 
+## Part E - candidates: Skip / Proceed with tailoring
+
+Files: `scripts/ui/server.py`, `web/index.html`, `scripts/scan/jd_scan.py`,
+`scripts/tailoring/prepare_job.py`, `tests/test_workflow_contract.py`,
+`tests/test_ui_playwright.py`.
+
+- **E1** each candidate row is now: title, `company · posted`, tier badge, `Score N`,
+  `provisional` when applicable, `Matched:` and `Gaps:` (up to 3 each), the `Official posting`
+  link and exactly one button, `Skip`. Verified live on a fixture copy: three rows, each with
+  `["Skip"]` and one link; no other buttons.
+- **E2** `POST /api/candidates/<key>/skip` (no body) stores
+  `skipped_candidates[key] = {skipped_at}` and returns 200; unknown key -> 404 `not found`.
+  The row is removed from the DOM immediately. Skipped keys are checked in `jd_score.evaluate`
+  (C1 step 6) by giving each posting its `discovery._job_key` before evaluation. The old
+  reason picker, its second confirmation, `/api/candidate/skip`, `skip_candidate()` and
+  `_SKIP_REASONS` are gone.
+- **E3** one header button `Proceed with tailoring ({N})` calls `POST /api/tailoring/start`.
+  The worker walks the remaining candidates in page order, one at a time, reusing
+  `start_tailoring`/`_run_tailoring`; a second click while running returns 409
+  `tailoring already running`; progress is `Tailoring {i} of {N} - {company}, {title}`; a failure
+  is written as `Needs attention: <reason>` on that candidate and the batch continues. A tailored
+  job leaves Search via the existing stage filter. Per-job wait is capped at 300 s.
+- **E4** `Job.md` now carries `Tier`, `Matched`, `Gaps`, a `## JD evidence` section, the posting
+  link, the job description and visa sponsorship, next to the match score. Visa "No sponsorship"
+  is still blocked by the eligibility gate before any document is written.
+
+Live evidence (fixture data, port 8841): header `Proceed with tailoring (3)` -> after one skip
+`(2)`; `POST /api/tailoring/start` -> 200 `{total: 2}`; a second call -> 409
+`tailoring already running`; progress text `Tailoring 1 of 2 - Acme Robotics, ADAS Validation
+Engineer`. Unknown skip key -> 404. No console errors (one deliberate 404 fetch).
+
+Tests changed because the controls moved (named here and in the commit):
+`test_skip_success_hides_candidate_from_live_search_and_saved_snapshot` now exercises
+`skip_candidate_key` and the `{skipped_at}` shape; `test_candidate_rows_have_the_requested_actions_
+and_explicit_skip` now asserts the new row (tier/score/matched/gaps, one Skip button, no reason
+picker); `test_ui_has_status_tracker_queue_and_check_endpoints` swaps `/api/candidate/skip` for
+`/api/candidates/` and adds `/api/tailoring/start`; `test_ui_uses_minimal_local_accessible_styles_
+and_live_metrics` drops the removed tokens and adds the new helpers;
+`test_new_routes_exist` expects `/api/tailoring/start`; the gated Playwright test now clicks the
+header button. Added: `TailoringBatchTests` (order, failure-continuation, 409, remaining-filter),
+`JobMdTests` (E4 fields) and a 404 skip test.
+
+`discovery.record_skip` (the data helper) still exists but no longer has a UI caller; left in
+place per the no-dead-code-removal rule and listed in the report's "noticed, not fixed".
+
 <!-- replay:start -->
 ## Part C replay - old vs JD-driven scan (12/12/2026 capture)
 

@@ -905,6 +905,78 @@ class DashboardMetricsTests(unittest.TestCase):
 MAIL_SINCE = (date.today() - timedelta(days=5)).isoformat()
 
 
+class JobMdTests(unittest.TestCase):
+    """Part E4: Job.md carries the JD-decided fields and the posting."""
+
+    def test_job_md_has_tier_terms_gaps_evidence_and_link(self):
+        import prepare_job
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            prepare_job.write_job_md(folder, {
+                "title": "ADAS Validation Engineer", "company": "Acme",
+                "job_id": "1", "url": "https://x/1", "location": "Detroit, MI",
+                "visa_sponsorship": "Not sure", "description": "Run HIL validation.",
+                "tier": "Stretch", "matched": ["adas", "hil"],
+                "gaps": ["sotif"], "evidence": ["HIL validation on ADAS ECUs."],
+            }, 61)
+            text = (folder / "Job.md").read_text(encoding="utf-8")
+
+        for token in ("# ADAS Validation Engineer", "- Match Score: 61%", "- Tier: Stretch",
+                      "- Matched: adas, hil", "- Gaps: sotif",
+                      "- Visa Sponsorship: Not sure", "- Job Link: https://x/1",
+                      "## JD evidence", "HIL validation on ADAS ECUs.",
+                      "## Job Description"):
+            self.assertIn(token, text)
+
+
+class TailoringBatchTests(unittest.TestCase):
+    """Part E3: one at a time, one failure does not stop the rest."""
+
+    def test_batch_runs_in_order_and_records_a_failure_without_stopping(self):
+        rows = [{"key": f"job-{i}", "company": f"C{i}", "title": f"T{i}",
+                 "url": f"https://x/{i}"} for i in range(1, 4)]
+        calls, stages = [], []
+
+        def fake_start(row):
+            calls.append(row["key"])
+            if row["key"] == "job-2":
+                return {"ok": False, "error": "missing master resume"}
+            return {"ok": True, "key": f"folder-{row['key']}"}
+
+        with patch.object(ui_server, "start_tailoring", side_effect=fake_start), \
+             patch.object(ui_server, "_wait_tailoring", return_value="ready"), \
+             patch.object(ui_server, "_set_stage",
+                          side_effect=lambda **kw: stages.append(kw)):
+            ui_server._TAILOR_BATCH.update({"running": True, "index": 0, "total": 3,
+                                            "current": ""})
+            ui_server._run_tailoring_batch(rows)
+
+        self.assertEqual(calls, ["job-1", "job-2", "job-3"])
+        self.assertEqual(len(stages), 1)
+        self.assertEqual(stages[0]["candidate_key"], "job-2")
+        self.assertIn("Needs attention:", stages[0]["error"])
+        self.assertFalse(ui_server._TAILOR_BATCH["running"])
+
+    def test_second_batch_is_rejected_while_running(self):
+        with patch.object(ui_server, "_remaining_candidates", return_value=[{"key": "a"}]):
+            ui_server._TAILOR_BATCH.update({"running": True})
+            result = ui_server.start_tailoring_batch()
+        ui_server._TAILOR_BATCH.update({"running": False})
+        self.assertEqual(result["_status"], 409)
+        self.assertEqual(result["error"], "tailoring already running")
+
+    def test_remaining_candidates_skip_skipped_and_tailored_rows(self):
+        rows = [{"key": "a"}, {"key": "b"}, {"key": "c"}]
+        layout = {"a": "tailored", "b": "candidate", "c": "candidate"}
+        with patch.object(ui_server, "_candidate_rows", return_value=rows), \
+             patch.object(ui_server, "state_value", return_value={"c": {"skipped_at": "x"}}), \
+             patch.object(ui_server, "_best_stage",
+                          side_effect=lambda key, url="": {"stage": layout.get(key, "candidate")}):
+            remaining = ui_server._remaining_candidates()
+        self.assertEqual([row["key"] for row in remaining], ["b"])
+
+
 class FailedBoardRetryTests(unittest.TestCase):
     """Part D4: POST /api/search/start with keys retries only boards that failed."""
 
@@ -1306,9 +1378,9 @@ class UiTests(unittest.TestCase):
         source = read(ROOT / "scripts" / "ui" / "server.py")
         for path in ("/api/state", "/api/tracker", "/api/metrics", "/api/queue",
                      "/api/search", "/api/search/start", "/api/candidate/jd",
-                     "/api/candidate/skip", "/api/candidate/review", "/api/focus",
+                     "/api/candidates/", "/api/candidate/review", "/api/focus",
                      "/api/validate", "/api/dry-run", "/api/health", "/api/live",
-                     "/api/candidate/tailor"):
+                     "/api/candidate/tailor", "/api/tailoring/start"):
             self.assertIn(path, source)
 
     def test_search_snapshot_reads_saved_results_and_live_progress(self):
@@ -1352,19 +1424,35 @@ class UiTests(unittest.TestCase):
 
     def test_skip_success_hides_candidate_from_live_search_and_saved_snapshot(self):
         candidate = {"key": "waymo|skip-1", "company": "Waymo", "title": "Engineer"}
-        with patch.object(ui_server, "runtime_payload", return_value={"ok": True}), \
-             patch.object(ui_server, "state_value", side_effect=lambda path, default=None: (
-                 {"candidates": [candidate], "candidate_count": 1}
-                 if path == "last_search" else default
-             )), \
-             patch.object(ui_server, "save_state") as save_state, \
+        saved = []
+
+        def state_value(path, default=None):
+            if path == "skipped_candidates":
+                return {}
+            if path == "last_search":
+                return {"candidates": [candidate], "candidate_count": 1,
+                        "summary": {"candidates": 1}}
+            return default
+
+        with patch.object(ui_server, "state_value", side_effect=state_value), \
+             patch.object(ui_server, "save_state",
+                          side_effect=lambda payload: (saved.append(payload), {"ok": True})[1]), \
              patch.dict(ui_server._SEARCH_JOB, {"candidates": [candidate]}):
-            result = ui_server.skip_candidate({"key": "waymo|skip-1", "reason": "wrong-location"})
+            result = ui_server.skip_candidate_key("waymo|skip-1")
 
         self.assertTrue(result["ok"])
         self.assertEqual(ui_server._SEARCH_JOB["candidates"], [])
-        self.assertEqual(save_state.call_args.args[0]["last_search"]["candidates"], [])
-        self.assertEqual(save_state.call_args.args[0]["last_search"]["candidate_count"], 0)
+        skipped = saved[0]["skipped_candidates"]
+        self.assertIn("waymo|skip-1", skipped)
+        self.assertIn("skipped_at", skipped["waymo|skip-1"])
+        self.assertEqual(saved[1]["last_search"]["candidates"], [])
+        self.assertEqual(saved[1]["last_search"]["candidate_count"], 0)
+
+    def test_skip_unknown_key_is_not_found(self):
+        with patch.object(ui_server, "state_value", return_value={}):
+            result = ui_server.skip_candidate_key("nope")
+        self.assertEqual(result["_status"], 404)
+        self.assertEqual(result["error"], "not found")
 
     def test_legacy_interrupted_scan_does_not_skip_boards_without_incremental_snapshots(self):
         rows = [
@@ -1546,15 +1634,18 @@ class UiTests(unittest.TestCase):
 
     def test_candidate_rows_have_the_requested_actions_and_explicit_skip(self):
         html = read(ROOT / "web" / "index.html")
-        self.assertIn('"Proceed with tailoring"', html)
+        self.assertIn('id="tailoringStart"', html)
+        self.assertIn("Proceed with tailoring", html)
         self.assertIn('button("Skip"', html)
         self.assertIn('el("a", "btn small official-link", "Official posting")', html)
-        self.assertLess(html.index('el("a", "btn small official-link", "Official posting")'),
-                        html.index('"Proceed with tailoring"'))
-        self.assertIn('skipSelect.onchange = () => {', html)
-        self.assertIn('await skipSearchCandidate(candidate, skipSelect.value);', html)
-        self.assertIn('if(!skipSelect.value){', html)
-        self.assertIn('await startTailoring(candidate);', html)
+        self.assertIn("await skipSearchCandidate(candidate, item);", html)
+        self.assertIn("`/api/candidates/${encodeURIComponent(candidate.key)}/skip`", html)
+        self.assertIn("candidate.matched.slice(0, 3)", html)
+        self.assertIn("candidate.gaps.slice(0, 3)", html)
+        self.assertIn("candidate.tier", html)
+        self.assertNotIn("skip-reason", html)
+        self.assertNotIn("startTailoring(candidate)", html)
+        self.assertNotIn("Choose skip reason", html)
         self.assertNotIn('id="jdPanel"', html)
 
     def test_ui_uses_minimal_local_accessible_styles_and_live_metrics(self):
@@ -1567,10 +1658,9 @@ class UiTests(unittest.TestCase):
             ".applied-summary", ".applied-row", "Applied by agent",
             ".badge.good", ".badge.warn",
             "brand-mark", "Private local workspace", ".page-heading",
-            "Dashboard", "Proceed with tailoring",
-            "Choose skip reason", "function skipSearchCandidate(candidate, reason)",
-            "function startTailoring(candidate)",
-            ".candidate-actions .tailor-action", ".candidate-actions .posting-action",
+            "Dashboard", "Proceed with tailoring", "id=\"tailoringStart\"",
+            "function skipSearchCandidate(candidate, item)", "function waitForTailoring()",
+            ".candidate-actions .posting-action",
             ".candidate-actions .skip-action", "function startAgentApply(key)",
             "function startManualApply(key)", "api(\"/api/live\")",
             "function jobStage(job)", "function renderAppliedJobs(rows)",
@@ -2195,7 +2285,7 @@ class ApplicationFlowTests(unittest.TestCase):
         for route in ("/api/candidate/tailor", "/api/live", "/apply", "/manual", "/retry"):
             self.assertIn(route, source)
         html = read(ROOT / "web" / "index.html")
-        self.assertIn("/api/candidate/tailor", html)
+        self.assertIn("/api/tailoring/start", html)
         self.assertIn("/apply`", html)
         self.assertIn("/manual`", html)
         self.assertIn("/retry`", html)

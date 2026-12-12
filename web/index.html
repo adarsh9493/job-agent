@@ -89,8 +89,6 @@
   .item{border:1px solid var(--line);border-radius:7px;padding:12px;display:flex;gap:10px;
     align-items:flex-start;justify-content:space-between;background:#fff;flex-wrap:wrap}
   .candidate-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:5px;max-width:560px}
-  .skip-reason{font-size:11px;padding:4px 7px;max-width:190px}
-  .skip-reason.selected{border-color:var(--accent);background:var(--accent-soft)}
   .official-link{text-decoration:none;display:inline-flex;align-items:center;width:max-content}
   .item-title{font-weight:600}
   .item-meta{color:var(--muted);font-size:12px;margin-top:3px}
@@ -98,8 +96,6 @@
   .actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
   .btn{border:1px solid var(--line);background:#fff;border-radius:4px;padding:6px 10px}
   .btn:hover:not(:disabled){background:var(--accent-soft);border-color:#c4dfd9}
-  .candidate-actions .tailor-action{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
-  .candidate-actions .tailor-action:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover)}
   .candidate-actions .posting-action{background:var(--blue-soft);border-color:#cddbef;color:var(--blue);font-weight:600}
   .candidate-actions .posting-action:hover:not(:disabled){background:#e2ebf8;border-color:#b8cce8}
   .candidate-actions .skip-action{background:var(--bad-soft);border-color:#edc9c6;color:var(--bad);font-weight:600}
@@ -204,7 +200,10 @@
     <div id="scanNotice" class="notice" hidden></div>
 
     <section class="card">
-      <h2>Candidates <span id="candidateCount" class="badge">0</span></h2>
+      <h2>Candidates <span id="candidateCount" class="badge">0</span>
+        <button id="tailoringStart" class="btn primary" type="button">Proceed with tailoring (0)</button>
+        <span id="tailoringProgress" class="muted"></span>
+      </h2>
       <div id="candidates" class="list"><div class="muted">No scan has run yet.</div></div>
     </section>
 
@@ -347,6 +346,19 @@ $("modeButton").onclick = async () => {
   await refresh();
 };
 $("refresh").onclick = () => refresh();
+$("tailoringStart").onclick = async () => {
+  const node = $("tailoringStart");
+  node.disabled = true;
+  try{
+    const result = await post("/api/tailoring/start");
+    if(!result.ok) throw new Error(display(result.error, "tailoring could not start"));
+    toast(result.total ? `Tailoring ${display(result.total, 0)} job(s)` : "Nothing left to tailor");
+    await waitForTailoring();
+  }catch(error){
+    toast(error.message, true);
+    node.disabled = false;
+  }
+};
 $("scanNow").onclick = async () => {
   const node = $("scanNow");
   node.disabled = true;
@@ -499,6 +511,35 @@ function renderScanChrome(search, job, last){
   notice.className = `notice${warn ? " warn" : ""}`;
 }
 
+function tierClass(tier){
+  if(tier === "Strong") return "good";
+  if(tier === "Stretch") return "warn";
+  return "";
+}
+
+async function skipSearchCandidate(candidate, item){
+  try{
+    const response = await post(`/api/candidates/${encodeURIComponent(candidate.key)}/skip`);
+    if(!response.ok) throw new Error(display(response.error, "skip could not be saved"));
+    if(item && item.parentNode) item.parentNode.removeChild(item);
+    toast("Skipped");
+    await refresh();
+  }catch(error){ toast(error.message, true); }
+}
+
+async function waitForTailoring(){
+  for(let i = 0; i < 900; i++){
+    const payload = await api("/api/search");
+    const batch = (payload.search || {}).tailoring_batch || {};
+    $("tailoringProgress").textContent = batch.running
+      ? `Tailoring ${display(batch.index, 0)} of ${display(batch.total, 0)} - ${display(batch.current, "")}`
+      : "";
+    if(!batch.running) break;
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+  await refresh();
+}
+
 function renderSearch(search){
   latest.search = search;
   const job = search.job || {};
@@ -507,9 +548,17 @@ function renderSearch(search){
   $("scanNow").disabled = job.status === "running";
   $("scanStatus").textContent = (job.status === "running" || job.status === "interrupted")
     ? job.progress
-    : (last.at ? `Last scan ${dateText(last.at)} · ${display(last.candidate_count, 0)} candidates`
+    : (last.at ? `Last scan ${dateText(last.at)} \u00b7 ${display(last.candidate_count, 0)} candidates`
                : job.progress || "No scan has run yet.");
   renderScanChrome(search, job, last);
+
+  const batch = search.tailoring_batch || {};
+  const tailorStart = $("tailoringStart");
+  tailorStart.textContent = `Proceed with tailoring (${candidates.length})`;
+  tailorStart.disabled = candidates.length === 0 || Boolean(batch.running);
+  $("tailoringProgress").textContent = batch.running
+    ? `Tailoring ${display(batch.index, 0)} of ${display(batch.total, 0)} - ${display(batch.current, "")}`
+    : "";
 
   const list = $("candidates");
   clear(list);
@@ -527,23 +576,21 @@ function renderSearch(search){
     const body = el("div", "stack");
     body.appendChild(el("div", "item-title", display(candidate.title, "Role")));
     body.appendChild(el("div", "item-meta",
-      `${display(candidate.company, "?")} · ${display(candidate.location, "location not listed")} · ${display(candidate.freshness, "date unknown")}`));
+      `${display(candidate.company, "?")} \u00b7 ${display(candidate.posted, "date unknown")}`));
     const chips = el("div", "actions");
-    chips.appendChild(el("span", `badge ${badgeClass("active")}`, display(candidate.status, "Ready to prepare")));
-    const tailoring = tailoringRecord(search, candidate.key);
-    if(tailoring && tailoring.status){
-      const label = display(tailoring.stage, tailoring.status);
-      chips.appendChild(el("span", `badge ${tailoringBadge(tailoring.status)}`, label));
-    }
-    if(candidate.match_score){
-      chips.appendChild(el("span", "badge good", `Match ${candidate.match_score}`));
-    }
-    if(candidate.title_bucket === "ambiguous") chips.appendChild(el("span", "badge warn", "JD scope check"));
-    if(candidate.possible_duplicate) chips.appendChild(el("span", "badge warn", "possible duplicate"));
+    if(candidate.tier) chips.appendChild(el("span", `badge ${tierClass(candidate.tier)}`, candidate.tier));
+    chips.appendChild(el("span", "badge", `Score ${display(candidate.score, 0)}`));
+    if(candidate.provisional) chips.appendChild(el("span", "badge warn", "provisional"));
     body.appendChild(chips);
-    const stageError = (tailoring && tailoring.error) || candidate.stage_error;
-    if(stageError) body.appendChild(el("div", "item-meta", display(stageError)));
-    if(candidate.match_reason) body.appendChild(el("div", "item-meta", `Why: ${display(candidate.match_reason)}`));
+    if((candidate.matched || []).length){
+      body.appendChild(el("div", "item-meta", `Matched: ${candidate.matched.slice(0, 3).join(", ")}`));
+    }
+    if((candidate.gaps || []).length){
+      body.appendChild(el("div", "item-meta", `Gaps: ${candidate.gaps.slice(0, 3).join(", ")}`));
+    }
+    if(candidate.stage_error){
+      body.appendChild(el("div", "item-meta", `Needs attention: ${display(candidate.stage_error)}`));
+    }
     const actions = el("div", "candidate-actions");
     if(candidate.url){
       const link = el("a", "btn small official-link", "Official posting");
@@ -553,100 +600,17 @@ function renderSearch(search){
       link.classList.add("posting-action");
       actions.appendChild(link);
     }
-    const tailorStatus = tailoring && tailoring.status ? tailoring.status : "";
-    const tailorLabel = tailorStatus === "queued" ? "Queued…"
-      : tailorStatus === "tailoring" ? "Tailoring…"
-      : tailorStatus === "ready" ? "Tailored"
-      : tailorStatus === "error" ? "Retry tailoring"
-      : "Proceed with tailoring";
-    const tailorButton = button(tailorLabel, "small", async () => {
-      if(tailorButton.disabled) return;
-      tailorButton.disabled = true;
-      await startTailoring(candidate);
+    const skip = button("Skip", "small", async () => {
+      skip.disabled = true;
+      await skipSearchCandidate(candidate, item);
     });
-    tailorButton.disabled = ["queued", "tailoring", "ready"].includes(tailorStatus);
-    actions.appendChild(tailorButton);
-    actions.lastChild.classList.add("tailor-action");
-    const skipReasons = latest.search.skip_reasons || [];
-    const skipSelect = el("select", "skip-reason");
-    skipSelect.setAttribute("aria-label", `Skip reason for ${display(candidate.title, "role")}`);
-    const placeholder = el("option", "", "Choose skip reason");
-    placeholder.value = "";
-    placeholder.disabled = true;
-    placeholder.selected = true;
-    skipSelect.appendChild(placeholder);
-    skipReasons.forEach(reason => {
-      const option = el("option", "", reasonLabel(reason));
-      option.value = reason;
-      skipSelect.appendChild(option);
-    });
-    skipSelect.onchange = () => {
-      skipSelect.classList.toggle("selected", Boolean(skipSelect.value));
-    };
+    skip.classList.add("skip-action");
+    actions.appendChild(skip);
     item.appendChild(body);
-    actions.appendChild(skipSelect);
-    actions.appendChild(button("Skip", "small", async () => {
-      if(!skipSelect.value){
-        toast("Choose a skip reason first", true);
-        skipSelect.focus();
-        return;
-      }
-      await skipSearchCandidate(candidate, skipSelect.value);
-    }));
-    actions.lastChild.classList.add("skip-action");
     item.appendChild(actions);
     list.appendChild(item);
   });
   renderScanDetails(search);
-}
-
-function reasonLabel(reason){
-  return ({
-    "not-ad-validation":"Not ADAS/AD validation",
-    "wrong-location":"Wrong location",
-    "title-too-broad":"Title too broad",
-    "duplicate":"Duplicate",
-    "company-excluded":"Company excluded",
-    "other":"Other"
-  })[reason] || reason;
-}
-function tailoringRecord(search, candidateKey){
-  const rows = search.tailoring || {};
-  for(const [key, row] of Object.entries(rows)){
-    if(row && row.candidate_key === candidateKey) return {...row, folder:key};
-  }
-  return null;
-}
-function tailoringBadge(status){
-  if(status === "ready") return "good";
-  if(status === "error") return "bad";
-  if(status === "queued" || status === "tailoring") return "warn";
-  return "";
-}
-
-async function skipSearchCandidate(candidate, reason){
-  try{
-    const response = await post("/api/candidate/skip", {...candidate, reason});
-    if(!response.ok) throw new Error(display(response.error, "skip could not be saved"));
-    latest.search.candidates = (latest.search.candidates || [])
-      .filter(row => row.key !== candidate.key);
-    renderSearch(latest.search);
-    toast(`Skipped: ${reasonLabel(reason)}`);
-  }catch(error){ toast(error.message, true); }
-}
-
-async function startTailoring(candidate){
-  try{
-    const response = await post("/api/candidate/tailor", candidate);
-    if(!response.ok) throw new Error(display(response.error, "tailoring could not start"));
-    const stage = response.already_tailored ? "already tailored"
-      : response.already_running ? "already running" : "queued";
-    toast(`Tailoring ${stage}: ${display(candidate.company, "role")} · ${display(candidate.title, "")}`);
-    if(!response.already_tailored) showView("jobs");
-  }catch(error){
-    toast(error.message, true);
-  }
-  await refresh();
 }
 
 function renderScanDetails(search){

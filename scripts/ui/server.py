@@ -44,10 +44,10 @@ SCORED_FIELDS = ("tier", "score", "alignment", "overlap", "matched", "gaps", "ev
                  "jd_status", "provisional", "limited_evidence", "penalties", "themes")
 WATCH_ORDER = {"positive": 0, "action": 1, "pending": 2, "prepared": 3}
 TAILOR_ORDER = {"ready": 0, "tailoring": 1, "queued": 2, "needs_attention": 3, "error": 4}
-_SKIP_REASONS = ("not-ad-validation", "wrong-location", "title-too-broad",
-                 "duplicate", "company-excluded", "other")
 _SEARCH_LOCK = threading.Lock()
-_TAILOR_LOCK = threading.RLock()
+_TAILOR_LOCK = threading.Lock()
+_TAILOR_BATCH = {"running": False, "index": 0, "total": 0, "current": ""}
+_TAILOR_BATCH_LOCK = threading.Lock()
 _APPLY_LOCK = threading.Lock()
 _SEARCH_JOB = {"status": "idle", "started_at": "", "finished_at": "",
                "progress": "No search has been run yet.", "done": 0, "total": 0,
@@ -366,8 +366,8 @@ def search_snapshot() -> dict:
             "funnel": funnel[-120:],
             "held": held if isinstance(held, list) else [],
             "proposals": company_policy.proposals(),
-            "skip_reasons": list(_SKIP_REASONS),
             "tailoring": tailoring_state(),
+            "tailoring_batch": dict(_TAILOR_BATCH),
         },
     }
 
@@ -714,6 +714,10 @@ def _tailoring_payload(payload: dict) -> dict:
         "description": str(payload.get("description") or ""),
         "visa_sponsorship": str(payload.get("visa_sponsorship") or ""),
         "key": str(payload.get("key") or ""),
+        "tier": str(payload.get("tier") or ""),
+        "matched": list(payload.get("matched") or []),
+        "gaps": list(payload.get("gaps") or []),
+        "evidence": list(payload.get("evidence") or []),
     }
 
 
@@ -773,6 +777,8 @@ def _run_tailoring(folder: str, data: dict) -> None:
             "company": data["company"], "title": data["title"], "url": data["url"],
             "job_id": data["job_id"], "location": data["location"],
             "description": description, "visa_sponsorship": visa, "folder": folder,
+            "tier": data.get("tier", ""), "matched": data.get("matched") or [],
+            "gaps": data.get("gaps") or [], "evidence": data.get("evidence") or [],
         }
         handle, name = tempfile.mkstemp(prefix="tailor-", suffix=".json",
                                          dir=str(DATA / "state"))
@@ -985,30 +991,111 @@ def applied_manually(key: str) -> dict:
             else "needs_attention", "result": result}
 
 
-def skip_candidate(payload: dict) -> dict:
-    reason = str(payload.get("reason") or "")
-    if reason not in _SKIP_REASONS:
-        return {"ok": False, "error": "invalid skip reason"}
-    result = runtime_payload("discovery", "record-skip", payload)
-    if result.get("ok"):
-        key = str(payload.get("key") or "")
-        with _SEARCH_LOCK:
-            _SEARCH_JOB["candidates"] = [
-                row for row in _SEARCH_JOB.get("candidates", [])
-                if str(row.get("key") or "") != key
-            ]
-        last = state_value("last_search")
-        if isinstance(last, dict):
-            last_candidates = [row for row in last.get("candidates", [])
-                               if str(row.get("key") or "") != key]
-            saved = save_state({"last_search": {
-                **last, "candidates": last_candidates,
-                "candidate_count": len(last_candidates),
-            }})
-            if not saved.get("ok"):
-                return {"ok": False, "error": saved.get("output") or
-                        "skip saved, but the candidate list could not be refreshed"}
-    return result
+def _candidate_rows() -> list[dict]:
+    with _SEARCH_LOCK:
+        rows = list(_SEARCH_JOB.get("candidates") or [])
+    if rows:
+        return rows
+    last = state_value("last_search")
+    return list(last.get("candidates") or []) if isinstance(last, dict) else []
+
+
+def skip_candidate_key(key: str) -> dict:
+    """Skip one candidate by key; no reason, and the key never comes back in a scan."""
+    if not key:
+        return {"ok": False, "error": "not found", "_status": 404}
+    if not any(str(row.get("key") or "") == key for row in _candidate_rows()):
+        return {"ok": False, "error": "not found", "_status": 404}
+    skipped = state_value("skipped_candidates", {})
+    skipped = dict(skipped) if isinstance(skipped, dict) else {}
+    skipped[key] = {"skipped_at": _now()}
+    saved = save_state({"skipped_candidates": skipped})
+    if not saved.get("ok"):
+        return {"ok": False, "error": saved.get("output") or "could not save the skip"}
+    with _SEARCH_LOCK:
+        _SEARCH_JOB["candidates"] = [
+            row for row in _SEARCH_JOB.get("candidates", [])
+            if str(row.get("key") or "") != key]
+    last = state_value("last_search")
+    if isinstance(last, dict):
+        rows = [row for row in last.get("candidates") or []
+                if str(row.get("key") or "") != key]
+        summary = dict(last.get("summary") or {})
+        if summary:
+            summary["candidates"] = max(0, int(summary.get("candidates") or 0) - 1)
+        save_state({"last_search": {**last, "candidates": rows,
+                                    "candidate_count": len(rows), "summary": summary}})
+    return {"ok": True}
+
+
+def _remaining_candidates() -> list[dict]:
+    skipped = state_value("skipped_candidates", {})
+    skipped = skipped if isinstance(skipped, dict) else {}
+    rows, seen = [], set()
+    for row in _candidate_rows():
+        key = str(row.get("key") or "")
+        if not key or key in skipped or key in seen:
+            continue
+        if _best_stage(key, str(row.get("url") or "")).get("stage") in {
+                "tailored", "applied_agent", "applied_manual"}:
+            continue
+        seen.add(key)
+        rows.append(row)
+    return rows
+
+
+def _wait_tailoring(folder: str, timeout: float = 300.0) -> str:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = str((tailoring_state().get(folder) or {}).get("status") or "")
+        if status in {"ready", "error"}:
+            return status
+        time.sleep(0.5)
+    return "timeout"
+
+
+def start_tailoring_batch() -> dict:
+    """Tailor every remaining candidate, one at a time."""
+    with _TAILOR_BATCH_LOCK:
+        if _TAILOR_BATCH["running"]:
+            return {"ok": False, "error": "tailoring already running", "_status": 409}
+        rows = _remaining_candidates()
+        if not rows:
+            return {"ok": True, "total": 0}
+        _TAILOR_BATCH.update({"running": True, "index": 0, "total": len(rows),
+                              "current": ""})
+    threading.Thread(target=_run_tailoring_batch, args=(rows,), daemon=True).start()
+    return {"ok": True, "total": len(rows)}
+
+
+def _run_tailoring_batch(rows: list[dict]) -> None:
+    try:
+        for index, row in enumerate(rows, 1):
+            key = str(row.get("key") or "")
+            company = str(row.get("company") or "")
+            title = str(row.get("title") or "")
+            with _TAILOR_BATCH_LOCK:
+                _TAILOR_BATCH.update({"index": index, "current": f"{company}, {title}"})
+            started = start_tailoring(row)
+            if not started.get("ok"):
+                reason = str(started.get("error") or "tailoring could not start")
+                _set_stage(candidate_key=key, folder="", stage="candidate",
+                           company=company, title=title,
+                           url=str(row.get("url") or ""),
+                           error=f"Needs attention: {reason}")
+                continue
+            folder = str(started.get("key") or "")
+            status = _wait_tailoring(folder)
+            if status != "ready":
+                reason = str((tailoring_state().get(folder) or {}).get("error")
+                             or "tailoring failed")
+                _set_stage(candidate_key=key, folder=folder, stage="candidate",
+                           company=company, title=title,
+                           url=str(row.get("url") or ""),
+                           error=f"Needs attention: {reason}"[:600])
+    finally:
+        with _TAILOR_BATCH_LOCK:
+            _TAILOR_BATCH.update({"running": False, "current": ""})
 
 
 def review_candidate(payload: dict) -> dict:
@@ -1662,8 +1749,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json(prepare_candidate(payload))
         elif path == "/api/candidate/tailor":
             self._json(start_tailoring(payload))
-        elif path == "/api/candidate/skip":
-            self._json(skip_candidate(payload))
+        elif path.startswith("/api/candidates/") and path.endswith("/skip"):
+            key = unquote(path.removeprefix("/api/candidates/").removesuffix("/skip")).strip("/")
+            result = skip_candidate_key(key)
+            status = int(result.pop("_status", 200))
+            self._json(result, status)
+        elif path == "/api/tailoring/start":
+            result = start_tailoring_batch()
+            status = int(result.pop("_status", 200))
+            self._json(result, status)
         elif path == "/api/candidate/review":
             self._json(review_candidate(payload))
         elif path.startswith("/api/held/"):

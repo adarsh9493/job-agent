@@ -93,6 +93,8 @@ def scan_board(row: dict, profile: dict, config: dict, provider: jd_score.JdProv
             if age_ok and jd_score.us_location(location):
                 entry["fresh"] += 1
 
+        posting["key"] = discovery._job_key(key, str(posting.get("job_id") or ""),
+                                            str(posting.get("url") or ""))
         result = jd_score.evaluate(posting, profile, config, provider, skip_keys)
         if result["status"] != "candidate":
             reject(str(result.get("reason") or "unknown"), posting)
