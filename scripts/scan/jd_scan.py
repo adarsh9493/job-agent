@@ -42,7 +42,8 @@ def _scored_view(record: dict) -> dict:
 
 
 def scan_board(row: dict, profile: dict, config: dict, provider: jd_score.JdProvider,
-               skip_keys: set[str], max_days: int, baseline: bool) -> dict:
+               skip_keys: set[str], max_days: int, baseline: bool,
+               first_seen: dict | None = None) -> dict:
     key = str(row.get("key") or "")
     company = str(row.get("name") or key)
     entry = {"key": key, "company": company, "status": "no_adapter", "adapter": None,
@@ -90,12 +91,13 @@ def scan_board(row: dict, profile: dict, config: dict, provider: jd_score.JdProv
         age_ok, _reason = jd_score.age_ok(posting.get("posted", ""), max_days)
         if title_ok:
             entry["title_pass"] += 1
-            if age_ok and jd_score.us_location(location):
+            if age_ok and jd_score.location_gate(location)[0]:
                 entry["fresh"] += 1
 
         posting["key"] = discovery._job_key(key, str(posting.get("job_id") or ""),
                                             str(posting.get("url") or ""))
-        result = jd_score.evaluate(posting, profile, config, provider, skip_keys)
+        result = jd_score.evaluate(posting, profile, config, provider, skip_keys,
+                                   first_seen=first_seen or {})
         if result["status"] == "near_miss":
             entry["near_misses"].append(result)
             continue
@@ -105,10 +107,10 @@ def scan_board(row: dict, profile: dict, config: dict, provider: jd_score.JdProv
         job_key = discovery._job_key(key, str(posting.get("job_id") or ""),
                                      str(posting.get("url") or ""))
         result["key"] = job_key or result["key"]
-        label, _rank = fresh_scan.freshness_label(posting.get("posted", ""), max_days,
+        label, _rank = fresh_scan.freshness_label(result.get("posted") or "", max_days,
                                                   baseline)
         posting = {**posting, "key": result["key"], "title_bucket": "in", "freshness": label,
-                   "company_key": key}
+                   "posted": result.get("posted") or "", "company_key": key}
         entry["candidates"].append(posting)
         entry["scored"].append(result)
     entry["counts"]["title"] = entry["title_pass"]
@@ -128,6 +130,10 @@ def scan_all(focus: str = "", max_days: int = 7, baseline: bool = False,
     except Exception:
         skipped = {}
     skip_keys = set(skipped) if isinstance(skipped, dict) else set()
+    snapshot = discovery._read_json(discovery.SNAPSHOT_PATH, {"jobs": {}})
+    first_seen = {str(key): str((value or {}).get("first_seen_at") or "")[:10]
+                  for key, value in (snapshot.get("jobs") or {}).items()
+                  if isinstance(value, dict)}
 
     companies = fresh_scan.approved_companies()
     resume = set(resume_from or [])
@@ -137,7 +143,7 @@ def scan_all(focus: str = "", max_days: int = 7, baseline: bool = False,
 
     with ThreadPoolExecutor(max_workers=fresh_scan.MAX_WORKERS) as pool:
         futures = {pool.submit(scan_board, row, profile, config, provider, skip_keys,
-                               max_days, baseline): row for row in selected}
+                               max_days, baseline, first_seen): row for row in selected}
         for future in as_completed(futures):
             row = futures[future]
             try:

@@ -42,7 +42,8 @@ SEARCH_RESULT_LIMIT = 80
 SEARCH_SCAN_VERSION = 2
 TIER_RANK = {"Strong": 0, "Stretch": 1, "Adjacent": 2}
 SCORED_FIELDS = ("tier", "score", "alignment", "overlap", "matched", "gaps", "evidence",
-                 "jd_status", "provisional", "limited_evidence", "penalties", "themes")
+                 "jd_status", "provisional", "limited_evidence", "penalties", "themes",
+                 "date_source", "location_unknown", "multi_location")
 WATCH_ORDER = {"positive": 0, "action": 1, "pending": 2, "prepared": 3}
 TAILOR_ORDER = {"ready": 0, "tailoring": 1, "queued": 2, "needs_attention": 3, "error": 4}
 _SEARCH_LOCK = threading.Lock()

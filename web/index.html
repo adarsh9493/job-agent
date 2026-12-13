@@ -579,8 +579,10 @@ function renderSearch(search){
     const item = el("div", "item");
     const body = el("div", "stack");
     body.appendChild(el("div", "item-title", display(candidate.title, "Role")));
+    const dateLabel = candidate.date_source === "first_seen"
+      ? `(date: first seen${candidate.posted ? " " + candidate.posted : ""})` : "";
     body.appendChild(el("div", "item-meta",
-      `${display(candidate.company, "?")} \u00b7 ${display(candidate.posted, "date unknown")}`));
+      `${display(candidate.company, "?")} \u00b7 ${display(candidate.posted, "date unknown")} ${dateLabel}`.trim()));
     const chips = el("div", "actions");
     if(candidate.tier) chips.appendChild(el("span", `badge ${tierClass(candidate.tier)}`, candidate.tier));
     chips.appendChild(el("span", "badge", `Score ${display(candidate.score, 0)}`));

@@ -27,12 +27,13 @@ from paths import DATA  # noqa: E402
 
 import discovery  # noqa: E402
 import fetch_jd  # noqa: E402
-import fresh_scan  # noqa: E402
 import jd_gates  # noqa: E402
 import build_career_profile as resume_terms  # noqa: E402  (same extractor as B2)
 
 PROFILE_PATH = DATA / "profile" / "career-profile.json"
 CACHE_DIR = DATA / "discovery" / "jd-cache"
+GEO_PATH = ROOT / "config" / "geo.json"
+_GEOMOD = {"payload": None}
 
 # Words that turn a requirement line into prose rather than a term.
 PHRASE_STOP = {"of", "in", "with", "and", "the", "for", "to", "a", "an", "or", "on", "by",
@@ -69,6 +70,77 @@ def load_profile(path: Path | None = None) -> dict:
     except (OSError, ValueError):
         return {}
     return payload if isinstance(payload, dict) else {}
+
+
+def load_geo() -> dict:
+    if _GEOMOD["payload"] is None:
+        try:
+            payload = json.loads(GEO_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            payload = {}
+        _GEOMOD["payload"] = payload if isinstance(payload, dict) else {}
+    return _GEOMOD["payload"]
+
+
+def fold(text: str) -> str:
+    """Lowercase and strip diacritics so 'Karnātaka' matches 'karnataka'."""
+    import unicodedata
+
+    text = unicodedata.normalize("NFKD", str(text or "").lower())
+    return "".join(char for char in text if not unicodedata.combining(char))
+
+
+def has_us_marker(text: str, geo: dict | None = None) -> bool:
+    geo = geo or load_geo()
+    folded = fold(text)
+    for marker in geo.get("us_markers") or []:
+        marker = fold(marker)
+        if marker and term_pattern(marker).search(folded):
+            return True
+    for abbreviation in geo.get("us_state_abbreviations") or []:
+        if re.search(r",\s*" + re.escape(abbreviation) + r"\b", str(text or "")):
+            return True
+    return False
+
+
+def non_us_hits(text: str, geo: dict | None = None) -> list[str]:
+    geo = geo or load_geo()
+    folded = fold(text)
+    hits = []
+    for key in ("non_us_countries", "non_us_places"):
+        for place in geo.get(key) or []:
+            place = fold(place)
+            if place and term_pattern(place).search(folded):
+                hits.append(place)
+    return sorted(set(hits))
+
+
+def location_gate(location: str) -> tuple[bool, bool, str]:
+    """(allowed, location_unknown, reason) for the listing location."""
+    text = str(location or "").strip()
+    if not text:
+        return True, True, ""
+    if has_us_marker(text):
+        return True, False, ""
+    if fold(text) == "remote":
+        return True, True, ""
+    if non_us_hits(text):
+        return False, False, "non-US (listing)"
+    return True, True, ""
+
+
+def jd_location_gate(jd: str) -> tuple[bool, bool, str]:
+    """(allowed, multi_location, reason) from the first 800 chars plus explicit Location lines."""
+    text = str(jd or "")
+    head = text[:800]
+    for line in text.splitlines():
+        if re.match(r"\s*(location|locations|based in|work location)\s*:", line, re.I):
+            head += "\n" + line
+    us = has_us_marker(head)
+    non_us = non_us_hits(head)
+    if non_us and not us:
+        return False, False, "non-US (JD)"
+    return True, bool(non_us and us), ""
 
 
 def aliases(profile: dict) -> dict[str, str]:
@@ -160,14 +232,6 @@ def title_gate(title: str, profile: dict) -> str:
                  lowered):
         return ""
     return "title-not-test"
-
-
-def us_location(location: str) -> bool:
-    if not location:
-        return False
-    if fresh_scan.NON_US.search(location) and not fresh_scan.US_OK.search(location):
-        return False
-    return True
 
 
 def age_ok(posted: str, max_days: int) -> tuple[bool, str]:
@@ -422,7 +486,7 @@ class JdProvider:
 
 
 def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
-             duplicate_index=None) -> dict:
+             duplicate_index=None, first_seen=None) -> dict:
     """Run the C1 gates, then JD + score. Returns a candidate record or a rejection."""
     scan_cfg = config.get("scan") or {}
     scoring = config.get("scoring") or {}
@@ -432,11 +496,18 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
     url = str(posting.get("url") or "")
     company = str(posting.get("company") or "")
 
-    if not us_location(location):
-        return {"status": "rejected", "reason": "non-US", "title": title, "company": company}
-    ok, reason = age_ok(posted, int(scan_cfg.get("max_age_days", 7)))
-    if not ok:
-        return {"status": "rejected", "reason": reason, "title": title, "company": company}
+    allowed, location_unknown, listing_reason = location_gate(location)
+    if not allowed:
+        return {"status": "rejected", "reason": listing_reason, "title": title,
+                "company": company}
+
+    first_seen_date = (first_seen or {}).get(str(posting.get("key") or ""), "")
+    effective_date = posted or first_seen_date
+    date_source = "posted" if posted else "first_seen"
+    if effective_date:
+        ok, reason = age_ok(effective_date, int(scan_cfg.get("max_age_days", 7)))
+        if not ok:
+            return {"status": "rejected", "reason": reason, "title": title, "company": company}
     screen = jd_gates.posting_screen(f"{title}\n{location}")
     if not screen.get("pass"):
         return {"status": "rejected", "reason": "visa-ineligible", "title": title,
@@ -455,6 +526,12 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
                 "title": title, "company": company}
 
     jd_status, jd_text = provider.get(posting)
+    multi_location = False
+    if jd_status != "unavailable":
+        jd_allowed, multi_location, jd_reason = jd_location_gate(jd_text)
+        if not jd_allowed:
+            return {"status": "rejected", "reason": jd_reason, "title": title,
+                    "company": company}
     provisional = jd_status == "unavailable"
     tiers_cfg = scoring.get("tiers") or {}
     if provisional:
@@ -485,8 +562,10 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
     key = posting.get("key") or hashlib.sha1(f"{company}|{title}|{url}".encode()).hexdigest()[:16]
     return {
         "status": "candidate",
-        "key": key, "company": company, "title": title, "posted": posted, "url": url,
-        "location": location, "tier": tier, "score": scored["score"],
+        "key": key, "company": company, "title": title, "posted": effective_date,
+        "url": url, "location": location, "location_unknown": location_unknown,
+        "multi_location": multi_location, "date_source": date_source,
+        "tier": tier, "score": scored["score"],
         "alignment": scored["alignment"], "overlap": scored["overlap"],
         "matched": scored["matched"], "gaps": scored["gaps"],
         "evidence": scored["evidence"], "jd_status": jd_status,
