@@ -48,7 +48,7 @@ SCORED_FIELDS = ("tier", "score", "alignment", "overlap", "matched", "gaps", "ev
 WATCH_ORDER = {"positive": 0, "action": 1, "pending": 2, "prepared": 3}
 TAILOR_ORDER = {"ready": 0, "tailoring": 1, "queued": 2, "needs_attention": 3, "error": 4}
 _SEARCH_LOCK = threading.Lock()
-_TAILOR_LOCK = threading.Lock()
+_TAILOR_LOCK = threading.RLock()
 _TAILOR_BATCH = {"running": False, "index": 0, "total": 0, "current": ""}
 _TAILOR_BATCH_LOCK = threading.Lock()
 _APPLY_BATCH = {"running": False, "index": 0, "total": 0, "current": "",
@@ -1280,8 +1280,11 @@ def _set_stage(candidate_key: str = "", folder: str = "", stage: str = "",
         if not keys:
             keys = [key]
         for name in keys:
-            rows[name] = {**rows.get(name, {}), **fields, "stage": stage,
-                          "updated_at": _now()}
+            row = {**rows.get(name, {}), **fields}
+            if folder:
+                row["folder"] = folder
+            row.update({"stage": stage, "updated_at": _now()})
+            rows[name] = row
         saved = save_state({"job_stages": rows})
     return {"ok": bool(saved.get("ok")), "key": key, "state": rows[key],
             "output": saved.get("output", "")}

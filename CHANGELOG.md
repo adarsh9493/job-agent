@@ -19,6 +19,11 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 - **Re-measure:** 30-day baseline on a temp copy with the seed imported and the JD cap at 200 in memory: 31 JD-stage postings, 20 fetched JDs (13 JSON-LD, 8 api), 7 unavailable, 20 candidates (7 provisional Adjacent); acceptance (i), (iii), (iv) PASS and (ii) FAIL on one company-token term (
 obotics, Torc Robotics), reported as measured. Docs: docs/audits/SCAN_REVIEW_2.md, docs/audits/JD_QUALITY_REPORT.md.
 
+## [Unreleased] - UI tailoring unblocked (2026-12-13)
+
+- **Tailoring start:** the tailor lock is reentrant (RLock), so start_tailoring no longer deadlocks when it records the job stage while holding it; the button used to hang on "Proceed with tailoring" and leave the job queued.
+- **Jobs view:** _set_stage now persists the job folder, so a freshly tailored job appears in Jobs (with Resume, Cover letter and Job.md) without restarting the server.
+
 ## [Unreleased] - JD quality: part 6 bug fixes (2026-12-12)
 
 - **Page-main wrapper:** a chrome-matched element is only removed when its text is under scan.page_main_chrome_max_chars (1,500) or it is a dialog/modal; PACCAR's long cookie wrapper no longer deletes the job text.
