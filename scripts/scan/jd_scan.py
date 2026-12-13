@@ -11,7 +11,7 @@ import json
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,6 +25,8 @@ import fresh_scan  # noqa: E402
 import jd_score  # noqa: E402
 
 REJECT_SAMPLE_LIMIT = 40
+COMPANY_TIMEOUT = 120.0
+TIMEOUT_GRACE = 30.0
 
 
 def load_config() -> dict:
@@ -152,31 +154,67 @@ def scan_all(focus: str = "", max_days: int = 7, baseline: bool = False,
     pending = {row["key"] for row in selected}
     entries: dict[str, dict] = {}
     started_at = {str(row["key"]): time.monotonic() for row in selected}
+    timeout_s = float(scan_cfg.get("scan_timeout_seconds", 1500) or 1500)
+    deadline = time.monotonic() + timeout_s
+    timed_out = False
+    not_reached = 0
 
-    with ThreadPoolExecutor(max_workers=fresh_scan.MAX_WORKERS) as pool:
-        futures = {pool.submit(scan_board, row, profile, config, provider, skip_keys,
-                               max_days, baseline, first_seen): row for row in selected}
-        for future in as_completed(futures):
-            row = futures[future]
-            try:
-                entry = future.result()
-            except Exception as error:  # one broken board must not abort the scan
-                entry = {"key": row["key"], "company": row["name"], "status": "unreachable",
-                         "adapter": None, "counts": {"found": 0}, "found": 0,
-                         "title_pass": 0, "fresh": 0, "candidates": [], "ambiguous": [],
-                         "rejected": [], "rejection_counts": {"scan-error": 1},
-                         "scored": [], "blocked": False, "error": str(error)[:300]}
-            entry["index"] = row.get("index", 999)
-            entry["duration_s"] = round(time.monotonic() - started_at.get(
-                str(entry.get("key")), time.monotonic()), 1)
-            entries[entry["key"]] = entry
-            pending.discard(entry["key"])
-            if progress is not None:
-                progress(len(entries), len(selected), sorted(pending), entry)
+    def finish(row: dict, entry: dict) -> None:
+        entry["index"] = row.get("index", 999)
+        entry["duration_s"] = round(time.monotonic() - started_at.get(
+            str(entry.get("key")), time.monotonic()), 1)
+        entries[entry["key"]] = entry
+        pending.discard(entry["key"])
+        if progress is not None:
+            progress(len(entries), len(selected), sorted(pending), entry)
+
+    def stopped_entry(row: dict, status: str, reason: str) -> dict:
+        return {"key": row["key"], "company": row["name"], "status": status,
+                "adapter": None, "counts": {"found": 0}, "found": 0, "title_pass": 0,
+                "fresh": 0, "candidates": [], "near_misses": [], "ambiguous": [],
+                "rejected": [], "rejection_counts": {}, "scored": [], "blocked": False,
+                "reason": reason, "category": str(row.get("category") or ""),
+                "ats": str((row.get("ats") or {}).get("type")
+                           if isinstance(row.get("ats"), dict) else row.get("ats") or "")}
+
+    pool = ThreadPoolExecutor(max_workers=fresh_scan.MAX_WORKERS)
+    try:
+        queue = list(selected)
+        index = 0
+        while index < len(queue):
+            if time.monotonic() >= deadline:
+                timed_out = True
+                break
+            wave = queue[index:index + fresh_scan.MAX_WORKERS]
+            index += len(wave)
+            futures = {pool.submit(scan_board, row, profile, config, provider, skip_keys,
+                                   max_days, baseline, first_seen): row for row in wave}
+            for future, row in futures.items():
+                limit = COMPANY_TIMEOUT
+                if time.monotonic() >= deadline:
+                    limit = TIMEOUT_GRACE
+                try:
+                    entry = future.result(timeout=limit)
+                except TimeoutError:
+                    entry = stopped_entry(row, "unreachable", "company timeout")
+                except Exception as error:  # one broken board must not abort the scan
+                    entry = stopped_entry(row, "unreachable", f"scan-error: {error}"[:300])
+                    entry["rejection_counts"] = {"scan-error": 1}
+                finish(row, entry)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    if index < len(queue):
+        timed_out = True
+        for row in queue[index:]:
+            finish(row, stopped_entry(row, "not_reached", "scan timeout"))
+            not_reached += 1
 
     ordered = [entries[row["key"]] for row in companies if row["key"] in entries]
     summary = {
         "capped": capped,
+        "timed_out": timed_out,
+        "not_reached": not_reached,
         "postings": sum(int(entry.get("found") or 0) for entry in ordered),
         "title_pass": sum(int(entry.get("title_pass") or 0) for entry in ordered),
         "fresh": sum(int(entry.get("fresh") or 0) for entry in ordered),

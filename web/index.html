@@ -451,7 +451,8 @@ function renderScanChrome(search, job, last){
       + `${display(summary.postings, 0)} postings \u00b7 ${display(summary.title_pass, 0)} passed title \u00b7 `
       + `${display(summary.fresh, 0)} within 7 days \u00b7 ${display(summary.scored, 0)} JDs scored `
       + `(${display(summary.fetched, 0)} fetched, ${display(summary.cached, 0)} cached, `
-      + `${display(summary.unavailable, 0)} unavailable) \u00b7 ${display(summary.candidates, 0)} candidates`;
+      + `${display(summary.unavailable, 0)} unavailable) \u00b7 ${display(summary.candidates, 0)} candidates`
+      + (summary.timed_out ? ` \u00b7 timed out after 25 min; ${display(summary.not_reached, 0)} boards not reached` : "");
   } else {
     summaryNode.hidden = true;
     summaryNode.textContent = "";
