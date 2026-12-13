@@ -273,12 +273,22 @@ def excluded_title_words(profile: dict) -> list[str]:
     return sorted(set(words), key=len, reverse=True)
 
 
+def _title_lists() -> dict:
+    scan = _jd_quality.scan_config()
+    return {key: [str(term).strip().lower() for term in scan.get(key) or [] if str(term).strip()]
+            for key in ("title_terms", "on_target_title_terms", "above_band_title_terms",
+                        "title_negative_terms")}
+
+
+def _whole_word(term: str, text: str) -> bool:
+    return bool(re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", text))
+
+
 def title_gate(title: str, profile: dict) -> str:
     """Empty string means pass; otherwise the rejection reason.
 
-    Loose by design: any test/validation/verification/V&V/QA word passes, and so does
-    "integration" when the title also carries one of those words (the same check covers it).
-    ADAS wording is not required here; the JD decides.
+    Order (Part 4.2): existing excluded roles, above band, excluded domain, then the
+    positive gate: any title_term, or "integration" together with an on-target term.
     """
     lowered = str(title or "").lower()
     matches = []
@@ -288,8 +298,15 @@ def title_gate(title: str, profile: dict) -> str:
             matches.append((found.start(), word))
     if matches:
         return f"exclude:{min(matches)[1]}"
-    if re.search(r"(?<![a-z0-9])(test|testing|validation|verification|v&v|qa)(?![a-z0-9])",
-                 lowered):
+    lists = _title_lists()
+    if any(_whole_word(term, lowered) for term in lists["above_band_title_terms"]):
+        return "above band"
+    if any(_whole_word(term, lowered) for term in lists["title_negative_terms"]):
+        return "excluded domain (title)"
+    if any(_whole_word(term, lowered) for term in lists["title_terms"]):
+        return ""
+    if "integration" in lowered and any(_whole_word(term, lowered)
+                                        for term in lists["on_target_title_terms"]):
         return ""
     return "title-not-test"
 

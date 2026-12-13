@@ -87,3 +87,35 @@ provider path passes the company). Full suite 281 OK (6 browser skipped). Two ex
 rewritten for the intentional 2.3 change and are named in the commit message: the near-miss
 fixture now carries three uncovered requirement terms inside a body that still matches the
 vocabulary, and the automotive-gate test asserts the gate verdict instead of the tier.
+
+## Part 4: title gate and level
+
+| Change | Where |
+|---|---|
+| `scan.title_terms`, `scan.on_target_title_terms`, `scan.above_band_title_terms`, `scan.title_negative_terms` added (whole-word, case-insensitive) | `config/search-profile.json` |
+| Gate order: existing excluded roles -> `above band` -> `excluded domain (title)` -> positive gate (`title_terms`, or "integration" plus an on-target term) -> `title-not-test` | `scripts/scan/jd_score.py` |
+| `penalty_seniority` untouched; excluded titles are rejected before scoring, so it cannot fire for them | `jd_score.py` |
+
+Before/after for the table cases:
+
+| Title | Before | After |
+|---|---|---|
+| Senior Test Engineer | pass | pass |
+| Staff Software Systems Engineer - AV Validation | pass | rejected `above band` |
+| System Test Lead | pass | rejected `above band` |
+| Validation Team Leader | pass | rejected `above band` |
+| Validation Project Chief | pass | rejected `above band` |
+| eAxle Validation Engineer | pass | rejected `excluded domain (title)` |
+| NVH Automotive Test Mechanic | pass (test word) | rejected `excluded domain (title)` |
+| Autodrive Functional Integration Engineer | rejected (no test word) | pass (integration + on-target) |
+| Integration Engineer, Chassis | rejected | rejected `title-not-test` |
+| Software Engineer in Test | pass | pass |
+| Systems Test Engineer | pass | pass |
+
+Whole-word checks: "Misleading Validation Engineer" passes (inside a word), "ADAS Test Lead"
+rejects, "Senior" is not above band, and `Leader` only matches because it is listed separately.
+
+Part 4 verification: `tests/test_title_gate.py` (6 tests including the 11-row table, whole-word
+cases, config sourcing, the two new reasons through `evaluate`, and the seniority penalty still
+applying to a scored principal title). Full suite 287 OK (6 browser skipped); validate_all ok;
+py_compile/node 0; UI diff only the scanned-board count.

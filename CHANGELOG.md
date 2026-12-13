@@ -6,6 +6,10 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 
 - **Requirement stoplist:** scan.requirement_stoplist plus automatic exclusions (degree/education words, $/#/digit-only tokens, trailing colons, the posting's company name, geo places and US state abbreviations, sub-3-character terms not in the profile). Fewer than three surviving terms means overlap=null and limited_evidence=true.
 
+## [Unreleased] - JD quality: title gate and level band (2026-12-12)
+
+- **Title gate:** config-driven 	itle_terms / on_target_title_terms / bove_band_title_terms / 	itle_negative_terms; gate order is existing excludes, bove band, excluded domain (title), then the positive rule (a test word, or integration plus an on-target word). Senior stays in band; Lead/Leader/Chief/Staff/Principal/TLM are out.
+
 ## [Unreleased] - JD quality: extraction order, quality gate, availability (2026-12-12)
 
 - **Quality gate:** scan.jd_boilerplate_markers / scan.jd_section_markers and jd_quality(text); jd_status=fetched only for text that passes (short, two-marker head, or no-sections-no-long-sentences all become unavailable with extraction suspect).
