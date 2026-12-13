@@ -605,6 +605,25 @@ def _choose_citizenship(page) -> dict:
     return {}
 
 
+def _accept_consents(page) -> None:
+    """Check privacy/acknowledgement boxes; never marketing or cookie chrome."""
+    boxes = page.locator("input[type=checkbox]")
+    for index in range(boxes.count()):
+        box = boxes.nth(index)
+        try:
+            if not box.is_visible() or box.is_checked():
+                continue
+            label = _clean_label(_field_label(box)).lower()
+            if not label or "cookie" in label:
+                continue
+            if ("privacy policy" in label or "privacy notice" in label
+                    or "acknowledge" in label or "certify" in label
+                    or label.startswith("i agree")):
+                box.check()
+        except Exception:
+            continue
+
+
 def _choose_sanctioned(page) -> None:
     boxes = page.locator("input[type=checkbox]")
     labels = [(i, _field_label(boxes.nth(i))) for i in range(boxes.count())]
@@ -682,6 +701,7 @@ def _fill_form(page, meta: dict, resume: Path, cover: Path) -> list[dict]:
             continue
 
     _choose_sanctioned(page)
+    _accept_consents(page)
     citizenship = _choose_citizenship(page)
     if citizenship:
         used.append(citizenship)
