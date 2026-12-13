@@ -839,6 +839,28 @@ def _run_agent_apply(key: str) -> None:
                      "finished_at": _now()})
 
 
+def save_answers_bank(payload: dict) -> dict:
+    """Save answers typed on the apply card to the bank without continuing the run."""
+    answers = payload.get("answers")
+    if not isinstance(answers, dict):
+        return {"ok": False, "error": "answers must be an object", "_status": 400}
+    cleaned = {}
+    for question, answer in answers.items():
+        question = re.sub(r"\s+", " ", str(question or "")).strip().rstrip("*").strip()
+        answer = str(answer or "").strip()
+        if question and answer and len(question) <= 300 and len(answer) <= 300:
+            cleaned[question] = answer
+    if not cleaned:
+        return {"ok": False, "error": "no answers supplied", "_status": 400}
+    for question, answer in cleaned.items():
+        result = run("scripts/runtime/answers.py", "add", question, answer)
+        if result.returncode != 0:
+            return {"ok": False,
+                    "error": (result.stdout + result.stderr).strip()[-300:]
+                    or "could not save answer"}
+    return {"ok": True, "saved": len(cleaned)}
+
+
 def save_answers(key: str, payload: dict) -> dict:
     """Persist UI answers to the answers bank, then retry Agent apply."""
     job = _find_job(key)
@@ -1866,6 +1888,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(stop_apply_batch())
         elif path == "/api/apply/answer":
             result = apply_answer(payload)
+            status = int(result.pop("_status", 200))
+            self._json(result, status)
+        elif path == "/api/apply/save":
+            result = save_answers_bank(payload)
             status = int(result.pop("_status", 200))
             self._json(result, status)
         elif path == "/api/apply/attention":

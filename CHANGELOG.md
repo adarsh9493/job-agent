@@ -19,6 +19,13 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 - **Re-measure:** 30-day baseline on a temp copy with the seed imported and the JD cap at 200 in memory: 31 JD-stage postings, 20 fetched JDs (13 JSON-LD, 8 api), 7 unavailable, 20 candidates (7 provisional Adjacent); acceptance (i), (iii), (iv) PASS and (ii) FAIL on one company-token term (
 obotics, Torc Robotics), reported as measured. Docs: docs/audits/SCAN_REVIEW_2.md, docs/audits/JD_QUALITY_REPORT.md.
 
+## [Unreleased] - Apply answers: bank matching, typing and saving (2026-12-13)
+
+- **Bank matching:** apply now strips the form's required/optional decoration before lookup, answers work authorization and state/region from the profile, acknowledges privacy policies, answers current/former-employer questions from the employer list, and fills EEO fields (gender, race, veteran, disability) from the profile instead of skipping them.
+- **Typing preserved:** the answer panel keeps drafts and stops rebuilding on every live refresh, so typed answers are no longer erased.
+- **Save button:** a Save answers to bank action stores new answers without leaving the run, and the required-question labels are reported clean (no 
+equired: prefix).
+
 ## [Unreleased] - Tailoring recovery and JD cache (2026-12-13)
 
 - **Stale jobs:** a server start marks leftover queued/	ailoring rows as retryable error ("Interrupted before completion; retry."), and a queued row older than 60 s can be re-queued instead of blocking the button.

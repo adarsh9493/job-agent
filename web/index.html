@@ -756,24 +756,50 @@ function renderApplyState(){
     : "";
 }
 
+const answerDrafts = {};
+let answerSignature = "";
+
 function renderAnswerPanel(){
   const panel = $("applyAnswer");
-  clear(panel);
   const waiting = (latest.jobs || []).find(job => (job.questions || []).length
     && job.apply_status === "needs_attention");
-  if(!waiting){ panel.hidden = true; return; }
+  if(!waiting){
+    panel.hidden = true;
+    panel.dataset.ready = "0";
+    answerSignature = "";
+    return;
+  }
+  const active = document.activeElement;
+  if(active && active.dataset && active.dataset.question) return;  // keep the user's typing
+  const signature = `${waiting.key}|${(waiting.questions || []).join("~")}`;
   panel.hidden = false;
+  if(signature === answerSignature && panel.dataset.ready === "1") return;
+  answerSignature = signature;
+  panel.dataset.ready = "1";
+  clear(panel);
   panel.appendChild(el("div", "", `Needs your answer: ${display(waiting.company)} · ${display(waiting.title)}`));
+  const drafts = answerDrafts[waiting.key] || (answerDrafts[waiting.key] = {});
   const inputs = {};
   (waiting.questions || []).forEach(question => {
     const row = el("label", "answer-row", question);
     const input = el("input");
     input.type = "text";
     input.placeholder = "Your answer";
+    input.dataset.question = question;
+    input.value = drafts[question] || "";
+    input.addEventListener("input", () => { drafts[question] = input.value; });
     row.appendChild(input);
     inputs[question] = input;
     panel.appendChild(row);
   });
+  const collect = () => {
+    const answers = {};
+    Object.entries(inputs).forEach(([question, input]) => {
+      const value = input.value.trim();
+      if(value) answers[question] = value;
+    });
+    return answers;
+  };
   const actions = el("div", "actions");
   actions.appendChild(button("Save and continue", "small primary", async () => {
     for(const [question, input] of Object.entries(inputs)){
@@ -790,6 +816,15 @@ function renderAnswerPanel(){
     }
     toast("Answer saved; continuing");
     await refresh();
+  }));
+  actions.appendChild(button("Save answers to bank", "small", async () => {
+    const answers = collect();
+    if(!Object.keys(answers).length){ toast("Type at least one answer first", true); return; }
+    try{
+      const response = await post("/api/apply/save", {job: waiting.key, answers});
+      if(!response.ok) throw new Error(display(response.error, "could not save the answers"));
+      toast(`Saved ${display(response.saved, 0)} answer(s) to the bank`);
+    }catch(error){ toast(error.message, true); }
   }));
   actions.appendChild(button("Mark this job Needs attention", "small", async () => {
     try{

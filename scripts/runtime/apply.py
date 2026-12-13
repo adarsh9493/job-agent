@@ -216,6 +216,34 @@ def _field_value(field) -> str:
         return ""
 
 
+US_STATES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas",
+    "CA": "California", "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware",
+    "DC": "District of Columbia", "FL": "Florida", "GA": "Georgia", "HI": "Hawaii",
+    "ID": "Idaho", "IL": "Illinois", "IN": "Indiana", "IA": "Iowa", "KS": "Kansas",
+    "KY": "Kentucky", "LA": "Louisiana", "ME": "Maine", "MD": "Maryland",
+    "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota", "MS": "Mississippi",
+    "MO": "Missouri", "MT": "Montana", "NE": "Nebraska", "NV": "Nevada",
+    "NH": "New Hampshire", "NJ": "New Jersey", "NM": "New Mexico", "NY": "New York",
+    "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio", "OK": "Oklahoma",
+    "OR": "Oregon", "PA": "Pennsylvania", "RI": "Rhode Island",
+    "SC": "South Carolina", "SD": "South Dakota", "TN": "Tennessee", "TX": "Texas",
+    "UT": "Utah", "VT": "Vermont", "VA": "Virginia", "WA": "Washington",
+    "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming",
+}
+
+LABEL_PREFIX = re.compile(r"^\s*(?:required|optional)\s*[:\-]\s*", re.I)
+LABEL_SUFFIX = re.compile(r"\s*\((?:required|optional)\)\s*$", re.I)
+
+
+def _clean_label(label: str) -> str:
+    """Strip the form's required/optional decoration from a field label."""
+    text = re.sub(r"\s+", " ", str(label or "")).strip()
+    text = LABEL_PREFIX.sub("", text)
+    text = LABEL_SUFFIX.sub("", text)
+    return text.strip().rstrip("*").strip()
+
+
 def _field_label(field) -> str:
     try:
         label = field.evaluate(
@@ -261,6 +289,7 @@ def _profile_context() -> dict:
         "logistics": profile.get("logistics") if isinstance(
             profile.get("logistics"), dict) else {},
         "basics": basics,
+        "eeo": profile.get("eeo") if isinstance(profile.get("eeo"), dict) else {},
         "employers": [name for name in employers if name],
         "current_employers": [name for name in current_employers if name],
     }
@@ -296,7 +325,7 @@ def _is_us_citizen_or_pr(context: dict | None = None) -> bool:
 
 def _answer_for(label: str, context: dict, company: str) -> str:
     """Answer only from the profile or the saved answers bank. Never invent."""
-    question = re.sub(r"\s+", " ", str(label or "")).strip().rstrip("*").strip()
+    question = _clean_label(label)
     lowered = question.lower()
     if not lowered:
         return ""
@@ -320,6 +349,29 @@ def _answer_for(label: str, context: dict, company: str) -> str:
 
     if "legally authorized" in lowered or "authorized to work" in lowered:
         return "Yes" if work.get("legally_authorized_to_work_us") else "No"
+    if "work authorization" in lowered:
+        value = _bank_value(question, 0.8)
+        if value:
+            return value
+        return "Yes" if work.get("legally_authorized_to_work_us") else "No"
+    if "privacy policy" in lowered:
+        return _bank_value(question, 0.5) or "Yes"
+    if ("state/region" in lowered or "state of residence" in lowered
+            or lowered in {"state", "state/province", "state or province"}):
+        value = _bank_value(question, 0.5)
+        if value:
+            return value
+        found = re.search(r",\s*([A-Za-z]{2})\b", str(identity.get("location") or ""))
+        if found:
+            code = found.group(1).upper()
+            return US_STATES.get(code, code)
+        return ""
+    employee = re.search(r"current or former ([a-z0-9 .&']+?) employee", lowered)
+    if employee:
+        target = _norm_text(employee.group(1))
+        names = [str(name or "").lower() for name in context.get("employers") or []]
+        mentioned = any(target and target in _norm_text(name) for name in names if name)
+        return "Yes" if mentioned else "No"
     if lowered in {"first name", "preferred first name"}:
         return str(identity.get("legal_name") or "").split(" ")[0]
     if lowered in {"last name", "surname"}:
@@ -408,6 +460,18 @@ def _answer_for(label: str, context: dict, company: str) -> str:
         return _bank_value("relatives family members employed at this company", 0.4)
     if "agreement" in lowered or "non-compete" in lowered or "restrict" in lowered:
         return _bank_value(question, 0.4) or "No"
+
+    eeo = context.get("eeo") or {}
+    if "veteran" in lowered:
+        return _bank_value(question, 0.5) or str(eeo.get("veteran_status") or "")
+    if "disability" in lowered:
+        return _bank_value(question, 0.8) or str(eeo.get("disability_status") or "")
+    if "gender" in lowered:
+        return _bank_value(question, 0.8) or str(eeo.get("gender") or "")
+    if "hispanic" in lowered or "latino" in lowered:
+        return _bank_value(question, 0.6)
+    if "race" in lowered or "ethnicity" in lowered:
+        return _bank_value(question, 0.6) or str(eeo.get("race_ethnicity") or "")
 
     return _bank_value(question, 0.8 if _is_sensitive(question) else 0.5)
 
@@ -572,12 +636,30 @@ def _fill_form(page, meta: dict, resume: Path, cover: Path) -> list[dict]:
             if kind in {"file", "hidden", "checkbox", "radio", "submit", "button"}:
                 continue
             field_id = str(field.get_attribute("id") or "")
-            if field_id in {"gender", "race", "hispanic_ethnicity", "veteran_status",
-                            "disability_status"}:
-                continue
             role = str(field.get_attribute("role") or "").lower()
             classes = str(field.get_attribute("class") or "").lower()
             is_combo = role == "combobox" or "select__input" in classes
+            eeo_question = {
+                "gender": "Gender", "race": "Race",
+                "hispanic_ethnicity": "Are you Hispanic/Latino?",
+                "veteran_status": "Veteran status",
+                "disability_status": "Disability status",
+            }.get(field_id)
+            if eeo_question:
+                answer = _answer_for(eeo_question, context, company)
+                if answer:
+                    try:
+                        if str(field.evaluate("e => e.tagName")).upper() == "SELECT":
+                            field.select_option(label=answer)
+                        elif is_combo:
+                            _set_combobox(page, field, answer)
+                        else:
+                            field.fill(answer)
+                        used.append({"question": eeo_question, "answer": answer,
+                                     "source": _source_for(eeo_question, answer, context)})
+                    except Exception:
+                        pass
+                continue
             if is_combo:
                 if _field_value(field):
                     continue
@@ -641,6 +723,9 @@ def _empty_required(page) -> list[str]:
                 continue
             if not _is_required(field, label):
                 continue
+            label = _clean_label(label)
+            if not label or "cookie" in label.lower():
+                continue
             role = str(field.get_attribute("role") or "").lower()
             classes = str(field.get_attribute("class") or "").lower()
             if role == "combobox" or "select__input" in classes:
@@ -665,7 +750,8 @@ def _empty_required(page) -> list[str]:
     for name, items in groups.items():
         required = any(str(item.get_attribute("required") or "") == "" for item in items)
         if required and not any(item.is_checked() for item in items):
-            labels = [_field_label(item) for item in items if _field_label(item)]
+            labels = [_clean_label(_field_label(item)) for item in items if _field_label(item)]
+            labels = [label for label in labels if label and "cookie" not in label.lower()]
             if labels:
                 empty.append(" / ".join(labels[:2])[:90])
     return empty
@@ -676,7 +762,7 @@ def _validate_form(page, meta: dict, resume: Path, cover: Path,
                    require_cover: bool = False) -> list[str]:
     """Compare every filled field with the profile/answers bank and the attachments."""
     issues: list[str] = []
-    issues.extend(f"required: {label}" for label in _empty_required(page))
+    issues.extend(_empty_required(page))
     context = _profile_context()
     company = str(meta.get("company") or "")
 
@@ -939,6 +1025,7 @@ def _is_sensitive(label: str) -> bool:
 
 
 def _source_for(label: str, answer: str, context: dict) -> str:
+    label = _clean_label(label)
     for match in answers_bank.find(label, 3):
         if match.get("score", 0) >= 0.5 and str(match.get("answer")) == answer:
             return f"answers-bank: {match.get('question')}"
