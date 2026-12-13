@@ -119,3 +119,27 @@ Part 4 verification: `tests/test_title_gate.py` (6 tests including the 11-row ta
 cases, config sourcing, the two new reasons through `evaluate`, and the seniority penalty still
 applying to a scored principal title). Full suite 287 OK (6 browser skipped); validate_all ok;
 py_compile/node 0; UI diff only the scanned-board count.
+
+## Part 3: no silent drops for unavailable JDs
+
+| Change | Where |
+|---|---|
+| A posting that passes location/age/visa/excludes/Part 4 titles with `jd_status=unavailable` becomes a candidate, `tier=Adjacent`, `provisional=true`, regardless of score | `scripts/scan/jd_score.py` |
+| The three supplier categories are rejected with `JD unavailable (non-core category)` instead (the automotive gate cannot be checked) | `jd_score.py` |
+| `jd_reason` carries a short label (`rate limited`, `no readable text`, `no URL`, `timeout`, `retry limit reached`, `outside retry window`, `skipped by cap`, `not found`) | `jd_score.py`, `server.py` |
+| Candidate row shows `JD unavailable - provisional` plus the reason in the existing grey meta line; still exactly one Skip button | `web/index.html` |
+| Provisional rows sort after every scored Adjacent row | `scripts/ui/server.py` |
+| Retry: a posting is fetched again on a later scan while it has fewer than 3 attempts and is not older than 14 days; attempts persist in `data/discovery/jd-attempts.json` and `jd_attempts` travels on the candidate | `jd_score.py` |
+
+Retry semantics in detail: the attempt counter is per posting key (falling back to the URL), written
+before the request, capped at 3, and skipped once the posting is more than 14 days old. Skipped
+postings never reach the provider. When a retry succeeds and the text passes `jd_quality`, the
+normal scoring/tier path runs (no provisional flag). A posting that has never been attempted is
+always fetched on first sight, whatever its age.
+
+Part 3 verification: `tests/test_provisional.py` (9 tests: clean-title unavailable -> provisional
+Adjacent, low score still Adjacent, above-band and negative titles still rejected, all three
+non-core categories rejected with the exact reason, short-reason mapping, retry upgrades when the
+JD arrives, attempts stop at 3, no retry past 14 days). Full suite 296 OK (6 browser skipped);
+validate_all ok; py_compile/node 0; UI inventory 0 console errors, 4 candidates instead of 3 in
+the temp run (an unavailable-JD posting now surfaces as provisional), no other element diff.

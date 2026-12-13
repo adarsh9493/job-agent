@@ -656,6 +656,35 @@ class JdProvider:
         return "fetched", job_body(text)
 
 
+NON_CORE_CATEGORIES = {"semiconductor", "software_tools", "engineering_services"}
+
+
+def short_jd_reason(reason: str) -> str:
+    """Small grey label for a provisional candidate."""
+    text = str(reason or "").strip()
+    lowered = text.lower()
+    if not text:
+        return "no readable text"
+    if "no url" in lowered:
+        return "no URL"
+    if "429" in lowered or "503" in lowered or "rate" in lowered:
+        return "rate limited"
+    if "extraction suspect" in lowered or "shorter than" in lowered \
+            or "no readable" in lowered or "unreadable" in lowered:
+        return "no readable text"
+    if "timeout" in lowered or "timed out" in lowered:
+        return "timeout"
+    if "retry limit" in lowered:
+        return "retry limit reached"
+    if "outside retry window" in lowered:
+        return "outside retry window"
+    if "skipped by cap" in lowered:
+        return "skipped by cap"
+    if "404" in lowered:
+        return "not found"
+    return text[:60]
+
+
 def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
              duplicate_index=None, first_seen=None) -> dict:
     """Run the C1 gates, then JD + score. Returns a candidate record or a rejection."""
@@ -700,6 +729,7 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
     meta = provider.meta_for(posting) if hasattr(provider, "meta_for") else {}
     jd_method = str((meta or {}).get("method") or "")
     jd_attempts = int((meta or {}).get("attempts") or 0)
+    jd_reason = short_jd_reason((meta or {}).get("reason")) if jd_status == "unavailable" else ""
     multi_location = False
     category = str(posting.get("category") or "")
     if category in {"semiconductor", "software_tools", "engineering_services"} \
@@ -715,17 +745,15 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
             return {"status": "rejected", "reason": jd_reason, "title": title,
                     "company": company}
     provisional = jd_status == "unavailable"
-    tiers_cfg = scoring.get("tiers") or {}
+    if provisional and category in NON_CORE_CATEGORIES:
+        return {"status": "rejected", "reason": "JD unavailable (non-core category)",
+                "title": title, "company": company, "url": url, "jd_status": jd_status,
+                "jd_method": jd_method, "jd_attempts": jd_attempts, "jd_reason": jd_reason}
     if provisional:
         title_text = f"{title}\n{location}\n{posting.get('description') or ''}"
         scored = score_text(title, title_text, profile, scoring, requirements=False,
                             company=company)
-        if scored["score"] >= float(tiers_cfg.get("adjacent_min_score", 40)):
-            tier = "Adjacent"
-        elif scored["score"] >= float(tiers_cfg.get("near_miss_min_score", 30)):
-            tier = "near_miss"
-        else:
-            tier = "rejected"
+        tier = "Adjacent"
         scored["gaps"] = []
         scored["evidence"] = []
         scored["limited_evidence"] = True
@@ -739,7 +767,7 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
                 "url": url, "location": location, "score": scored["score"],
                 "alignment": scored["alignment"], "overlap": scored["overlap"],
                 "jd_status": jd_status, "provisional": provisional,
-                "jd_method": jd_method, "jd_attempts": jd_attempts,
+                "jd_method": jd_method, "jd_attempts": jd_attempts, "jd_reason": jd_reason,
                 "matched": scored["matched"], "gaps": scored["gaps"],
                 "evidence": scored["evidence"], "themes": scored.get("themes") or []}
 
@@ -753,7 +781,7 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
         "alignment": scored["alignment"], "overlap": scored["overlap"],
         "matched": scored["matched"], "gaps": scored["gaps"],
         "evidence": scored["evidence"], "jd_status": jd_status,
-        "jd_method": jd_method, "jd_attempts": jd_attempts,
+        "jd_method": jd_method, "jd_attempts": jd_attempts, "jd_reason": jd_reason,
         "provisional": provisional,
         "limited_evidence": scored["limited_evidence"],
         "penalties": scored["penalties"],

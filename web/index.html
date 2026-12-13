@@ -587,8 +587,13 @@ function renderSearch(search){
     const chips = el("div", "actions");
     if(candidate.tier) chips.appendChild(el("span", `badge ${tierClass(candidate.tier)}`, candidate.tier));
     chips.appendChild(el("span", "badge", `Score ${display(candidate.score, 0)}`));
-    if(candidate.provisional) chips.appendChild(el("span", "badge warn", "provisional"));
+    if(candidate.provisional){
+      chips.appendChild(el("span", "badge warn", "JD unavailable - provisional"));
+    }
     body.appendChild(chips);
+    if(candidate.provisional && candidate.jd_reason){
+      body.appendChild(el("div", "item-meta", display(candidate.jd_reason)));
+    }
     if((candidate.matched || []).length){
       body.appendChild(el("div", "item-meta", `Matched: ${candidate.matched.slice(0, 3).join(", ")}`));
     }

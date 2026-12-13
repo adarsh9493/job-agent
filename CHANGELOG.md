@@ -10,6 +10,10 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 
 - **Title gate:** config-driven 	itle_terms / on_target_title_terms / bove_band_title_terms / 	itle_negative_terms; gate order is existing excludes, bove band, excluded domain (title), then the positive rule (a test word, or integration plus an on-target word). Senior stays in band; Lead/Leader/Chief/Staff/Principal/TLM are out.
 
+## [Unreleased] - JD quality: provisional candidates for unavailable JDs (2026-12-12)
+
+- **No silent drops:** a clean-title posting whose JD is unavailable becomes an Adjacent provisional candidate (with a short reason in the row) instead of disappearing; the three supplier categories are rejected JD unavailable (non-core category). Retries continue on later scans, at most 3 attempts and only within 14 days.
+
 ## [Unreleased] - JD quality: extraction order, quality gate, availability (2026-12-12)
 
 - **Quality gate:** scan.jd_boilerplate_markers / scan.jd_section_markers and jd_quality(text); jd_status=fetched only for text that passes (short, two-marker head, or no-sections-no-long-sentences all become unavailable with extraction suspect).
