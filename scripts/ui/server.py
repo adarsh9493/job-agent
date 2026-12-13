@@ -2,6 +2,7 @@
 """Localhost-only control UI for the job agent. Holds no credentials."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -642,7 +643,9 @@ def start_tailoring(payload: dict) -> dict:
         record = rows.get(folder) or {}
         status = str(record.get("status") or "")
         if status in {"queued", "tailoring"}:
-            return {"ok": True, "key": folder, "status": status, "already_running": True}
+            if _TAILOR_BATCH.get("running") or not _tailoring_stale(record):
+                return {"ok": True, "key": folder, "status": status,
+                        "already_running": True}
         if status == "ready":
             docs = _ready_docs(_current() / folder) if (_current() / folder).is_dir() else {}
             if docs.get("ready"):
@@ -672,6 +675,8 @@ def _run_tailoring(folder: str, data: dict) -> None:
     try:
         description = data.get("description", "")
         visa = data.get("visa_sponsorship", "")
+        if not description:
+            description = _cached_jd(data["url"])
         if not description:
             jd = fetch_jd.fetch(data["url"], data.get("adapter"))
             if not jd.get("ok"):
@@ -1221,6 +1226,56 @@ def _status_lookup(summary: dict) -> dict:
 def tailoring_state() -> dict:
     value = _state_get("tailoring_jobs", {})
     return value if isinstance(value, dict) else {}
+
+
+def _tailoring_age(record: dict) -> float | None:
+    stamp = str(record.get("started_at") or record.get("queued_at") or "")
+    if not stamp:
+        return None
+    try:
+        when = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    now = datetime.now(when.tzinfo) if when.tzinfo else datetime.now()
+    return max(0.0, (now - when).total_seconds())
+
+
+def _tailoring_stale(record: dict, max_age: float = 60.0) -> bool:
+    """A queued/tailoring row is stale when its timestamp proves it is old."""
+    age = _tailoring_age(record)
+    return age is not None and age > max_age
+
+
+def recover_tailoring() -> dict:
+    """A fresh server has no live tailoring threads: stale rows become retryable errors."""
+    rows = tailoring_state()
+    changed = 0
+    for key, record in list(rows.items()):
+        if not isinstance(record, dict):
+            continue
+        if str(record.get("status") or "") in {"queued", "tailoring"}:
+            rows[key] = {**record, "status": "error", "stage": "Error",
+                         "error": "Interrupted before completion; retry.",
+                         "finished_at": _now()}
+            changed += 1
+    if changed:
+        save_state({"tailoring_jobs": rows})
+    return {"ok": True, "recovered": changed}
+
+
+def _cached_jd(url: str) -> str:
+    """Reuse the JD the scan already fetched for this exact URL."""
+    url = str(url or "").strip()
+    if not url:
+        return ""
+    digest = hashlib.sha1(url.encode("utf-8")).hexdigest()
+    path = DATA / "discovery" / "jd-cache" / f"{digest}.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    text = str(payload.get("text") or "")
+    return text if len(text) >= 200 else ""
 
 
 def job_stages() -> dict:
@@ -1848,6 +1903,7 @@ def main() -> int:
     # Migrate once at startup, never on a request path.
     run("scripts/runtime/migrate_state.py", "--apply")
     ensure_stages()
+    recover_tailoring()
     try:
         server = LocalServer(("127.0.0.1", port), Handler)
     except OSError as error:

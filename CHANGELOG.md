@@ -19,6 +19,11 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 - **Re-measure:** 30-day baseline on a temp copy with the seed imported and the JD cap at 200 in memory: 31 JD-stage postings, 20 fetched JDs (13 JSON-LD, 8 api), 7 unavailable, 20 candidates (7 provisional Adjacent); acceptance (i), (iii), (iv) PASS and (ii) FAIL on one company-token term (
 obotics, Torc Robotics), reported as measured. Docs: docs/audits/SCAN_REVIEW_2.md, docs/audits/JD_QUALITY_REPORT.md.
 
+## [Unreleased] - Tailoring recovery and JD cache (2026-12-13)
+
+- **Stale jobs:** a server start marks leftover queued/	ailoring rows as retryable error ("Interrupted before completion; retry."), and a queued row older than 60 s can be re-queued instead of blocking the button.
+- **JD cache:** tailoring reuses the JD the scan already fetched (exact-URL cache) before hitting the network, so a candidate whose posting now throttles can still be tailored.
+
 ## [Unreleased] - UI tailoring unblocked (2026-12-13)
 
 - **Tailoring start:** the tailor lock is reentrant (RLock), so start_tailoring no longer deadlocks when it records the job stage while holding it; the button used to hang on "Proceed with tailoring" and leave the job queued.
