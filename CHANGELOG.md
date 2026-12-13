@@ -2,6 +2,10 @@
 
 All notable changes to this project. Maintenance sessions follow the phase plan in the maintenance brief; every phase records its test state here.
 
+## [Unreleased] - JD quality: requirement terms are skills (2026-12-12)
+
+- **Requirement stoplist:** scan.requirement_stoplist plus automatic exclusions (degree/education words, $/#/digit-only tokens, trailing colons, the posting's company name, geo places and US state abbreviations, sub-3-character terms not in the profile). Fewer than three surviving terms means overlap=null and limited_evidence=true.
+
 ## [Unreleased] - JD quality: extraction order, quality gate, availability (2026-12-12)
 
 - **Quality gate:** scan.jd_boilerplate_markers / scan.jd_section_markers and jd_quality(text); jd_status=fetched only for text that passes (short, two-marker head, or no-sections-no-long-sentences all become unavailable with extraction suspect).

@@ -148,7 +148,10 @@ class ScoringTests(unittest.TestCase):
         self.assertGreaterEqual(result["alignment"], 60.0)
 
     def test_near_miss_is_its_own_status(self):
-        jd = "Requirements:\n- Python\n- Kubernetes\n"
+        # Part 2 (jd-quality): overlap needs at least three requirement terms, so the fixture
+        # keeps the vocabulary words in the body and lists three uncovered requirements.
+        jd = ("Our validation team uses Python and CANoe.\nRequirements:\n"
+              "- Kubernetes\n- Terraform\n- Ansible\n")
         result = self.evaluate(provider=FakeProvider(text=jd))
         self.assertEqual(result["status"], "near_miss")
         self.assertGreaterEqual(result["score"], 30)

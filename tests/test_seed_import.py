@@ -107,9 +107,11 @@ class AutomotiveGateTests(unittest.TestCase):
         self.assertNotEqual(self.evaluate("av_adas", weak).get("reason"), "not automotive")
 
     def test_two_terms_pass_the_gate(self):
+        # Part 2 (jd-quality): with fewer than three requirement terms overlap is null and the
+        # score is alignment only, so this asserts the gate verdict, not the tier.
         result = self.evaluate("software_tools",
                                "Automotive ADAS validation for in-vehicle ECUs.")
-        self.assertEqual(result["status"], "candidate")
+        self.assertNotEqual(result.get("reason"), "not automotive")
 
 
 class HardCapTests(unittest.TestCase):

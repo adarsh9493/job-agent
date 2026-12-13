@@ -152,6 +152,57 @@ def jd_location_gate(jd: str) -> tuple[bool, bool, str]:
     return True, bool(non_us and us), ""
 
 
+def requirement_stoplist() -> set[str]:
+    """Part 2: requirement words that are not skills (lowercase, normalized)."""
+    scan = _jd_quality.scan_config()
+    return {str(term).strip().lower() for term in scan.get("requirement_stoplist") or []
+            if str(term).strip()}
+
+
+def _geo_terms() -> set[str]:
+    geo = load_geo()
+    values = []
+    for key in ("us_markers", "non_us_places", "us_state_abbreviations"):
+        values.extend(geo.get(key) or [])
+    return {fold(str(value)) for value in values if str(value).strip()}
+
+
+def _known_terms(profile: dict) -> set[str]:
+    alias_map = aliases(profile)
+    known = {normalise(row.get("term"), alias_map) for row in profile.get("have") or []}
+    for theme in (profile.get("vocabulary") or {}).get("themes") or []:
+        for group in ("core", "supporting"):
+            known |= {normalise(row.get("term"), alias_map) for row in theme.get(group) or []}
+    known.discard("")
+    return known
+
+
+def term_allowed(term: str, company: str, profile: dict, stoplist: set[str] | None = None,
+                 places: set[str] | None = None) -> bool:
+    """Part 2.2: drop requirement terms that are education, location, company or filler."""
+    lowered = str(term or "").strip().lower()
+    if not lowered:
+        return False
+    stoplist = requirement_stoplist() if stoplist is None else stoplist
+    if lowered in stoplist:
+        return False
+    if "$" in lowered or "#" in lowered:
+        return False
+    if re.fullmatch(r"\d+", lowered):
+        return False
+    if lowered.endswith(":"):
+        return False
+    company_key = normalise(company or "")
+    if company_key and (lowered == company_key or company_key in lowered):
+        return False
+    places = _geo_terms() if places is None else places
+    if fold(lowered) in places:
+        return False
+    if len(lowered) < 3 and lowered not in _known_terms(profile):
+        return False
+    return True
+
+
 def aliases(profile: dict) -> dict[str, str]:
     values = profile.get("aliases") if isinstance(profile.get("aliases"), dict) else {}
     return {str(key).lower(): str(value).lower() for key, value in values.items()}
@@ -284,13 +335,14 @@ def requirement_text(jd: str) -> str:
         return "\n".join(lines)
     collected = []
     for line in lines[start:]:
-        if len(line) <= 70 and SECTION_STOP.search(line):
+        candidate = re.sub(r"^\s*(?:[-*•▸\u2022]|\d+[.)])\s*", "", line)
+        if len(candidate) <= 70 and SECTION_STOP.search(candidate):
             break
         collected.append(line)
     return "\n".join(collected).strip()
 
 
-def requirement_terms(jd: str, profile: dict) -> list[tuple[str, int]]:
+def requirement_terms(jd: str, profile: dict, company: str = "") -> list[tuple[str, int]]:
     """Term-like phrases from the JD requirements, in JD order.
 
     Uses the same splitter and token regex as the resume extractor, but keeps phrases short
@@ -298,6 +350,8 @@ def requirement_terms(jd: str, profile: dict) -> list[tuple[str, int]]:
     contributes ADAS, not the whole sentence).
     """
     alias_map = aliases(profile)
+    stoplist = requirement_stoplist()
+    places = _geo_terms()
     text = requirement_text(jd)
     lowered = text.lower()
     found: dict[str, int] = {}
@@ -329,6 +383,8 @@ def requirement_terms(jd: str, profile: dict) -> list[tuple[str, int]]:
     kept = []
     for term in terms:
         if any(term != other and term_pattern(term).search(other) for other in terms):
+            continue
+        if not term_allowed(term, company, profile, stoplist, places):
             continue
         kept.append(term)
     return [(term, found[term]) for term in kept]
@@ -374,12 +430,16 @@ def tier_for(score: float, overlap: float | None, alignment: float, scoring: dic
 
 
 def score_text(title: str, jd: str, profile: dict, scoring: dict,
-               requirements: bool = True) -> dict:
+               requirements: bool = True, company: str = "") -> dict:
     """Alignment/overlap/score/penalties/gaps/evidence for one posting."""
     alias_map = aliases(profile)
     weights = scoring_terms(profile)
     text = normalise(jd, alias_map)
-    matched = sorted(find_terms(text, weights), key=lambda row: -row[1])
+    stoplist = requirement_stoplist()
+    places = _geo_terms()
+    matched = sorted((row for row in find_terms(text, weights)
+                      if term_allowed(row[0], company, profile, stoplist, places)),
+                     key=lambda row: -row[1])
     alignment = min(100.0, 100.0 * sum(weight for _term, weight in matched)
                     / float(scoring.get("alignment_saturation", 12)))
 
@@ -391,10 +451,10 @@ def score_text(title: str, jd: str, profile: dict, scoring: dict,
         pattern = term_pattern(term)
         return any(pattern.search(item) for item in have)
 
-    req = requirement_terms(jd, profile) if requirements else []
+    req = requirement_terms(jd, profile, company) if requirements else []
     req_terms = [term for term, _pos in req]
     overlap = None
-    if req_terms:
+    if len(req_terms) >= 3:
         overlap = 100.0 * len([term for term in req_terms if covered(term)]) / len(req_terms)
 
     base = (float(scoring.get("w_alignment", 0.55)) * alignment
@@ -641,7 +701,8 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
     tiers_cfg = scoring.get("tiers") or {}
     if provisional:
         title_text = f"{title}\n{location}\n{posting.get('description') or ''}"
-        scored = score_text(title, title_text, profile, scoring, requirements=False)
+        scored = score_text(title, title_text, profile, scoring, requirements=False,
+                            company=company)
         if scored["score"] >= float(tiers_cfg.get("adjacent_min_score", 40)):
             tier = "Adjacent"
         elif scored["score"] >= float(tiers_cfg.get("near_miss_min_score", 30)):
@@ -652,7 +713,7 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
         scored["evidence"] = []
         scored["limited_evidence"] = True
     else:
-        scored = score_text(title, jd_text, profile, scoring)
+        scored = score_text(title, jd_text, profile, scoring, company=company)
         tier = tier_for(scored["score"], scored["overlap"], scored["alignment"], scoring)
 
     if tier in {"rejected", "near_miss"}:

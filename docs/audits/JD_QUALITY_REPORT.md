@@ -61,3 +61,29 @@ is in "problems noticed but not fixed".
   `Company, Category, ATS, Found, Title, JD pass, JD method, Secs, Rejections`; the only
   element diff versus `UI_BASELINE_JDQ.json` was data variance (28 vs 29 boards scanned, and
   a snapshot taken before the page's first render) |
+
+## Part 2: requirement terms that are really skills
+
+| Change | Where |
+|---|---|
+| `scan.requirement_stoplist` added (33 entries, exactly as specified) | `config/search-profile.json` |
+| `term_allowed()` applies the stoplist, `$`/`#`/digit-only tokens, trailing `:`, company name, geo places/state abbreviations, and the 3-character rule (unless the term is in `have` or the vocabulary) | `scripts/scan/jd_score.py` |
+| `requirement_terms()` filters through `term_allowed`; `score_text()` filters `matched` the same way and passes the company through | `jd_score.py` |
+| overlap is computed only when at least three requirement terms survive (otherwise `overlap=null` and `limited_evidence=true`, score = alignment) | `jd_score.py` |
+| requirement collection stops at a bulleted section line (`- Location: ...`, `- Travel: ...`) | `jd_score.py` |
+
+Before/after on the Part 2 fixture JD (degree lines, salary, `Location: Auburn Hills, MI`, cookie
+text, `toggle navigation`, the company name, and four skill bullets):
+
+| Field | Before | After |
+|---|---|---|
+| requirement terms | bachelor, computer science, electrical engineering, master, experience, can-fd, hil, ros, salary range, location: auburn hills, acme, mechatronics | can-fd, hil, python, ros |
+| gaps | degree words and location strings could appear | only the surviving terms |
+| overlap with 2 terms | computed from those 2 | `null` + `limited_evidence` |
+
+Part 2 verification: `tests/test_requirement_terms.py` (5 tests: stoplist/location/company/cookie
+excluded, CAN-FD/HIL/Python/ROS kept, matched+gaps filtered end to end, <3 terms -> null overlap,
+provider path passes the company). Full suite 281 OK (6 browser skipped). Two existing tests were
+rewritten for the intentional 2.3 change and are named in the commit message: the near-miss
+fixture now carries three uncovered requirement terms inside a body that still matches the
+vocabulary, and the automotive-gate test asserts the gate verdict instead of the tier.
