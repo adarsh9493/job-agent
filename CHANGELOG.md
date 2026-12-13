@@ -14,6 +14,11 @@ All notable changes to this project. Maintenance sessions follow the phase plan 
 
 - **No silent drops:** a clean-title posting whose JD is unavailable becomes an Adjacent provisional candidate (with a short reason in the row) instead of disappearing; the three supplier categories are rejected JD unavailable (non-core category). Retries continue on later scans, at most 3 attempts and only within 14 days.
 
+## [Unreleased] - JD quality: re-measure and close-out (2026-12-12)
+
+- **Re-measure:** 30-day baseline on a temp copy with the seed imported and the JD cap at 200 in memory: 31 JD-stage postings, 20 fetched JDs (13 JSON-LD, 8 api), 7 unavailable, 20 candidates (7 provisional Adjacent); acceptance (i), (iii), (iv) PASS and (ii) FAIL on one company-token term (
+obotics, Torc Robotics), reported as measured. Docs: docs/audits/SCAN_REVIEW_2.md, docs/audits/JD_QUALITY_REPORT.md.
+
 ## [Unreleased] - JD quality: extraction order, quality gate, availability (2026-12-12)
 
 - **Quality gate:** scan.jd_boilerplate_markers / scan.jd_section_markers and jd_quality(text); jd_status=fetched only for text that passes (short, two-marker head, or no-sections-no-long-sentences all become unavailable with extraction suspect).

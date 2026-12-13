@@ -143,3 +143,99 @@ non-core categories rejected with the exact reason, short-reason mapping, retry 
 JD arrives, attempts stop at 3, no retry past 14 days). Full suite 296 OK (6 browser skipped);
 validate_all ok; py_compile/node 0; UI inventory 0 console errors, 4 candidates instead of 3 in
 the temp run (an unavailable-JD posting now surfaces as provisional), no other element diff.
+
+## Part 5: re-measure
+
+One 30-day baseline on a temp copy with the 9 seed companies imported and `scan.jd_fetch_cap=200`
+in memory only (`docs/audits/SCAN_REVIEW_2.md`). 110.0 s over
+59 approved companies.
+
+| Metric | SCAN_REVIEW.md (before this phase) | SCAN_REVIEW_2.md (after) |
+|---|---|---|
+| Postings reaching the JD stage | 41 | 31 |
+| JDs fetched | 28 | 20 |
+| JDs from the listing text | 0 | 2 |
+| JDs cached | 0 | 0 |
+| Unavailable JDs | 12 | 7 |
+| Candidates | 7 | 20 (7 provisional Adjacent) |
+| `title-not-test` rejections | 1,202 | 893 |
+| `above band` / `excluded domain (title)` | not present | 239 / 82 |
+| JD method mix | not recorded | api 8 (6 fetched + 2 listing), json-ld 13, page-json 0, page-main 0; 10 rows had no JD |
+
+The two runs do not line up posting for posting: the Part 4 gate removes above-band and domain
+titles before the JD stage and admits more plain "test" titles, so 31 rows is a different set, not
+a shrunken copy of the old 41. `SCAN_REVIEW_2.md` carries the per-row old/new comparison for the
+rows that exist in both.
+
+### Hard acceptance (5.2)
+
+| Check | Result |
+|---|---|
+| (i) no `fetched` text fails `jd_quality` | **PASS** - 0 failures across 20 fetched, 2 listing, 0 cached |
+| (ii) no gap/matched term is stoplisted, cookie, navigation, location or company | **FAIL** - 1 case: Torc Robotics "Senior, Quality/Test Engineer" matched `robotics`, a token of the company name |
+| (iii) unavailable JD -> provisional candidate or explicit rejection | **PASS** - 0 silent drops |
+| (iv) no candidate is above band | **PASS** - 20 candidates, all re-checked by `title_gate` |
+
+The (ii) failure is reported as measured, not hidden: Part 2.2 excludes a term equal to or
+containing the full company name, so a term that equals one word of the company name survives
+(`robotics` in "Torc Robotics"). No threshold or special case was added to make the check pass.
+
+### Final UI diff
+
+| Element | Baseline (`UI_BASELINE_JDQ`) | Now | Class | Evidence |
+|---|---|---|---|---|
+| Sidebar: Start/Stop, Refresh | present | unchanged | kept | inventory, flows after_start/after_stop |
+| Search: Scan now, scan summary line | present | unchanged (timeout suffix only when `timed_out`) | kept | inventory, header check |
+| Search: candidate row, one Skip | present | unchanged | kept | inventory |
+| Search: provisional label | `provisional` badge | `JD unavailable - provisional` + grey reason | changed (Part 3.2) | code + inventory (4 vs 3 candidates after Part 3) |
+| Search: candidate ordering | tier then score | tier, then scored before provisional, then score | changed (Part 3.2) | `server.py` |
+| Search: near-miss section | read-only, zero buttons | unchanged | kept | inventory (details element only) |
+| Search: Scan details columns | Company, Category, ATS, Found, Title, JD pass, Secs, Rejections | + JD method, + totals | changed (Part 1.4) | header check: `Company, Category, ATS, Found, Title, JD pass, JD method, Secs, Rejections` |
+| Jobs: rows, official links, Resume/Cover letter/Job.md | present | unchanged | kept | inventory file links, 200s |
+| Jobs: Agent apply / Mark applied manually | present, call their routes | unchanged | kept | inventory calls, no submission executed |
+| Dashboard counts | reconcile with `/api/metrics` | unchanged | kept | metrics equal between runs |
+| Console / server errors | 0 / 0 | 0 / 0 | kept | every inventory run |
+
+Regression gate for Part 5: full suite 296 OK (6 browser skipped), `validate_all` `{"ok": true}`,
+py_compile 0, node --check 0, UI inventory diff only data variance (scanned-board count, one extra
+provisional candidate), 0 console errors.
+
+## New risks
+
+1. Provisional candidates are Adjacent by rule regardless of score, so a title that only passes
+   the loose gate (for example Waymo "Penetration Tester", score 0, JD unavailable) can enter the
+   tailoring queue. Part 3.1 requires this; the JD retry is what eventually removes or upgrades it.
+2. A page whose wrapper element has `cookie` in its class (PACCAR's
+   `outershell cookiemanageroutershell`) loses its whole body to the page-main rule and stays
+   unavailable as `no readable text`; there is no site-specific exception.
+3. The broader `title_terms` list admits many plain "test"/"QA" titles; the JD and the automotive
+   gate carry more of the filtering load than before.
+4. Requirement terms still come from the resume extractor, which only recognises acronyms,
+   digit-bearing names and short phrases: `Python` is found as a standalone bullet, not inside
+   prose such as "HIL and Python".
+5. `data/discovery/jd-attempts.json` is new runtime state; deleting it resets retry counts (the
+   candidates themselves are unaffected).
+6. `jd_method` on historical funnel rows is empty (`-`) until the next scan rewrites them.
+
+## Problems noticed but NOT fixed
+
+- `fetch_jd.TIMEOUT` is 25 s while the stated rule and `fresh_scan.REQUEST_TIMEOUT` are 20 s; the
+  constant was left as it was (no drive-by change).
+- Titles from some ATS feeds keep HTML entities (`&amp;`) because the listing is not unescaped.
+- Phrase extraction still yields fragments such as `zero`, `loads`, `& instrumentation` in gaps;
+  they are not stoplisted and were not hand-cleaned.
+- The earlier data debt stands: free-text `ats` values in `companies.json` and the legacy board
+  tables as a second source of truth.
+- 22 legacy OEM boards remain unread by the earlier decision; this phase did not touch them.
+
+## Commits and tags
+
+```
+203d51d  jd-quality part 1: JD text quality, extraction order and availability fixes  (jd-quality-part-1)
+a4a8fe2  jd-quality part 2: requirement terms that are really skills                  (jd-quality-part-2)
+6cf401b  jd-quality part 4: title gate and level band                                 (jd-quality-part-4)
+8cf863e  jd-quality part 3: provisional candidates for unavailable JDs                (jd-quality-part-3)
+<next>   jd-quality part 5: re-measure and close-out report                           (jd-quality-part-5)
+```
+
+Nothing is merged; `jd-quality` sits on top of `coverage-fix` @ `bb84b2e`.
