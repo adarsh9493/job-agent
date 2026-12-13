@@ -41,7 +41,8 @@ def load_config() -> dict:
 def _scored_view(record: dict) -> dict:
     return {key: record.get(key) for key in
             ("tier", "score", "alignment", "overlap", "matched", "gaps", "evidence",
-             "jd_status", "provisional", "limited_evidence", "penalties")}
+             "jd_status", "jd_method", "jd_attempts", "provisional", "limited_evidence",
+             "penalties")}
 
 
 def scan_board(row: dict, profile: dict, config: dict, provider: jd_score.JdProvider,
@@ -106,6 +107,10 @@ def scan_board(row: dict, profile: dict, config: dict, provider: jd_score.JdProv
         posting["category"] = str(row.get("category") or "")
         result = jd_score.evaluate(posting, profile, config, provider, skip_keys,
                                    first_seen=first_seen or {})
+        method = str(result.get("jd_method") or "")
+        if method:
+            methods = entry["counts"].setdefault("jd_methods", {})
+            methods[method] = int(methods.get(method) or 0) + 1
         if result["status"] == "near_miss":
             entry["near_misses"].append(result)
             continue

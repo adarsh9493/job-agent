@@ -374,6 +374,7 @@ def _funnel_row(run_id: str, payload: dict, entry: dict, counts: Counter,
         "title": counts.get("title", int(source.get("title") or 0)),
         "fresh": counts.get("fresh", 0), "eligible": counts.get("eligible", 0),
         "not_duplicate": counts.get("not_duplicate", 0), "jd_pass": counts.get("jd_pass", 0),
+        "jd_methods": dict(source.get("jd_methods") or {}),
         "rejections": dict(sorted(rejections.items())),
         "rejection_counts": dict(sorted(rejections.items())),
     }

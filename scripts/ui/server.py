@@ -42,8 +42,8 @@ SEARCH_RESULT_LIMIT = 80
 SEARCH_SCAN_VERSION = 2
 TIER_RANK = {"Strong": 0, "Stretch": 1, "Adjacent": 2}
 SCORED_FIELDS = ("tier", "score", "alignment", "overlap", "matched", "gaps", "evidence",
-                 "jd_status", "provisional", "limited_evidence", "penalties", "themes",
-                 "date_source", "location_unknown", "multi_location")
+                 "jd_status", "jd_method", "jd_attempts", "provisional", "limited_evidence",
+                 "penalties", "themes", "date_source", "location_unknown", "multi_location")
 WATCH_ORDER = {"positive": 0, "action": 1, "pending": 2, "prepared": 3}
 TAILOR_ORDER = {"ready": 0, "tailoring": 1, "queued": 2, "needs_attention": 3, "error": 4}
 _SEARCH_LOCK = threading.Lock()
@@ -479,6 +479,7 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
             row["category"] = entry.get("category", "")
             row["ats"] = (entry.get("adapter") or {}).get("type") or entry.get("ats", "")
             row["duration_s"] = entry.get("duration_s")
+            row["jd_methods"] = (entry.get("counts") or {}).get("jd_methods") or {}
         funnel.extend(record.get("funnel") or [])
         for reason, count in (entry.get("rejection_counts") or {}).items():
             rejection_totals[str(reason)] = rejection_totals.get(str(reason), 0) + int(count or 0)

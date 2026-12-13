@@ -28,10 +28,14 @@ from paths import DATA  # noqa: E402
 import discovery  # noqa: E402
 import fetch_jd  # noqa: E402
 import jd_gates  # noqa: E402
+import jd_quality as _jd_quality  # noqa: E402
 import build_career_profile as resume_terms  # noqa: E402  (same extractor as B2)
 
 PROFILE_PATH = DATA / "profile" / "career-profile.json"
 CACHE_DIR = DATA / "discovery" / "jd-cache"
+ATTEMPTS_PATH = DATA / "discovery" / "jd-attempts.json"
+JD_MAX_ATTEMPTS = 3
+JD_RETRY_MAX_AGE_DAYS = 14
 GEO_PATH = ROOT / "config" / "geo.json"
 _GEOMOD = {"payload": None}
 
@@ -61,6 +65,11 @@ SECTION_STOP = re.compile(
     r"^(responsibilities|what you.?ll do|what you will do|about us|about the team|about \w+|"
     r"benefits?|compensation|perks|equal opportunity|eeo|privacy|how to apply|apply now|"
     r"related jobs|location|travel|why join)\b", re.I)
+
+
+def jd_quality(text: str) -> tuple[bool, list[str]]:
+    """(ok, reasons) for one JD text; the rules live in scripts/scan/jd_quality.py."""
+    return _jd_quality.jd_quality(text)
 
 
 def load_profile(path: Path | None = None) -> dict:
@@ -430,57 +439,142 @@ def score_text(title: str, jd: str, profile: dict, scoring: dict,
 class JdProvider:
     """Listing text first, then a URL cache, then fetch_jd with a per-scan cap."""
 
-    def __init__(self, min_chars: int, cap: int, cache_dir: Path | None = None):
+    def __init__(self, min_chars: int, cap: int, cache_dir: Path | None = None,
+                 attempts_path: Path | None = None):
         self.min_chars = int(min_chars)
         self.cap = int(cap)
         self.cache_dir = Path(cache_dir) if cache_dir else CACHE_DIR
+        self.attempts_path = Path(attempts_path) if attempts_path else ATTEMPTS_PATH
         self.fetched = 0
         self.counts = {"listing": 0, "cached": 0, "fetched": 0, "skipped_cap": 0,
                        "unavailable": 0}
+        self.attempts = self._load_attempts()
+        self.meta: dict[str, dict] = {}
+
+    def _load_attempts(self) -> dict:
+        try:
+            payload = json.loads(self.attempts_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    def _save_attempts(self) -> None:
+        try:
+            self.attempts_path.parent.mkdir(parents=True, exist_ok=True)
+            self.attempts_path.write_text(
+                json.dumps(self.attempts, indent=1, sort_keys=True), encoding="utf-8")
+        except OSError:
+            pass
+
+    @staticmethod
+    def _attempt_key(posting: dict) -> str:
+        return str(posting.get("key") or posting.get("url") or "")
+
+    def meta_for(self, posting: dict) -> dict:
+        key = self._attempt_key(posting)
+        return dict(self.meta.get(key) or self.meta.get(str(posting.get("url") or "")) or {})
 
     def _cache_path(self, url: str) -> Path:
         digest = hashlib.sha1(str(url).encode("utf-8")).hexdigest()
         return self.cache_dir / f"{digest}.json"
 
-    def cached(self, url: str) -> str:
+    def _cache_payload(self, url: str) -> dict:
         try:
             payload = json.loads(self._cache_path(url).read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return ""
-        text = str(payload.get("text") or "")
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    def cached(self, url: str) -> str:
+        text = str(self._cache_payload(url).get("text") or "")
         return text if len(text) >= self.min_chars else ""
 
-    def store(self, url: str, text: str) -> None:
+    def store(self, url: str, text: str, method: str = "") -> None:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._cache_path(url).write_text(json.dumps({
-            "url": url, "chars": len(text), "text": text,
+            "url": url, "chars": len(text), "text": text, "method": method,
             "at": date.today().isoformat()}, ensure_ascii=False), encoding="utf-8")
+
+    @staticmethod
+    def _age_days(posting: dict) -> int | None:
+        posted = str(posting.get("posted") or "")[:10]
+        if not posted:
+            return None
+        try:
+            return (date.today() - date.fromisoformat(posted)).days
+        except ValueError:
+            return None
 
     def get(self, posting: dict) -> tuple[str, str]:
         """Return (jd_status, text). Status: listing | cached | fetched | unavailable."""
+        url = str(posting.get("url") or "")
+        key = self._attempt_key(posting)
+        record = self.attempts.get(key) if isinstance(self.attempts.get(key), dict) else {}
+        meta = {"method": "", "reason": "",
+                "attempts": int(record.get("count") or 0)}
+        self.meta[key] = meta
+        if url:
+            self.meta[url] = meta
+
         listing = str(posting.get("description") or "").strip()
         if len(listing) >= self.min_chars:
-            self.counts["listing"] += 1
-            return "listing", job_body(listing)
-        url = str(posting.get("url") or "")
+            ok, reasons = jd_quality(listing)
+            if ok:
+                self.counts["listing"] += 1
+                meta["method"] = "api"
+                return "listing", job_body(listing)
+            meta["reason"] = "extraction suspect: " + "; ".join(reasons)
         if not url:
             self.counts["unavailable"] += 1
+            meta["reason"] = meta["reason"] or "no URL"
             return "unavailable", ""
-        cached = self.cached(url)
-        if cached:
-            self.counts["cached"] += 1
-            return "cached", job_body(cached)
+
+        payload = self._cache_payload(url)
+        cached = str(payload.get("text") or "")
+        if len(cached) >= self.min_chars:
+            ok, reasons = jd_quality(cached)
+            if ok:
+                self.counts["cached"] += 1
+                meta["method"] = str(payload.get("method") or "api")
+                return "cached", job_body(cached)
+            meta["reason"] = "extraction suspect: " + "; ".join(reasons)
+
         if self.fetched >= self.cap:
             self.counts["skipped_cap"] += 1
             self.counts["unavailable"] += 1
+            meta["reason"] = meta["reason"] or "skipped by cap"
             return "unavailable", ""
+        attempts = int(record.get("count") or 0)
+        if attempts >= JD_MAX_ATTEMPTS:
+            self.counts["unavailable"] += 1
+            meta["reason"] = "retry limit (3 attempts)"
+            return "unavailable", ""
+        age = self._age_days(posting)
+        if attempts and age is not None and age > JD_RETRY_MAX_AGE_DAYS:
+            self.counts["unavailable"] += 1
+            meta["reason"] = "outside retry window"
+            return "unavailable", ""
+
         self.fetched += 1
+        self.attempts[key] = {"count": attempts + 1, "at": date.today().isoformat(),
+                              "url": url}
+        meta["attempts"] = attempts + 1
+        self._save_attempts()
         result = fetch_jd.fetch(url, posting.get("adapter") or None)
         text = str(result.get("text") or "") if result.get("ok") else ""
+        method = str(result.get("method") or "") if result.get("ok") else ""
+        if result.get("ok"):
+            ok, reasons = jd_quality(text)
+            if not ok:
+                self.counts["unavailable"] += 1
+                meta["reason"] = "extraction suspect: " + "; ".join(reasons)
+                return "unavailable", ""
         if len(text) < self.min_chars:
             self.counts["unavailable"] += 1
+            meta["reason"] = meta["reason"] or str(result.get("error") or "no readable text")
             return "unavailable", ""
-        self.store(url, text)
+        meta["method"] = method or "api"
+        self.store(url, text, meta["method"])
         self.counts["fetched"] += 1
         return "fetched", job_body(text)
 
@@ -526,6 +620,9 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
                 "title": title, "company": company}
 
     jd_status, jd_text = provider.get(posting)
+    meta = provider.meta_for(posting) if hasattr(provider, "meta_for") else {}
+    jd_method = str((meta or {}).get("method") or "")
+    jd_attempts = int((meta or {}).get("attempts") or 0)
     multi_location = False
     category = str(posting.get("category") or "")
     if category in {"semiconductor", "software_tools", "engineering_services"} \
@@ -564,6 +661,7 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
                 "url": url, "location": location, "score": scored["score"],
                 "alignment": scored["alignment"], "overlap": scored["overlap"],
                 "jd_status": jd_status, "provisional": provisional,
+                "jd_method": jd_method, "jd_attempts": jd_attempts,
                 "matched": scored["matched"], "gaps": scored["gaps"],
                 "evidence": scored["evidence"], "themes": scored.get("themes") or []}
 
@@ -577,6 +675,7 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
         "alignment": scored["alignment"], "overlap": scored["overlap"],
         "matched": scored["matched"], "gaps": scored["gaps"],
         "evidence": scored["evidence"], "jd_status": jd_status,
+        "jd_method": jd_method, "jd_attempts": jd_attempts,
         "provisional": provisional,
         "limited_evidence": scored["limited_evidence"],
         "penalties": scored["penalties"],

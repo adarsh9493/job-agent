@@ -2,6 +2,12 @@
 
 All notable changes to this project. Maintenance sessions follow the phase plan in the maintenance brief; every phase records its test state here.
 
+## [Unreleased] - JD quality: extraction order, quality gate, availability (2026-12-12)
+
+- **Quality gate:** scan.jd_boilerplate_markers / scan.jd_section_markers and jd_quality(text); jd_status=fetched only for text that passes (short, two-marker head, or no-sections-no-long-sentences all become unavailable with extraction suspect).
+- **Extraction order:** ATS API description, then JSON-LD JobPosting, then embedded page JSON, then cleaned page main; jd_method recorded on candidates and in the Scan details table.
+- **Availability:** ashby/lever listing descriptions passed through, SmartRecruiters URLs built from the posting id, 429/503 honours Retry-After (cap 30 s, absent 10 s) with two retries and one request per host.
+
 ## [Unreleased] - Coverage fix: tiers, locations, startup seed (2026-12-12)
 
 - **Tiers:** alignment-on-target 60, Strong 55/overlap 50, Stretch 40, Adjacent 40, near_miss 30; provisional capped at Adjacent; near misses shown read-only and kept out of tailoring.

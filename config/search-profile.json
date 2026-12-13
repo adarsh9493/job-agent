@@ -206,7 +206,32 @@
     ],
     "automotive_min_terms": 2,
     "max_companies_per_scan": 200,
-    "scan_timeout_seconds": 1500
+    "scan_timeout_seconds": 1500,
+    "jd_boilerplate_markers": [
+      "cookie",
+      "accept all",
+      "toggle navigation",
+      "skip to main content",
+      "privacy policy",
+      "sign in",
+      "log in",
+      "javascript is disabled",
+      "enable javascript"
+    ],
+    "jd_section_markers": [
+      "responsibilities",
+      "requirements",
+      "qualifications",
+      "you will",
+      "what you'll",
+      "what you will",
+      "about the role",
+      "about the job",
+      "basic qualifications",
+      "preferred qualifications",
+      "who you are",
+      "what we're looking for"
+    ]
   },
   "scoring": {
     "alignment_saturation": 12,

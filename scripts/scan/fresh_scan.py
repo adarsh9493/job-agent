@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from email.utils import parsedate_to_datetime
+import html
 import json
 import re
 import subprocess
@@ -328,6 +329,15 @@ def job_id_from(url: str, raw: dict | None = None) -> str:
     return ""
 
 
+def _strip_tags(markup: str) -> str:
+    """Crude tag stripper for ATS descriptions that only ship HTML."""
+    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", str(markup or ""), flags=re.I | re.S)
+    text = re.sub(r"<[^>]+>", "\n", text)
+    text = html.unescape(text).replace("\xa0", " ")
+    lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
 def normalize_posting(raw: dict, company: str, key: str, adapter: str) -> dict:
     """One stable posting shape for funnel counting, snapshots, and JD fetch."""
     title = str(raw.get("title") or "").strip()
@@ -347,6 +357,7 @@ def normalize_posting(raw: dict, company: str, key: str, adapter: str) -> dict:
         "posted": posted,
         "age": age,
         "url": url,
+        "description": str(raw.get("description") or "").strip(),
     }
 
 
@@ -369,13 +380,17 @@ def fetch_board(spec: dict) -> list[dict] | None:
             return None
         return [{"title": j.get("text", ""), "location": (j.get("categories") or {}).get("location", ""),
                  "posted": datetime.utcfromtimestamp(j["createdAt"] / 1000).strftime("%Y-%m-%d"),
-                 "url": j.get("hostedUrl", "")} for j in d]
+                 "url": j.get("hostedUrl", ""),
+                 "description": j.get("descriptionPlain") or j.get("description") or ""}
+                for j in d]
     if t == "ashby":
         d = http_json(f"https://api.ashbyhq.com/posting-api/job-board/{spec['token']}")
         if not d or not d.get("jobs"):
             return None
         return [{"title": j.get("title", ""), "location": j.get("location", ""),
-                 "posted": (j.get("publishedAt") or "")[:10], "url": j.get("jobUrl", "")}
+                 "posted": (j.get("publishedAt") or "")[:10], "url": j.get("jobUrl", ""),
+                 "description": j.get("descriptionPlain")
+                 or _strip_tags(j.get("descriptionHtml") or "")}
                 for j in d["jobs"]]
     if t == "smartrecruiters":
         d = http_json(f"https://api.smartrecruiters.com/v1/companies/{spec['token']}/postings?limit=250")
@@ -384,9 +399,14 @@ def fetch_board(spec: dict) -> list[dict] | None:
         out = []
         for j in d["content"]:
             loc = j.get("location") or {}
+            # Bosch (and some other tenants) omit jobUrl on the list; the public
+            # posting URL is always /{token}/{postingId}.
+            url = j.get("jobUrl") or (f"https://jobs.smartrecruiters.com/"
+                                      f"{spec['token']}/{j.get('id', '')}"
+                                      if j.get("id") else "")
             out.append({"title": j.get("name", ""),
                         "location": f"{loc.get('city','')}, {loc.get('country','')}",
-                        "posted": (j.get("releasedDate") or "")[:10], "url": j.get("jobUrl", "")})
+                        "posted": (j.get("releasedDate") or "")[:10], "url": url})
         return out
     if t == "workday":
         url = f"https://{spec['host']}/wday/cxs/{spec['tenant']}/{spec['site']}/jobs"

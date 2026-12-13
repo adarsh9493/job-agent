@@ -1,0 +1,63 @@
+# JD_QUALITY_REPORT.md
+
+Branch `jd-quality` (base `coverage-fix` @ `bb84b2e`). Every run below used a temp copy of
+`data/`; nothing was applied, submitted or written to the real profile. Execution order:
+Part 1, Part 2, Part 4, Part 3, Part 5.
+
+## Part 1: JD text quality and availability
+
+| Change | Where |
+|---|---|
+| `scan.jd_boilerplate_markers`, `scan.jd_section_markers` added (values exactly as specified) | `config/search-profile.json` |
+| `jd_quality(text) -> (ok, reasons)` with the two SUSPECT rules plus the length rule | `scripts/scan/jd_quality.py`, re-exported as `jd_score.jd_quality` |
+| Extraction order api -> json-ld -> page-json -> page-main, quality checked after each | `scripts/scan/fetch_jd.py` |
+| `jd_method` stored on every candidate and in the scan details (new column) | `jd_score.py`, `jd_scan.py`, `discovery.py`, `server.py`, `web/index.html` |
+| Listing descriptions passed through for ashby/lever; SmartRecruiters URL built from the id | `scripts/scan/fresh_scan.py` |
+| 429/503 waits for Retry-After (cap 30 s, absent 10 s), two retries, one request per host at a time | `scripts/scan/fetch_jd.py` |
+| `jd_status=fetched` only for text that passes `jd_quality`; suspect text is unavailable with `extraction suspect: ...` | `jd_score.py` |
+
+### Part 1.6 diagnosis (same posting the old capture used, per company)
+
+| Company | Posting | Old result | New result |
+|---|---|---|---|
+| Rivian | Early Career - Finance Associate, EDV Program | ok, 674 chars: Early Career - Finance Associate, EDV Program in Irvine, California / Rivian Skip to Main Content Toggle navigation Home Work Life Emerging Talent Search Jobs en-US English Fran?ais (Canada) / home Re | ok, method json-ld, 11568 chars: About Rivian Rivian is on a mission to keep the world adventurous forever. This goes for the emissions-free Electric Adventure Vehicles we build, and the curious, courageous souls we seek to attract. |
+| PACCAR | Manufacturing Engineering Data Analytics Intern Summer 2027 | ok, 9300 chars: Manufacturing Engineering Data Analytics Intern Summer 2027 Job Details / PACCAR We use cookies to offer you the best possible website experience. Your cookie preferences will be stored in your browse | failed: extraction suspect: page-main: shorter than min_jd_chars (80 < 400); no sections, 1 long sentences |
+| Stellantis | CMM Programmer/Operator | ok, 9099 chars: CMM Programmer/Operator, Stellantis Job #2023405, Kokomo, IN CMM Programmer/Operator, Stellantis Job #2023405, Kokomo, IN Open MenuHide Menu English Italiano Fran?ais Portugu?s ???? ??? (Japanese) ??? | ok, method json-ld, 2808 chars: CMM Programmers/Operators are highly skilled employees responsible for operating/programming a Coordinate Measuring Machine (CMM) and various other measurement equipment in an automotive manufacturing |
+| Lucid Motors | Accounting Intern | failed: HTTP Error 404: Not Found | ok, method json-ld, 5830 chars: About Lucid At Lucid, we are creating exceptional mobility experiences through innovation to drive the world forward. Built on Lucid?s proprietary technology and software-defined vehicle architecture, |
+| Scout Motors | ADAS Calibration and Validation Engineer | ok, 7871 chars: Here at Scout Motors, we're carrying forward the heritage of one of the most iconic American vehicles in history. A vehicle dating back to 1960. One that forged the path for future generations of rugg | ok, method api, 7871 chars: Here at Scout Motors, we're carrying forward the heritage of one of the most iconic American vehicles in history. A vehicle dating back to 1960. One that forged the path for future generations of rugg |
+| General Motors | 2027 Summer Intern - Warehouse Operations Intern | ok, 12464 chars: 2027 Summer Intern - Warehouse Operations Intern, Burton, Michigan plus 2 locations / General Motors Careers Skip to main content We care about your privacy Thank you, your preferences have been updat | ok, method json-ld, 5780 chars: The Role This 12-week Operations internship will be based in a GM Automotive Parts warehouse and drives the operational efforts of GM?s Customer Care and Aftersales organization. The position supervis |
+| Waymo | 2027 Summer Intern, BS, Infrastructure Software Engineer, Si | ok, 10451 chars: 2027 Summer Intern, BS, Infrastructure Software Engineer, Simulation - Mountain View, California, United States Why Waymo Working at Waymo Working at Waymo Culture Benefits Belonging Community Engagem | ok, method json-ld, 3428 chars: Waymo is an autonomous driving technology company with the mission to be the world's most trusted driver. Since its start as the Google Self-Driving Car Project in 2009, Waymo has focused on building |
+| Applied Intuition | System Designer | ok, 35 chars: System Designer @ Applied Intuition | ok, method json-ld, 6006 chars: Applied Intuition, Inc. is powering the future of physical AI. Founded in 2017 and now valued at $15 billion, the Silicon Valley company is creating the digital infrastructure needed to bring intellig |
+| Ouster | People Operations Associate | ok, 36 chars: People Operations Associate @ Ouster | ok, method json-ld, 10359 chars: Build the Senses of Physical AI At Ouster (NASDAQ: OUST), we are powering the era of Physical AI. While generative AI lives on screens, the future belongs to intelligent machines that sense, think, ac |
+| Bosch |  | failed: unknown url type: '' | no posting in the old capture; the adapter now builds https://jobs.smartrecruiters.com/BoschGroup/<id> (test) |
+| Adient |  | failed: no postings | board still rate limited at capture time; no posting captured |
+| Gentex | Technical Business Administrator | failed: HTTP Error 429: Too Many Requests | failed: HTTP Error 404: Not Found |
+
+Reading the table: Rivian, Stellantis, Lucid, GM, Waymo, Ouster and Applied Intuition now
+extract through the page's JSON-LD instead of page chrome; Lucid's old 404 was the wrong
+greenhouse token and the page itself works; Bosch had no URL at all (the SmartRecruiters list
+omits `jobUrl`, so the public `/{token}/{id}` URL is built now); Adient was rate limited on the
+board fetch and has no first posting to compare; Gentex's Workday page returns 404 for that
+posting both times.
+
+PACCAR is the one loss: its SuccessFactors page wraps the whole body in
+`<div class="outershell cookiemanageroutershell">`, which the specified chrome rule
+("any element whose id or class contains cookie") removes with its children, so page-main
+sees only the title and the text is reported as `extraction suspect` instead of being
+scraped with the cookie banner still in it. The rule was applied literally; the consequence
+is in "problems noticed but not fixed".
+
+### Part 1 verification
+
+| Check | Result |
+|---|---|
+| `tests/test_jd_quality.py` | 16 tests: quality rules, all four extraction methods, 429/503
+  Retry-After (value, 30 s cap, absent 10 s), Bosch URL, ashby description, listing
+  short-circuit, no `fetched` for suspect text |
+| Full suite | 276 tests OK (6 browser tests skipped) |
+| `validate_all.py` | `{"ok": true}` |
+| py_compile / node --check | 0 / 0 |
+| UI inventory + headers | 0 console errors; Scan details header list now
+  `Company, Category, ATS, Found, Title, JD pass, JD method, Secs, Rejections`; the only
+  element diff versus `UI_BASELINE_JDQ.json` was data variance (28 vs 29 boards scanned, and
+  a snapshot taken before the page's first render) |
