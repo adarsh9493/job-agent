@@ -1902,6 +1902,45 @@ class StageTests(unittest.TestCase):
 
 
 
+class NearMissTests(unittest.TestCase):
+    """Part 1: near misses are returned separately, sorted, and button-free."""
+
+    def test_snapshot_sorts_candidates_and_keeps_near_misses_separate(self):
+        rows = [
+            {"key": "a", "company": "A", "title": "A", "tier": "Adjacent", "score": 60},
+            {"key": "b", "company": "B", "title": "B", "tier": "Strong", "score": 58},
+            {"key": "c", "company": "C", "title": "C", "tier": "Stretch", "score": 52},
+            {"key": "d", "company": "D", "title": "D", "tier": "Adjacent", "score": 70},
+        ]
+        near = [{"key": "n1", "company": "N", "title": "N1", "score": 35},
+                {"key": "n2", "company": "N", "title": "N2", "score": 38}]
+        last = {"at": "2026-12-12T10:00:00-05:00", "status": "done", "run_id": "r",
+                "candidates": rows, "candidate_count": 4, "near_misses": near}
+        with patch.object(ui_server, "boot", return_value={"brief": {}}), \
+             patch.object(ui_server, "state_value",
+                          side_effect=lambda path, default=None: last if path == "last_search"
+                          else default), \
+             patch.object(ui_server, "search_plan", return_value=[]), \
+             patch.object(ui_server, "job_stages", return_value={}), \
+             patch.object(ui_server, "tailoring_state", return_value={}):
+            snapshot = ui_server.search_snapshot()["search"]
+        self.assertEqual([row["key"] for row in snapshot["candidates"]], ["b", "c", "d", "a"])
+        self.assertEqual([row["key"] for row in snapshot["near_misses"]], ["n2", "n1"])
+
+    def test_near_miss_section_is_read_only(self):
+        html = read(ROOT / "web" / "index.html")
+        start = html.index("function renderNearMisses")
+        end = html.index("function tierClass")
+        block = html[start:end]
+        self.assertNotIn("button(", block)
+        self.assertIn('id="nearMissSection"', html)
+        self.assertIn("Just below threshold", html)
+        # the tailoring count is built from candidates only
+        render = html[html.index("function renderSearch"):html.index("function renderScanDetails")]
+        self.assertIn("candidates.length", render)
+        self.assertNotIn("near_misses.length", render)
+
+
 class InteractionContractTests(unittest.TestCase):
     """Part G13 (static half): one Skip per Search row, no per-job actions on Jobs."""
 

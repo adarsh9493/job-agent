@@ -284,15 +284,19 @@ def evidence_sentences(jd: str, matched: list[tuple[str, float]], limit: int = 5
 
 
 def tier_for(score: float, overlap: float | None, alignment: float, scoring: dict) -> str:
-    if (score >= float(scoring.get("strong_min_score", 70))
-            and overlap is not None
-            and overlap >= float(scoring.get("strong_min_overlap", 60))):
+    """Part 1 tiers: on-target is set by alignment; overlap only gates Strong."""
+    tiers = scoring.get("tiers") or {}
+    on_target = alignment >= float(tiers.get("alignment_on_target_min", 60))
+    if (on_target and overlap is not None
+            and overlap >= float(tiers.get("strong_min_overlap", 50))
+            and score >= float(tiers.get("strong_min_score", 55))):
         return "Strong"
-    if (score >= float(scoring.get("stretch_min_score", 55))
-            and alignment >= float(scoring.get("stretch_min_alignment", 60))):
+    if on_target and score >= float(tiers.get("stretch_min_score", 40)):
         return "Stretch"
-    if score >= float(scoring.get("adjacent_min_score", 40)):
+    if not on_target and score >= float(tiers.get("adjacent_min_score", 40)):
         return "Adjacent"
+    if score >= float(tiers.get("near_miss_min_score", 30)):
+        return "near_miss"
     return "rejected"
 
 
@@ -452,11 +456,16 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
 
     jd_status, jd_text = provider.get(posting)
     provisional = jd_status == "unavailable"
+    tiers_cfg = scoring.get("tiers") or {}
     if provisional:
         title_text = f"{title}\n{location}\n{posting.get('description') or ''}"
         scored = score_text(title, title_text, profile, scoring, requirements=False)
-        tier = "Adjacent" if scored["score"] >= float(scoring.get("adjacent_min_score", 40)) \
-            else "rejected"
+        if scored["score"] >= float(tiers_cfg.get("adjacent_min_score", 40)):
+            tier = "Adjacent"
+        elif scored["score"] >= float(tiers_cfg.get("near_miss_min_score", 30)):
+            tier = "near_miss"
+        else:
+            tier = "rejected"
         scored["gaps"] = []
         scored["evidence"] = []
         scored["limited_evidence"] = True
@@ -464,12 +473,14 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
         scored = score_text(title, jd_text, profile, scoring)
         tier = tier_for(scored["score"], scored["overlap"], scored["alignment"], scoring)
 
-    if tier == "rejected":
-        return {"status": "rejected", "reason": "below threshold", "title": title,
-                "company": company, "posted": posted, "score": scored["score"],
+    if tier in {"rejected", "near_miss"}:
+        return {"status": tier, "reason": "below threshold" if tier == "rejected" else "near miss",
+                "title": title, "company": company, "posted": posted,
+                "url": url, "location": location, "score": scored["score"],
                 "alignment": scored["alignment"], "overlap": scored["overlap"],
                 "jd_status": jd_status, "provisional": provisional,
-                "matched": scored["matched"], "gaps": scored["gaps"]}
+                "matched": scored["matched"], "gaps": scored["gaps"],
+                "evidence": scored["evidence"], "themes": scored.get("themes") or []}
 
     key = posting.get("key") or hashlib.sha1(f"{company}|{title}|{url}".encode()).hexdigest()[:16]
     return {

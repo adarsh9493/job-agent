@@ -119,12 +119,40 @@ class ScoringTests(unittest.TestCase):
                          "title-not-test")
         self.assertEqual(jd_score.title_gate("Systems Test Engineer", PROFILE), "")
 
-    def test_tier_thresholds(self):
-        self.assertEqual(jd_score.tier_for(70, 60, 100, SCORING), "Strong")
-        self.assertEqual(jd_score.tier_for(69, 60, 100, SCORING), "Stretch")
-        self.assertEqual(jd_score.tier_for(55, 10, 60, SCORING), "Stretch")
-        self.assertEqual(jd_score.tier_for(40, 0, 40, SCORING), "Adjacent")
-        self.assertEqual(jd_score.tier_for(39, 0, 39, SCORING), "rejected")
+    def test_tier_boundaries(self):
+        cases = [
+            ((55, 50, 60), "Strong"),
+            ((54.9, 50, 60), "Stretch"),
+            ((55, 49.9, 60), "Stretch"),
+            ((55, None, 60), "Stretch"),
+            ((55, None, 59.9), "Adjacent"),
+            ((40, None, 60), "Stretch"),
+            ((39.9, 80, 60), "near_miss"),
+            ((40, 0, 59.9), "Adjacent"),
+            ((39.9, 0, 59.9), "near_miss"),
+            ((30, 0, 10), "near_miss"),
+            ((29.9, 0, 10), "rejected"),
+            ((70, 10, 100), "Stretch"),
+        ]
+        for (score, overlap, alignment), expected in cases:
+            with self.subTest(score=score, overlap=overlap, alignment=alignment):
+                self.assertEqual(
+                    jd_score.tier_for(score, overlap, alignment, SCORING), expected)
+
+    def test_provisional_is_capped_at_adjacent_even_with_a_strong_title(self):
+        result = self.evaluate(
+            row=posting(title="ADAS HIL Python validation CANoe"),
+            provider=FakeProvider(status="unavailable", text=""))
+        self.assertTrue(result["provisional"])
+        self.assertEqual(result["tier"], "Adjacent")
+        self.assertGreaterEqual(result["alignment"], 60.0)
+
+    def test_near_miss_is_its_own_status(self):
+        jd = "Requirements:\n- Python\n- Kubernetes\n"
+        result = self.evaluate(provider=FakeProvider(text=jd))
+        self.assertEqual(result["status"], "near_miss")
+        self.assertGreaterEqual(result["score"], 30)
+        self.assertLess(result["score"], 40)
 
 
 if __name__ == "__main__":

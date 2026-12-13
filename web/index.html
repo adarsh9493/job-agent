@@ -207,6 +207,11 @@
       <div id="candidates" class="list"><div class="muted">No scan has run yet.</div></div>
     </section>
 
+    <details id="nearMissSection" hidden>
+      <summary>Just below threshold (<span id="nearMissCount">0</span>)</summary>
+      <div id="nearMisses" class="list"></div>
+    </details>
+
     <details>
       <summary>Scan details</summary>
       <div id="scanDetailsBody"><div class="muted">No scan has run yet.</div></div>
@@ -482,6 +487,34 @@ function renderScanChrome(search, job, last){
   notice.className = `notice${warn ? " warn" : ""}`;
 }
 
+function renderNearMisses(search){
+  const rows = search.near_misses || [];
+  const section = $("nearMissSection");
+  section.hidden = rows.length === 0;
+  $("nearMissCount").textContent = String(rows.length);
+  const list = $("nearMisses");
+  clear(list);
+  rows.forEach(row => {
+    const item = el("div", "item");
+    const body = el("div", "stack");
+    body.appendChild(el("div", "item-title", display(row.title, "Role")));
+    body.appendChild(el("div", "item-meta",
+      `${display(row.company, "?")} \u00b7 ${display(row.posted, "date unknown")} \u00b7 Score ${display(row.score, 0)}`));
+    if((row.matched || []).length){
+      body.appendChild(el("div", "item-meta", `Matched: ${row.matched.slice(0, 3).join(", ")}`));
+    }
+    item.appendChild(body);
+    if(row.url){
+      const link = el("a", "btn small official-link", "Official posting");
+      link.href = row.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      item.appendChild(link);
+    }
+    list.appendChild(item);
+  });
+}
+
 function tierClass(tier){
   if(tier === "Strong") return "good";
   if(tier === "Stretch") return "warn";
@@ -581,6 +614,7 @@ function renderSearch(search){
     item.appendChild(actions);
     list.appendChild(item);
   });
+  renderNearMisses(search);
   renderScanDetails(search);
 }
 

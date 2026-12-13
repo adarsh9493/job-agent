@@ -40,6 +40,7 @@ DEFAULT_FOCUS = fresh_scan.DEFAULT_FOCUS
 JOB_LIMIT = 50
 SEARCH_RESULT_LIMIT = 80
 SEARCH_SCAN_VERSION = 2
+TIER_RANK = {"Strong": 0, "Stretch": 1, "Adjacent": 2}
 SCORED_FIELDS = ("tier", "score", "alignment", "overlap", "matched", "gaps", "evidence",
                  "jd_status", "provisional", "limited_evidence", "penalties", "themes")
 WATCH_ORDER = {"positive": 0, "action": 1, "pending": 2, "prepared": 3}
@@ -309,6 +310,13 @@ def search_snapshot() -> dict:
         visible.append({**row, "stage": stage.get("stage") or "candidate",
                         "stage_error": stage.get("error") or ""})
     candidates = visible
+    candidates.sort(key=lambda row: (TIER_RANK.get(str(row.get("tier") or ""), 3),
+                                     -(row.get("score") if isinstance(row.get("score"), (int, float))
+                                       else 0)))
+    near_misses = last.get("near_misses") or []
+    near_misses = sorted(near_misses,
+                         key=lambda row: -(row.get("score") if isinstance(row.get("score"), (int, float))
+                                           else 0))
     if job.get("status") == "idle" and last.get("status") == "running":
         job["status"] = "interrupted"
         job["progress"] = (
@@ -352,6 +360,7 @@ def search_snapshot() -> dict:
             "scan_summary": scan_summary,
             "failed": last.get("failed") or [],
             "rejection_counts": last.get("rejection_counts") or {},
+            "near_misses": near_misses[:60],
             "profile": profile_view,
             "funnel": funnel[-120:],
             "held": held if isinstance(held, list) else [],
@@ -433,6 +442,7 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
     previous_health = previous_health if isinstance(previous_health, dict) else {}
     completed: list[dict] = []
     candidates: list[dict] = []
+    near_misses: list[dict] = []
     held: list[dict] = []
     funnel: list[dict] = []
     rejection_totals: dict[str, int] = {}
@@ -463,6 +473,7 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
 
         candidates.extend(merge(record.get("candidates")))
         held.extend(merge(record.get("held")))
+        near_misses.extend(entry.get("near_misses") or [])
         funnel.extend(record.get("funnel") or [])
         for reason, count in (entry.get("rejection_counts") or {}).items():
             rejection_totals[str(reason)] = rejection_totals.get(str(reason), 0) + int(count or 0)
@@ -485,6 +496,7 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
             "scan_version": SEARCH_SCAN_VERSION, "scanned": scanned,
             "candidate_count": len(candidates), "candidates": candidates[-SEARCH_RESULT_LIMIT:],
             "held": held, "funnel": funnel[-120:], "rejection_counts": rejection_totals,
+            "near_misses": near_misses[-80:],
         }})
         if not saved.get("ok"):
             raise RuntimeError(saved.get("output") or "checkpoint progress save failed")
@@ -536,6 +548,7 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
             "summary": summary, "failed": failed,
             "failed_keys": [row["key"] for row in failed],
             "board_health": health, "rejection_counts": rejection_totals,
+            "near_misses": near_misses[-80:],
         }, "job_stages": stages})
         with _SEARCH_LOCK:
             _SEARCH_JOB.update({
@@ -1040,7 +1053,11 @@ def skip_candidate_key(key: str) -> dict:
         return {"ok": False, "error": "not found", "_status": 404}
     skipped = state_value("skipped_candidates", {})
     skipped = dict(skipped) if isinstance(skipped, dict) else {}
-    skipped[key] = {"skipped_at": _now()}
+    row = next((item for item in _candidate_rows()
+                if str(item.get("key") or "") == key), {})
+    skipped[key] = {"skipped_at": _now(), "tier": row.get("tier") or "",
+                    "score": row.get("score"), "alignment": row.get("alignment"),
+                    "overlap": row.get("overlap")}
     saved = save_state({"skipped_candidates": skipped})
     if not saved.get("ok"):
         return {"ok": False, "error": saved.get("output") or "could not save the skip"}
@@ -1100,12 +1117,25 @@ def start_tailoring_batch() -> dict:
     return {"ok": True, "total": len(rows)}
 
 
+def _record_decision(row: dict) -> None:
+    key = str(row.get("key") or "")
+    if not key:
+        return
+    decisions = state_value("decisions", {})
+    decisions = dict(decisions) if isinstance(decisions, dict) else {}
+    decisions[key] = {"tailored_at": _now(), "tier": row.get("tier") or "",
+                      "score": row.get("score"), "alignment": row.get("alignment"),
+                      "overlap": row.get("overlap")}
+    save_state({"decisions": decisions})
+
+
 def _run_tailoring_batch(rows: list[dict]) -> None:
     try:
         for index, row in enumerate(rows, 1):
             key = str(row.get("key") or "")
             company = str(row.get("company") or "")
             title = str(row.get("title") or "")
+            _record_decision(row)
             with _TAILOR_BATCH_LOCK:
                 _TAILOR_BATCH.update({"index": index, "current": f"{company}, {title}"})
             started = start_tailoring(row)

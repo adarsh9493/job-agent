@@ -197,11 +197,14 @@
     "w_overlap": 0.45,
     "penalty_negative_vocab": 15,
     "penalty_seniority": 20,
-    "strong_min_score": 70,
-    "strong_min_overlap": 60,
-    "stretch_min_score": 55,
-    "stretch_min_alignment": 60,
-    "adjacent_min_score": 40
+    "tiers": {
+      "alignment_on_target_min": 60,
+      "strong_min_overlap": 50,
+      "strong_min_score": 55,
+      "stretch_min_score": 40,
+      "adjacent_min_score": 40,
+      "near_miss_min_score": 30
+    }
   },
   "apply": {
     "delay_between_jobs_seconds": 30,

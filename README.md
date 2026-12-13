@@ -21,6 +21,8 @@ Non-negotiables: company portals only, scanner-only discovery, one visible brows
 
 Career profile: `python scripts/profile/build_career_profile.py` (reads `data/master/`, writes `data/profile/career-profile.json`).
 
+Calibration: `python scripts/scan/calibrate.py` (read-only counts from skip and tailoring decisions).
+
 ## Architecture diagram
 
 This README is the single architecture overview: GitHub renders the Mermaid flowchart below, and the raw Mermaid source stays readable in any text editor. `AGENTS.md` remains the binding contract.

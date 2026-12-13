@@ -47,8 +47,8 @@ def scan_board(row: dict, profile: dict, config: dict, provider: jd_score.JdProv
     company = str(row.get("name") or key)
     entry = {"key": key, "company": company, "status": "no_adapter", "adapter": None,
              "counts": {"found": 0}, "found": 0, "title_pass": 0, "fresh": 0,
-             "candidates": [], "ambiguous": [], "rejected": [], "rejection_counts": {},
-             "scored": [], "blocked": bool(row.get("blocked"))}
+             "candidates": [], "near_misses": [], "ambiguous": [], "rejected": [],
+             "rejection_counts": {}, "scored": [], "blocked": bool(row.get("blocked"))}
     specs = fresh_scan.BOARDS.get(key, []) + fresh_scan.BOARD_FIXES.get(key, [])
     if not specs:
         entry["rejection_counts"]["no-adapter"] = 1
@@ -96,6 +96,9 @@ def scan_board(row: dict, profile: dict, config: dict, provider: jd_score.JdProv
         posting["key"] = discovery._job_key(key, str(posting.get("job_id") or ""),
                                             str(posting.get("url") or ""))
         result = jd_score.evaluate(posting, profile, config, provider, skip_keys)
+        if result["status"] == "near_miss":
+            entry["near_misses"].append(result)
+            continue
         if result["status"] != "candidate":
             reject(str(result.get("reason") or "unknown"), posting)
             continue
@@ -162,6 +165,7 @@ def scan_all(focus: str = "", max_days: int = 7, baseline: bool = False,
         "cached": provider.counts["cached"],
         "unavailable": provider.counts["unavailable"],
         "pipeline_candidates": sum(len(entry.get("candidates") or []) for entry in ordered),
+        "near_misses": sum(len(entry.get("near_misses") or []) for entry in ordered),
     }
     return {"mode": "all", "baseline": baseline, "max_days": max_days,
             "companies": ordered,
