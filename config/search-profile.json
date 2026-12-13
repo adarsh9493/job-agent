@@ -331,8 +331,11 @@
       "operator",
       "mechanic",
       "technician",
-      "content artist"
-    ]
+      "content artist",
+      "penetration",
+      "pentest"
+    ],
+    "page_main_chrome_max_chars": 1500
   },
   "scoring": {
     "alignment_saturation": 12,

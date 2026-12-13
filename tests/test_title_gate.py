@@ -35,6 +35,9 @@ CASES = [
     ("Integration Engineer, Chassis", "title-not-test"),
     ("Software Engineer in Test", ""),
     ("Systems Test Engineer", ""),
+    ("Software Test Engineer", ""),
+    ("Penetration Tester", "excluded domain (title)"),
+    ("Pentest Engineer", "excluded domain (title)"),
 ]
 
 

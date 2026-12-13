@@ -74,22 +74,38 @@ class MainText(HTMLParser):
 
     SKIP_TAGS = {"script", "style", "noscript", "svg", "nav", "header", "footer", "aside",
                  "form"}
-    BLOCK_TAGS = {"p", "br", "li", "div", "section", "article", "main", "h1", "h2", "h3",
+    BLOCK_TAGS = {"p", "li", "div", "section", "article", "main", "h1", "h2", "h3",
                   "tr", "td"}
     VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
                  "param", "source", "track", "wbr"}
     BAD_TOKENS = {"cookie", "consent", "banner", "nav", "menu", "footer", "header", "popup",
                   "modal"}
+    MODAL_ROLES = {"dialog", "alertdialog"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.states: list[tuple[str, bool]] = []
+        self.states: list[tuple[str, str]] = []
         self.skip_count = 0
+        self.deferred: list[dict] = []
         self.all_parts: list[str] = []
         self.main_parts: list[str] = []
         self.main_count = 0
         self.blocks: list[list] = []
         self.finished: list[str] = []
+        self.chrome_max = self._chrome_limit()
+
+    @staticmethod
+    def _chrome_limit() -> int:
+        scan = {}
+        if jd_quality is not None:
+            try:
+                scan = jd_quality.scan_config()
+            except Exception:  # a broken config must not stop extraction
+                scan = {}
+        try:
+            return int(scan.get("page_main_chrome_max_chars", 1500) or 1500)
+        except (TypeError, ValueError):
+            return 1500
 
     def _chrome(self, attrs) -> bool:
         for name, value in attrs:
@@ -99,23 +115,68 @@ class MainText(HTMLParser):
                     return True
         return False
 
+    @classmethod
+    def _modal(cls, attrs) -> bool:
+        for name, value in attrs:
+            if name == "role" and (value or "").strip().lower() in cls.MODAL_ROLES:
+                return True
+            if name == "aria-modal" and (value or "").strip().lower() == "true":
+                return True
+        return False
+
+    def _write(self, text: str) -> None:
+        if not text or self.skip_count:
+            return
+        if self.deferred:
+            self.deferred[-1]["parts"].append(text)
+            return
+        self.all_parts.append(text)
+        if self.main_count:
+            self.main_parts.append(text)
+        for block in self.blocks:
+            block[1].append(text)
+
     def handle_starttag(self, tag, attrs):
-        skipped = tag in self.SKIP_TAGS or self._chrome(attrs)
-        effective = skipped or self.skip_count > 0
-        if tag not in self.VOID_TAGS:
-            self.states.append((tag, effective))
-        if effective:
+        if tag in self.VOID_TAGS:
+            if tag in {"br", "hr"}:
+                self._write("\n")
+            return
+        if self.skip_count or tag in self.SKIP_TAGS:
+            self.states.append((tag, "skip"))
             self.skip_count += 1
             return
+        if self._chrome(attrs):
+            frame = {"parts": [], "modal": self._modal(attrs), "has_main": False}
+            self.states.append((tag, "defer"))
+            self.deferred.append(frame)
+            return
+        self.states.append((tag, "open"))
         if tag in {"main", "article"}:
-            self.main_count += 1
-        if tag in self.BLOCK_TAGS:
+            if self.deferred:
+                for frame in self.deferred:
+                    frame["has_main"] = True
+            else:
+                self.main_count += 1
+        if not self.deferred and tag in self.BLOCK_TAGS:
             self.blocks.append([tag, []])
         if tag in {"p", "br", "li", "div", "section", "article", "main", "h1", "h2",
                    "h3", "tr"}:
-            self.all_parts.append("\n")
-            if self.main_count:
-                self.main_parts.append("\n")
+            self._write("\n")
+
+    def _keep(self, frame: dict) -> None:
+        text = _clean("".join(frame["parts"]))
+        if frame.get("modal") or len(text) < self.chrome_max:
+            return
+        if self.deferred:
+            self.deferred[-1]["parts"].append(text)
+            if frame.get("has_main"):
+                self.deferred[-1]["has_main"] = True
+            return
+        self._write(text)
+        if frame.get("has_main"):
+            self.main_parts.append(text)
+        else:
+            self.finished.append(text)
 
     def handle_endtag(self, tag):
         index = None
@@ -127,30 +188,28 @@ class MainText(HTMLParser):
             return
         closing = self.states[index:]
         del self.states[index:]
-        for name, effective in reversed(closing):
-            if effective:
+        for name, kind in reversed(closing):
+            if kind == "skip":
                 self.skip_count = max(0, self.skip_count - 1)
+                continue
+            if kind == "defer":
+                if self.deferred:
+                    self._keep(self.deferred.pop())
                 continue
             if name in {"main", "article"} and self.main_count:
                 self.main_count -= 1
             if name in {"p", "li", "div"}:
-                self.all_parts.append("\n")
-                if self.main_count:
-                    self.main_parts.append("\n")
-        if self.blocks and self.blocks[-1][0] == tag:
-            _tag, parts = self.blocks.pop()
-            text = _clean("".join(parts))
-            if text:
-                self.finished.append(text)
+                self._write("\n")
+            if self.blocks and self.blocks[-1][0] == name:
+                _tag, parts = self.blocks.pop()
+                text = _clean("".join(parts))
+                if text and not self.deferred:
+                    self.finished.append(text)
 
     def handle_data(self, data):
         if self.skip_count:
             return
-        self.all_parts.append(data)
-        if self.main_count:
-            self.main_parts.append(data)
-        for block in self.blocks:
-            block[1].append(data)
+        self._write(data)
 
     def text(self) -> str:
         main_text = _clean("".join(self.main_parts))

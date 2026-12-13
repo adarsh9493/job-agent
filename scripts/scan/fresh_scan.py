@@ -329,6 +329,17 @@ def job_id_from(url: str, raw: dict | None = None) -> str:
     return ""
 
 
+ENTITY = re.compile(r"&(?:[a-zA-Z][a-zA-Z0-9]{1,31}|#\d{1,7}|#x[0-9a-fA-F]{1,6});")
+
+
+def unescape_title(title: str) -> str:
+    """Decode HTML entities in an ATS title; a second pass catches double encoding."""
+    text = html.unescape(str(title or ""))
+    if ENTITY.search(text):
+        text = html.unescape(text)
+    return text.strip()
+
+
 def _strip_tags(markup: str) -> str:
     """Crude tag stripper for ATS descriptions that only ship HTML."""
     text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", str(markup or ""), flags=re.I | re.S)
@@ -340,7 +351,7 @@ def _strip_tags(markup: str) -> str:
 
 def normalize_posting(raw: dict, company: str, key: str, adapter: str) -> dict:
     """One stable posting shape for funnel counting, snapshots, and JD fetch."""
-    title = str(raw.get("title") or "").strip()
+    title = unescape_title(str(raw.get("title") or ""))
     url = str(raw.get("url") or "").strip()
     posted = str(raw.get("posted") or "")[:10]
     try:

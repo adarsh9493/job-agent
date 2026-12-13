@@ -195,6 +195,9 @@ def term_allowed(term: str, company: str, profile: dict, stoplist: set[str] | No
     company_key = normalise(company or "")
     if company_key and (lowered == company_key or company_key in lowered):
         return False
+    company_words = {word for word in re.split(r"[^a-z0-9]+", company_key) if len(word) >= 4}
+    if lowered in company_words and lowered not in _known_terms(profile):
+        return False
     places = _geo_terms() if places is None else places
     if fold(lowered) in places:
         return False

@@ -1,0 +1,2292 @@
+{
+ "port": 8833,
+ "data": "C:\\Users\\adars\\AppData\\Local\\Temp\\ja-inv-4xacgr_n\\data",
+ "steps": [
+  {
+   "step": "scan",
+   "states": [
+    "running:43/50",
+    "running:48/50",
+    "done:50/50"
+   ],
+   "calls": [
+    {
+     "url": "/api/search/profile",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/queue",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/tracker",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/jobs",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/metrics",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/state",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search/start",
+     "method": "POST",
+     "status": 200
+    },
+    {
+     "url": "/api/queue",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/tracker",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/metrics",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/state",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/jobs",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    }
+   ],
+   "status": "Scanning approved boards (50/50)",
+   "banner": ""
+  },
+  {
+   "step": "skip",
+   "calls": [
+    {
+     "url": "/api/queue",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/tracker",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/jobs",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/metrics",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/state",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/live",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/search",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/candidates/generalmotors%7Cjr-202619934/skip",
+     "method": "POST",
+     "status": 200
+    },
+    {
+     "url": "/api/queue",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/tracker",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/jobs",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/metrics",
+     "method": "GET",
+     "status": 200
+    },
+    {
+     "url": "/api/state",
+     "method": "GET",
+     "status": 200
+    }
+   ]
+  }
+ ],
+ "elements": {
+  "initial": {
+   "sidebar": [
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "active",
+     "text": "Search jobs",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "",
+     "text": "Jobs",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "",
+     "text": "Dashboard",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "modeButton",
+     "cls": "btn",
+     "text": "Start",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "refresh",
+     "cls": "btn",
+     "text": "Refresh",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    }
+   ],
+   "search": [
+    {
+     "tag": "button",
+     "id": "scanNow",
+     "cls": "btn primary",
+     "text": "Scan now",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "scanAdvanced",
+     "cls": "",
+     "text": "Advanced: narrow results by theme",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "tailoringStart",
+     "cls": "btn primary",
+     "text": "Proceed with tailoring (0)",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "nearMissSection",
+     "cls": "",
+     "text": "Just below threshold (0)",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "",
+     "cls": "",
+     "text": "Scan details\n      No scan has run yet.",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    }
+   ],
+   "jobs": [
+    {
+     "tag": "button",
+     "id": "applySelected",
+     "cls": "btn primary",
+     "text": "Agent apply (0)",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "manualSelected",
+     "cls": "btn",
+     "text": "Mark applied manually (0)",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "applyStop",
+     "cls": "btn",
+     "text": "Stop after current job",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "jobsDetails",
+     "cls": "",
+     "text": "How the two buttons work\n      \n        Agent apply opens on",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    }
+   ],
+   "dashboard": [],
+   "mode": "Start",
+   "scanStatus": "No scan has run yet.",
+   "banner": "",
+   "jobsCount": "0",
+   "candidateCount": "0"
+  },
+  "after_scan": {
+   "sidebar": [
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "active",
+     "text": "Search jobs",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "",
+     "text": "Jobs",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "",
+     "text": "Dashboard",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "modeButton",
+     "cls": "btn",
+     "text": "Stop",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "refresh",
+     "cls": "btn",
+     "text": "Refresh",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    }
+   ],
+   "search": [
+    {
+     "tag": "button",
+     "id": "scanNow",
+     "cls": "btn primary",
+     "text": "Scan now",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "scanAdvanced",
+     "cls": "",
+     "text": "Advanced: narrow results by theme\n       ADAS/AV validation ",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Retry failed boards",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "tailoringStart",
+     "cls": "btn primary",
+     "text": "Proceed with tailoring (4)",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "btn small official-link posting-action",
+     "text": "Official posting",
+     "href": "https://search-careers.gm.com/en/jobs/jr-202619934/senior-software-engineering-autonomy-build-integration/",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small skip-action",
+     "text": "Skip",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "btn small official-link posting-action",
+     "text": "Official posting",
+     "href": "https://careers.stellantis.com/job/24293881/autodrive-functional-integration-engineer-auburn-hills-mi/",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small skip-action",
+     "text": "Skip",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "btn small official-link posting-action",
+     "text": "Official posting",
+     "href": "https://careers.withwaymo.com/jobs?gh_jid=8415403",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small skip-action",
+     "text": "Skip",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "btn small official-link posting-action",
+     "text": "Official posting",
+     "href": "https://jobs.paccar.com/job/Mount-Vernon-Electrical-Validation-Engineer-WA-98273-9671/1448211133/",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small skip-action",
+     "text": "Skip",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "nearMissSection",
+     "cls": "",
+     "text": "Just below threshold (0)",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "",
+     "cls": "",
+     "text": "Scan details\n      28/50 approved boards scanned \u00b7 15 withou",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Promote",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Promote",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Promote",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Promote",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    }
+   ],
+   "jobs": [
+    {
+     "tag": "button",
+     "id": "applySelected",
+     "cls": "btn primary",
+     "text": "Agent apply (2)",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "manualSelected",
+     "cls": "btn",
+     "text": "Mark applied manually (2)",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "applyStop",
+     "cls": "btn",
+     "text": "Stop after current job",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Resume",
+     "href": "/api/file/ACME_1/Test_Candidate_Resume.pdf",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Cover letter",
+     "href": "/api/file/ACME_1/Test_Candidate_CoverLetter.pdf",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Job.md",
+     "href": "/api/file/ACME_1/Job.md",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Official posting",
+     "href": "https://careers.example.com/jobs/ACME_1",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Resume",
+     "href": "/api/file/ACME_2/Test_Candidate_Resume.pdf",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Cover letter",
+     "href": "/api/file/ACME_2/Test_Candidate_CoverLetter.pdf",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Job.md",
+     "href": "/api/file/ACME_2/Job.md",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Official posting",
+     "href": "https://careers.example.com/jobs/ACME_2",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "jobsDetails",
+     "cls": "",
+     "text": "How the two buttons work\n      \n        Agent apply opens on",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    }
+   ],
+   "dashboard": [
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "https://job-boards.greenhouse.io/torcrobotics/jobs/8945038002",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "https://job-boards.greenhouse.io/scoutmotors/jobs/5301121007",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": false,
+     "disabled": false
+    }
+   ],
+   "mode": "Stop",
+   "scanStatus": "Last scan 12/12/2026, 8:55:11 PM \u00b7 4 candidates",
+   "banner": "15 boards have no adapter (cannot be scanned)7 boards failed to fetch Retry failed boards",
+   "jobsCount": "2 shown",
+   "candidateCount": "4"
+  },
+  "jobs": {
+   "sidebar": [
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "",
+     "text": "Search jobs",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "active",
+     "text": "Jobs",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "",
+     "text": "Dashboard",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "modeButton",
+     "cls": "btn",
+     "text": "Stop",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "refresh",
+     "cls": "btn",
+     "text": "Refresh",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    }
+   ],
+   "search": [
+    {
+     "tag": "button",
+     "id": "scanNow",
+     "cls": "btn primary",
+     "text": "Scan now",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "scanAdvanced",
+     "cls": "",
+     "text": "Advanced: narrow results by theme\n       ADAS/AV validation ",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Retry failed boards",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "tailoringStart",
+     "cls": "btn primary",
+     "text": "Proceed with tailoring (4)",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "btn small official-link posting-action",
+     "text": "Official posting",
+     "href": "https://search-careers.gm.com/en/jobs/jr-202619934/senior-software-engineering-autonomy-build-integration/",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small skip-action",
+     "text": "Skip",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "btn small official-link posting-action",
+     "text": "Official posting",
+     "href": "https://careers.stellantis.com/job/24293881/autodrive-functional-integration-engineer-auburn-hills-mi/",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small skip-action",
+     "text": "Skip",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "btn small official-link posting-action",
+     "text": "Official posting",
+     "href": "https://careers.withwaymo.com/jobs?gh_jid=8415403",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small skip-action",
+     "text": "Skip",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "btn small official-link posting-action",
+     "text": "Official posting",
+     "href": "https://jobs.paccar.com/job/Mount-Vernon-Electrical-Validation-Engineer-WA-98273-9671/1448211133/",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small skip-action",
+     "text": "Skip",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "nearMissSection",
+     "cls": "",
+     "text": "Just below threshold (0)",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "",
+     "cls": "",
+     "text": "Scan details\n      28/50 approved boards scanned \u00b7 15 withou",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Promote",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Promote",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Promote",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Promote",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    }
+   ],
+   "jobs": [
+    {
+     "tag": "button",
+     "id": "applySelected",
+     "cls": "btn primary",
+     "text": "Agent apply (2)",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "manualSelected",
+     "cls": "btn",
+     "text": "Mark applied manually (2)",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "applyStop",
+     "cls": "btn",
+     "text": "Stop after current job",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Resume",
+     "href": "/api/file/ACME_1/Test_Candidate_Resume.pdf",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Cover letter",
+     "href": "/api/file/ACME_1/Test_Candidate_CoverLetter.pdf",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Job.md",
+     "href": "/api/file/ACME_1/Job.md",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Official posting",
+     "href": "https://careers.example.com/jobs/ACME_1",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Resume",
+     "href": "/api/file/ACME_2/Test_Candidate_Resume.pdf",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Cover letter",
+     "href": "/api/file/ACME_2/Test_Candidate_CoverLetter.pdf",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Job.md",
+     "href": "/api/file/ACME_2/Job.md",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Official posting",
+     "href": "https://careers.example.com/jobs/ACME_2",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "jobsDetails",
+     "cls": "",
+     "text": "How the two buttons work\n      \n        Agent apply opens on",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    }
+   ],
+   "dashboard": [
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "https://job-boards.greenhouse.io/torcrobotics/jobs/8945038002",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "https://job-boards.greenhouse.io/scoutmotors/jobs/5301121007",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": false,
+     "disabled": false
+    }
+   ],
+   "mode": "Stop",
+   "scanStatus": "Last scan 12/12/2026, 8:55:11 PM \u00b7 4 candidates",
+   "banner": "15 boards have no adapter (cannot be scanned)7 boards failed to fetch Retry failed boards",
+   "jobsCount": "2 shown",
+   "candidateCount": "4"
+  },
+  "dashboard": {
+   "sidebar": [
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "",
+     "text": "Search jobs",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "",
+     "text": "Jobs",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "active",
+     "text": "Dashboard",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "modeButton",
+     "cls": "btn",
+     "text": "Stop",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "refresh",
+     "cls": "btn",
+     "text": "Refresh",
+     "href": "",
+     "visible": true,
+     "disabled": false
+    }
+   ],
+   "search": [
+    {
+     "tag": "button",
+     "id": "scanNow",
+     "cls": "btn primary",
+     "text": "Scan now",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "scanAdvanced",
+     "cls": "",
+     "text": "Advanced: narrow results by theme\n       ADAS/AV validation ",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Retry failed boards",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "tailoringStart",
+     "cls": "btn primary",
+     "text": "Proceed with tailoring (3)",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "btn small official-link posting-action",
+     "text": "Official posting",
+     "href": "https://careers.stellantis.com/job/24293881/autodrive-functional-integration-engineer-auburn-hills-mi/",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small skip-action",
+     "text": "Skip",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "btn small official-link posting-action",
+     "text": "Official posting",
+     "href": "https://careers.withwaymo.com/jobs?gh_jid=8415403",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small skip-action",
+     "text": "Skip",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "btn small official-link posting-action",
+     "text": "Official posting",
+     "href": "https://jobs.paccar.com/job/Mount-Vernon-Electrical-Validation-Engineer-WA-98273-9671/1448211133/",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small skip-action",
+     "text": "Skip",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "nearMissSection",
+     "cls": "",
+     "text": "Just below threshold (0)",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "",
+     "cls": "",
+     "text": "Scan details\n      28/50 approved boards scanned \u00b7 15 withou",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Promote",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Promote",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Promote",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "",
+     "cls": "btn small",
+     "text": "Promote",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    }
+   ],
+   "jobs": [
+    {
+     "tag": "button",
+     "id": "applySelected",
+     "cls": "btn primary",
+     "text": "Agent apply (2)",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "manualSelected",
+     "cls": "btn",
+     "text": "Mark applied manually (2)",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "id": "applyStop",
+     "cls": "btn",
+     "text": "Stop after current job",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Resume",
+     "href": "/api/file/ACME_1/Test_Candidate_Resume.pdf",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Cover letter",
+     "href": "/api/file/ACME_1/Test_Candidate_CoverLetter.pdf",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Job.md",
+     "href": "/api/file/ACME_1/Job.md",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Official posting",
+     "href": "https://careers.example.com/jobs/ACME_1",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "id": "",
+     "cls": "",
+     "text": "",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Resume",
+     "href": "/api/file/ACME_2/Test_Candidate_Resume.pdf",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Cover letter",
+     "href": "/api/file/ACME_2/Test_Candidate_CoverLetter.pdf",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Job.md",
+     "href": "/api/file/ACME_2/Job.md",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "",
+     "text": "Official posting",
+     "href": "https://careers.example.com/jobs/ACME_2",
+     "visible": false,
+     "disabled": false
+    },
+    {
+     "tag": "details",
+     "id": "jobsDetails",
+     "cls": "",
+     "text": "How the two buttons work\n      \n        Agent apply opens on",
+     "href": "",
+     "visible": false,
+     "disabled": false
+    }
+   ],
+   "dashboard": [
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "https://job-boards.greenhouse.io/torcrobotics/jobs/8945038002",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "https://job-boards.greenhouse.io/scoutmotors/jobs/5301121007",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": true,
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "id": "",
+     "cls": "applied-link",
+     "text": "Job link",
+     "href": "Applied - manual",
+     "visible": true,
+     "disabled": false
+    }
+   ],
+   "mode": "Stop",
+   "scanStatus": "Last scan 12/12/2026, 8:55:11 PM \u00b7 3 candidates",
+   "banner": "15 boards have no adapter (cannot be scanned)7 boards failed to fetch Retry failed boards",
+   "jobsCount": "2 shown",
+   "candidateCount": "3"
+  }
+ },
+ "flows": {
+  "file_links": [
+   [
+    "/api/file/ACME_1/Test_Candidate_Resume.pdf",
+    200,
+    "application/pdf"
+   ],
+   [
+    "/api/file/ACME_1/Test_Candidate_CoverLetter.pdf",
+    200,
+    "application/pdf"
+   ],
+   [
+    "/api/file/ACME_1/Job.md",
+    200,
+    "text/markdown; charset=utf-8"
+   ],
+   [
+    "/api/file/ACME_2/Test_Candidate_Resume.pdf",
+    200,
+    "application/pdf"
+   ],
+   [
+    "/api/file/ACME_2/Test_Candidate_CoverLetter.pdf",
+    200,
+    "application/pdf"
+   ],
+   [
+    "/api/file/ACME_2/Job.md",
+    200,
+    "text/markdown; charset=utf-8"
+   ]
+  ],
+  "metrics": {
+   "ok": true,
+   "prepared": 2,
+   "ready": 2,
+   "applied": 85,
+   "agent_applied": 2,
+   "manual_applied": 5,
+   "unattributed_applied": 78,
+   "active": 55,
+   "interviews": 2,
+   "offers": 0,
+   "skipped": 27,
+   "raw_total": 117,
+   "valid_records": 114,
+   "excluded_note_rows": 3
+  },
+  "label_before_start": "Stop",
+  "label_before_stop": "Start",
+  "after_start": {
+   "mode": "stopped",
+   "lock": "free"
+  },
+  "after_stop": {
+   "mode": "running",
+   "lock": "held:5944"
+  },
+  "session_calls": [
+   {
+    "url": "/api/queue",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/jobs",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/tracker",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/metrics",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/state",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/search",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/live",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/stop",
+    "method": "POST",
+    "status": 200
+   },
+   {
+    "url": "/api/queue",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/jobs",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/tracker",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/live",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/metrics",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/state",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/search",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/live",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/live",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/state",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/queue",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/tracker",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/jobs",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/metrics",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/state",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/live",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/search",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/start",
+    "method": "POST",
+    "status": 200
+   },
+   {
+    "url": "/api/queue",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/live",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/tracker",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/jobs",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/metrics",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/state",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/search",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/live",
+    "method": "GET",
+    "status": 200
+   },
+   {
+    "url": "/api/state",
+    "method": "GET",
+    "status": 200
+   }
+  ]
+ },
+ "console_errors": [],
+ "page_errors": []
+}
