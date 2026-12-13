@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -49,8 +50,11 @@ def scan_board(row: dict, profile: dict, config: dict, provider: jd_score.JdProv
     entry = {"key": key, "company": company, "status": "no_adapter", "adapter": None,
              "counts": {"found": 0}, "found": 0, "title_pass": 0, "fresh": 0,
              "candidates": [], "near_misses": [], "ambiguous": [], "rejected": [],
-             "rejection_counts": {}, "scored": [], "blocked": bool(row.get("blocked"))}
-    specs = fresh_scan.BOARDS.get(key, []) + fresh_scan.BOARD_FIXES.get(key, [])
+             "rejection_counts": {}, "scored": [], "blocked": bool(row.get("blocked")),
+             "category": str(row.get("category") or ""),
+             "ats": str((row.get("ats") or {}).get("type") if isinstance(row.get("ats"), dict)
+                        else row.get("ats") or "")}
+    specs = fresh_scan.company_specs(row)
     if not specs:
         entry["rejection_counts"]["no-adapter"] = 1
         return entry
@@ -68,6 +72,7 @@ def scan_board(row: dict, profile: dict, config: dict, provider: jd_score.JdProv
         return entry
 
     entry["status"] = "ok"
+    entry["ats"] = str(used["type"])
     entry["adapter"] = {"type": used["type"], "token": used.get("token"),
                         "host": used.get("host"), "base": used.get("base")}
     entry["found"] = len(jobs)
@@ -96,6 +101,7 @@ def scan_board(row: dict, profile: dict, config: dict, provider: jd_score.JdProv
 
         posting["key"] = discovery._job_key(key, str(posting.get("job_id") or ""),
                                             str(posting.get("url") or ""))
+        posting["category"] = str(row.get("category") or "")
         result = jd_score.evaluate(posting, profile, config, provider, skip_keys,
                                    first_seen=first_seen or {})
         if result["status"] == "near_miss":
@@ -138,8 +144,14 @@ def scan_all(focus: str = "", max_days: int = 7, baseline: bool = False,
     companies = fresh_scan.approved_companies()
     resume = set(resume_from or [])
     selected = [row for row in companies if not resume or row["key"] in resume] if resume else companies
+    cap = int(scan_cfg.get("max_companies_per_scan", 200) or 200)
+    capped = False
+    if len(selected) > cap:
+        selected = sorted(selected, key=lambda row: str(row.get("last_checked") or ""))[:cap]
+        capped = True
     pending = {row["key"] for row in selected}
     entries: dict[str, dict] = {}
+    started_at = {str(row["key"]): time.monotonic() for row in selected}
 
     with ThreadPoolExecutor(max_workers=fresh_scan.MAX_WORKERS) as pool:
         futures = {pool.submit(scan_board, row, profile, config, provider, skip_keys,
@@ -155,6 +167,8 @@ def scan_all(focus: str = "", max_days: int = 7, baseline: bool = False,
                          "rejected": [], "rejection_counts": {"scan-error": 1},
                          "scored": [], "blocked": False, "error": str(error)[:300]}
             entry["index"] = row.get("index", 999)
+            entry["duration_s"] = round(time.monotonic() - started_at.get(
+                str(entry.get("key")), time.monotonic()), 1)
             entries[entry["key"]] = entry
             pending.discard(entry["key"])
             if progress is not None:
@@ -162,6 +176,7 @@ def scan_all(focus: str = "", max_days: int = 7, baseline: bool = False,
 
     ordered = [entries[row["key"]] for row in companies if row["key"] in entries]
     summary = {
+        "capped": capped,
         "postings": sum(int(entry.get("found") or 0) for entry in ordered),
         "title_pass": sum(int(entry.get("title_pass") or 0) for entry in ordered),
         "fresh": sum(int(entry.get("fresh") or 0) for entry in ordered),

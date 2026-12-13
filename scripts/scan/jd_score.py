@@ -527,6 +527,14 @@ def evaluate(posting: dict, profile: dict, config: dict, provider: JdProvider,
 
     jd_status, jd_text = provider.get(posting)
     multi_location = False
+    category = str(posting.get("category") or "")
+    if category in {"semiconductor", "software_tools", "engineering_services"} \
+            and jd_status != "unavailable":
+        terms = [term for term in (scan_cfg.get("automotive_terms") or [])
+                 if term_pattern(fold(term)).search(fold(jd_text))]
+        if len(terms) < int(scan_cfg.get("automotive_min_terms", 2)):
+            return {"status": "rejected", "reason": "not automotive", "title": title,
+                    "company": company}
     if jd_status != "unavailable":
         jd_allowed, multi_location, jd_reason = jd_location_gate(jd_text)
         if not jd_allowed:

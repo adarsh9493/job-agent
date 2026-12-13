@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "generated_at": "2026-12-12",
+  "rule": "automotive-primary startups, verified against their public board API; sensors included",
+  "companies": [
+    {
+      "name": "Waabi",
+      "category": "av_adas",
+      "careers_url": "https://jobs.lever.co/waabi",
+      "ats": {"type": "lever", "slug": "waabi"},
+      "us_presence": true,
+      "source_note": "Verified lever board, 69 postings on 2026-12-12; Toronto/San Francisco autonomy."
+    },
+    {
+      "name": "Stack AV",
+      "category": "av_adas",
+      "careers_url": "https://job-boards.greenhouse.io/stackav",
+      "ats": {"type": "greenhouse", "slug": "stackav"},
+      "us_presence": true,
+      "source_note": "Verified greenhouse board, 12 postings; Pittsburgh autonomous trucking."
+    },
+    {
+      "name": "Outrider",
+      "category": "av_adas",
+      "careers_url": "https://job-boards.greenhouse.io/outrider",
+      "ats": {"type": "greenhouse", "slug": "outrider"},
+      "us_presence": true,
+      "source_note": "Verified greenhouse board, 16 postings; yard automation."
+    },
+    {
+      "name": "Bot Auto",
+      "category": "av_adas",
+      "careers_url": "https://job-boards.greenhouse.io/botauto",
+      "ats": {"type": "greenhouse", "slug": "botauto"},
+      "us_presence": true,
+      "source_note": "Verified greenhouse board, 19 postings; Houston autonomous trucking."
+    },
+    {
+      "name": "Avride",
+      "category": "av_adas",
+      "careers_url": "https://job-boards.greenhouse.io/avride",
+      "ats": {"type": "greenhouse", "slug": "avride"},
+      "us_presence": true,
+      "source_note": "Verified greenhouse board, 55 postings; Austin delivery robots and robotaxi."
+    },
+    {
+      "name": "Glydways",
+      "category": "av_adas",
+      "careers_url": "https://job-boards.greenhouse.io/glydways",
+      "ats": {"type": "greenhouse", "slug": "glydways"},
+      "us_presence": true,
+      "source_note": "Verified greenhouse board, 10 postings; on-demand transit pods."
+    },
+    {
+      "name": "Wayve",
+      "category": "av_adas",
+      "careers_url": "https://jobs.ashbyhq.com/wayve",
+      "ats": {"type": "ashby", "slug": "wayve"},
+      "us_presence": true,
+      "source_note": "Verified ashby board, 143 postings; end-to-end driving AI, London and US."
+    },
+    {
+      "name": "Aeva",
+      "category": "tier1",
+      "careers_url": "https://jobs.lever.co/aeva",
+      "ats": {"type": "lever", "slug": "aeva"},
+      "us_presence": true,
+      "source_note": "Verified lever board, 47 postings; FMCW lidar for automotive."
+    },
+    {
+      "name": "Ouster",
+      "category": "tier1",
+      "careers_url": "https://jobs.ashbyhq.com/ouster",
+      "ats": {"type": "ashby", "slug": "ouster"},
+      "us_presence": true,
+      "source_note": "Verified ashby board, 27 postings; digital lidar, automotive and robotics."
+    }
+  ]
+}

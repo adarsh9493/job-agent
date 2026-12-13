@@ -195,7 +195,10 @@ def main(argv: list[str] | None = None) -> int:
         emit(build())
         return 0
     if args.command == "list":
-        emit([{"index": c["index"], "name": c["name"], "key": c["key"]}
+        emit([{"index": c["index"], "name": c["name"], "key": c["key"],
+           "category": c.get("category") or c.get("sector", ""),
+           "careers_url": c.get("careers_url", ""), "ats": c.get("ats", ""),
+           "status": c.get("status", ""), "last_checked": c.get("last_checked", "")}
               for c in load()["companies"]])
         return 0
     if args.command == "stale":

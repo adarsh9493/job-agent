@@ -475,6 +475,10 @@ def _run_full_scan(run_id: str, focus: str, baseline: bool, resume_from: list[st
         candidates.extend(merge(record.get("candidates")))
         held.extend(merge(record.get("held")))
         near_misses.extend(entry.get("near_misses") or [])
+        for row in record.get("funnel") or []:
+            row["category"] = entry.get("category", "")
+            row["ats"] = (entry.get("adapter") or {}).get("type") or entry.get("ats", "")
+            row["duration_s"] = entry.get("duration_s")
         funnel.extend(record.get("funnel") or [])
         for reason, count in (entry.get("rejection_counts") or {}).items():
             rejection_totals[str(reason)] = rejection_totals.get(str(reason), 0) + int(count or 0)

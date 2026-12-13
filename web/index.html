@@ -633,7 +633,7 @@ function renderScanDetails(search){
     + `${display(coverage.no_adapter, 0)} without adapter · ${display(coverage.unreachable, 0)} unreachable`));
   const table = el("table");
   const head = el("tr");
-  ["Company","Found","Title","JD pass","Rejections"].forEach(label => {
+  ["Company","Category","ATS","Found","Title","JD pass","Secs","Rejections"].forEach(label => {
     head.appendChild(el("th", "", label));
   });
   table.appendChild(head);
@@ -643,14 +643,14 @@ function renderScanDetails(search){
     totals.found += Number(row.found || 0) || 0;
     totals.title += Number(row.title || 0) || 0;
     totals.jd_pass += Number(row.jd_pass || 0) || 0;
-    [row.company, row.found, row.title, row.jd_pass,
+    [row.company, row.category, row.ats, row.found, row.title, row.jd_pass, row.duration_s,
       Object.entries(row.rejections || {}).map(([key,value]) => `${key}:${value}`).join(", ") || "-"
-    ].forEach(value => tr.appendChild(el("td", "", display(value, "0"))));
+    ].forEach(value => tr.appendChild(el("td", "", display(value, ""))));
     table.appendChild(tr);
   });
   if((search.funnel || []).length){
     const tr = el("tr");
-    ["Totals", totals.found, totals.title, totals.jd_pass, ""]
+    ["Totals", "", "", totals.found, totals.title, totals.jd_pass, "", ""]
       .forEach(value => tr.appendChild(el("td", "", display(value, "0"))));
     table.appendChild(tr);
   }

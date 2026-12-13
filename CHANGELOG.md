@@ -2,6 +2,14 @@
 
 All notable changes to this project. Maintenance sessions follow the phase plan in the maintenance brief; every phase records its test state here.
 
+## [Unreleased] - Coverage fix: tiers, locations, startup seed (2026-12-12)
+
+- **Tiers:** alignment-on-target 60, Strong 55/overlap 50, Stretch 40, Adjacent 40, near_miss 30; provisional capped at Adjacent; near misses shown read-only and kept out of tailoring.
+- **Locations and dates:** blank/Remote kept and flagged, listing and JD location gates with config/geo.json, first-seen date fallback, new 
+on-US (listing) / 
+on-US (JD) reasons.
+- **Startup seed:** config/companies.seed.automotive.json with 9 verified automotive startups, idempotent import_companies.py with exclusions and backup, automotive gate for supplier categories, 200-company scan cap, per-company seconds and Category/ATS columns.
+
 ## [Unreleased] - Scan fix: profile-driven discovery, one apply path (2026-12-12)
 
 - **Scan from the resume:** `scripts/profile/build_career_profile.py` extracts the master resume into `data/profile/career-profile.json`; scanning scores postings against it and the JD, not a keyword dropdown.

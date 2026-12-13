@@ -189,7 +189,23 @@
   "scan": {
     "max_age_days": 7,
     "jd_fetch_cap": 60,
-    "min_jd_chars": 400
+    "min_jd_chars": 400,
+    "automotive_terms": [
+      "vehicle",
+      "automotive",
+      "ADAS",
+      "autonomous",
+      "ECU",
+      "infotainment",
+      "driver assistance",
+      "in-vehicle",
+      "AUTOSAR",
+      "CAN bus",
+      "HIL",
+      "ISO 26262"
+    ],
+    "automotive_min_terms": 2,
+    "max_companies_per_scan": 200
   },
   "scoring": {
     "alignment_saturation": 12,

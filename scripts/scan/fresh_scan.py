@@ -562,6 +562,35 @@ def in_scope(title: str, focus: str = DEFAULT_FOCUS) -> str | None:
     return reason
 
 
+def spec_from_ats(ats) -> dict | None:
+    """Build the scanner spec from the company entry; no company-specific code."""
+    if not isinstance(ats, dict):
+        return None
+    kind = str(ats.get("type") or "")
+    if kind in {"greenhouse", "lever", "ashby", "smartrecruiters"}:
+        slug = str(ats.get("slug") or ats.get("tenant") or "")
+        return {"type": kind, "token": slug} if slug else None
+    if kind == "workday":
+        tenant = str(ats.get("tenant") or "")
+        host = str(ats.get("host") or (f"{tenant}.wd1.myworkdayjobs.com" if tenant else ""))
+        if not host:
+            return None
+        return {"type": "workday", "host": host, "tenant": tenant,
+                "site": str(ats.get("site") or "External")}
+    return None
+
+
+def company_specs(company: dict) -> list[dict]:
+    """Entry ats wins; the legacy board tables remain the fallback."""
+    key = str(company.get("key") or "")
+    ats = company.get("ats")
+    if isinstance(ats, dict) and ats.get("type"):
+        spec = spec_from_ats(ats)
+        if spec:
+            return [spec]
+    return BOARDS.get(key, []) + BOARD_FIXES.get(key, [])
+
+
 def approved_companies() -> list[dict]:
     """Approved companies through the data-owned slice helper, minus config exclusions."""
     helper = ROOT / "scripts" / "runtime" / "companies.py"

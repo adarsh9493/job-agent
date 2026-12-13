@@ -23,6 +23,8 @@ Career profile: `python scripts/profile/build_career_profile.py` (reads `data/ma
 
 Calibration: `python scripts/scan/calibrate.py` (read-only counts from skip and tailoring decisions).
 
+Company seed: `python scripts/profile/import_companies.py` (merges `config/companies.seed.automotive.json`, idempotent, backs up `data/profile/companies.json`).
+
 ## Architecture diagram
 
 This README is the single architecture overview: GitHub renders the Mermaid flowchart below, and the raw Mermaid source stays readable in any text editor. `AGENTS.md` remains the binding contract.
