@@ -18,7 +18,8 @@ industry"*. Industry is checked before domain and before title.
   autonomy (mining haulage → Pronto was dropped for exactly this; quarry, agriculture,
   construction), warehouse/yard robotics, humanoid robotics (Agility, Figure, Apptronik, Boston
   Dynamics, Outrider), drones, maritime, rail, aerospace.
-- Record every verdict **+ evidence** in `data/profile/companies.md` → *Industry classification*;
+- Record every verdict **+ evidence** in `my_profile/career/preferences/companies.md` → *Industry
+  classification*;
   `python scripts/runtime/companies.py show "<name>"` returns the cached verdict and flags a stale
   one (older than 180 days) for re-check.
 
@@ -48,7 +49,7 @@ cleaning systems, generic HW test).
 On ambiguity: if the JD's validation target is ambiguous, judge by whether ADAS/AD content
 (sensors, perception, planning, ADAS HIL/SIL rigs, driving validations) is the primary focus. A
 generic software QA role that could apply to anything is OUT. Re-grade folders in
-`data/applications/current/` against this rule at start and drop the ones outside it.
+`my_profile/applications/history/current/` against this rule at start and drop the ones outside it.
 
 ## 4. Freshness and round-robin sweep
 

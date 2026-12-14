@@ -1,24 +1,28 @@
 """Render and verify every job folder that has a `tailoring.json`.
 
-    python scripts/tailoring/build_all.py                  # every job in data/applications/current
-    python scripts/tailoring/build_all.py <job key> ...    # specific jobs (current or history)
+    python scripts/tailoring/build_all.py                  # every job in applications/history/current
+    python scripts/tailoring/build_all.py <job key> ...    # specific jobs (current or archive)
 
 Each job's configuration is read from `<job folder>/tailoring.json`; the shared master-derived
-content comes from `data/profile/tailoring-base.json`. Nothing is invented: `gen.py` renders only
-the content in those two files.
+content comes from `my_profile/career/resume/tailoring-base.json`. Nothing is invented: `gen.py`
+renders only the content in those two files.
 """
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+RUNTIME_DIR = os.path.join(os.path.dirname(HERE), "runtime")
+for entry in (HERE, RUNTIME_DIR):
+    if entry not in sys.path:
+        sys.path.insert(0, entry)
 import gen  # noqa: E402  (sibling module)
 from file_ops import publish_file  # noqa: E402
+from profile_paths import generated_cover_letters, generated_resumes  # noqa: E402
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-APPS = PROJECT_ROOT / "data" / "applications" / "current"
+APPS = gen.CURRENT_APPS_DIR
 
 RENDER = os.path.join(HERE, "render_pdf.py")
 VERIFY = os.path.join(HERE, "verify_pdf.py")
@@ -84,6 +88,12 @@ for cfg in configs:
             sys.exit(result.returncode)
         publish_file(temp_rpdf, rpdf)
         publish_file(temp_cpdf, cpdf)
+        generated_rpdf = generated_resumes() / cfg["folder"] / rpdf.name
+        generated_cpdf = generated_cover_letters() / cfg["folder"] / cpdf.name
+        generated_rpdf.parent.mkdir(parents=True, exist_ok=True)
+        generated_cpdf.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(rpdf, generated_rpdf)
+        shutil.copyfile(cpdf, generated_cpdf)
         print("-" * 80)
     finally:
         rh.unlink(missing_ok=True)

@@ -11,7 +11,7 @@ machine.
 ## Start
 
 1. Run `python scripts/runtime/boot.py` and read the briefing. If `lock` is `held:*`, another run
-   is active - stop and report it. If `data/state/state.json` is missing, run
+   is active - stop and report it. If `my_profile/runtime/state.json` is missing, run
    `python scripts/runtime/checkpoint.py init`; otherwise run
    `python scripts/runtime/migrate_state.py --apply` (idempotent; creates a sibling backup), then
    `python scripts/runtime/checkpoint.py validate`; do not proceed with malformed state.
@@ -45,7 +45,7 @@ archive confirmed folders; update the tracker summary and session counters. Then
 `python scripts/runtime/checkpoint.py set-mode stopped` followed by
 `python scripts/runtime/checkpoint.py validate --expected-mode stopped`. The helper atomically
 updates `mode`, `last_stop_at`, and `last_updated`, releases the run lock, and appends a mode event
-to `data/state/events.jsonl` (recent history: `python scripts/runtime/events.py tail --limit 5`).
+to `my_profile/runtime/events.jsonl` (recent history: `python scripts/runtime/events.py tail --limit 5`).
 Confirm the cursor and queue in its output. Do
 not begin another application after stop is requested. Close the remaining browser page when the
 available controls support it; otherwise leave only the reused page and report that it could not be

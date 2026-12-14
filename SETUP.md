@@ -69,19 +69,56 @@ pins globally.
 
 ## Add your own personal data
 
-`my_profile/` is the intended profile root and is gitignored. The profile-root migration is not
-implemented yet, so today's scripts read the legacy `data/` directory; both paths are ignored and a
-fresh clone contains neither. Do not copy another person's profile or credentials. Add your own:
+The profile root is `my_profile/` at the repository root, and it is gitignored by one parent rule
+(`my_profile/`). One profile per clone: all personal data, generated documents, runtime state, and
+secrets live under that folder. Do not copy another person's profile or credentials, and never commit
+anything from it. Set `JOB_AGENT_PROFILE_DIR` only when you deliberately want the scripts to use a
+different root (for example a temporary test profile); the repository copy is still the default and
+nothing is copied back into the clone.
 
-- `data/master/` — master resume and, if available, master cover letter. Onboarding asks for these;
-  the resume is required to proceed.
-- Profile details — work authorization/sponsorship, locations, salary floor, legal name, contact,
-  education, experience, and approved target companies. The `start` onboarding flow stores them in
-  `data/profile/` and asks you to confirm the summary/company list.
-- `data/tracker/applications.xlsx` — created safely on first start by
-  `python scripts/runtime/tracker.py init`; it will not overwrite an existing workbook.
-- `data/vault/` — optional portal credentials and browser profiles. The credential helper always
-  masks reads; if the harness cannot enter a password without exposing it, enter it manually.
+```
+my_profile/
+  profile.json        legal name, contact, work authorization, education, preferences
+  career/
+    resume/           master resume, master cover letter, tailoring-base.json
+    answers/          answers-bank.json
+    preferences/      companies.md, companies.json, legal-blockers.json, prior-applications.md
+  applications/
+    history/current/  in-progress job folders
+    history/archive/  confirmed application folders
+    tracker/          applications.xlsx
+  generated/
+    resumes/          generated resume PDF copies
+    cover-letters/    generated cover-letter PDF copies
+  runtime/            state.json, hot.json, queue.md, events.jsonl, run.lock
+  secrets/            optional portal credentials (credentials.txt)
+```
+
+A fresh clone has no `my_profile/`; scripts resolve paths without creating directories and create
+only what a write needs. Safe ways to initialize a blank profile:
+
+- Drop your master resume (required) and master cover letter into `my_profile/career/resume/`.
+- Let the first `start` onboarding collect profile and eligibility details; it writes
+  `my_profile/profile.json` and `my_profile/career/answers/answers-bank.json`.
+- Create the tracker safely with `python scripts/runtime/tracker.py init`; it creates the exact
+  schema and never overwrites an existing workbook.
+- Initialize session state with `python scripts/runtime/checkpoint.py init` (also done by the
+  first `start`).
+
+The answer bank keeps the existing `{"version": 1, "updated_at": ..., "answers": {question: answer}}`
+schema. The agent looks up answers with `python scripts/runtime/answers.py find "<question>"` (top
+three matches) and saves each newly learned non-legal answer immediately with
+`answers.py add "<question>" "<answer>"`; legal/eligibility unknowns still pause and go to
+`my_profile/career/preferences/legal-blockers.json`. When the bank does not exist yet, `find` and
+`count` return setup guidance instead of inventing answers. Portal credentials, if used, stay in
+`my_profile/secrets/`; the credential helper always masks reads, and if the harness cannot enter a
+password without exposing it, enter it manually.
+
+Reusable templates (`templates/resume.html`, `templates/cover-letter.html`), prompts (`agent/`),
+skills, and scripts are public repository assets and stay outside `my_profile/`; never put user
+facts in them. The legacy `data/` directory is not an active profile: scripts never read it as a
+fallback, and nothing is migrated automatically. Leave it untouched and move any files you still
+need into `my_profile/` yourself.
 
 The first `start` initializes missing session state and performs onboarding when needed. Job files,
 tracker, profile, credentials, and run state remain local and gitignored. Say `stop` to checkpoint;

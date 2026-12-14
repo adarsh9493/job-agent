@@ -45,7 +45,7 @@ def run() -> dict:
     fresh = [p for p in in_scope if p["url"] not in already]
     steps["dedupe"] = len(fresh)
 
-    # Pre-submit gate inputs, taken from fixtures instead of data/.
+    # Pre-submit gate inputs, taken from fixtures instead of a real profile.
     gate = {
         "mode_running": True,
         "review_passes": [True, True],

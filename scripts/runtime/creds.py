@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Read-only-by-default access to the credential vault (`data/vault/credentials.txt`).
+"""Read-only-by-default access to the credential vault (`my_profile/secrets/credentials.txt`).
 
     python scripts/runtime/creds.py list
     python scripts/runtime/creds.py get --domain generalmotors
@@ -20,9 +20,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from _common import DATA, emit, norm
-
-VAULT = DATA / "vault" / "credentials.txt"
+from _common import VAULT_PATH as VAULT, emit, norm
 
 
 def _parse(text: str):

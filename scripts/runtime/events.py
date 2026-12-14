@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Append-only session event log (`data/state/events.jsonl`).
+"""Append-only session event log (`my_profile/runtime/events.jsonl`).
 
     python scripts/runtime/events.py append applied --key lucid:4009378007 \
         --data '{"company":"Lucid Motors","title":"ADAS Validation Engineer"}'

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Turn the approved-company markdown into a queryable JSON index, and show one company.
 
-    python scripts/runtime/companies.py build          # refresh data/profile/companies.json
+    python scripts/runtime/companies.py build          # refresh career/preferences/companies.json
     python scripts/runtime/companies.py show "Waymo"
     python scripts/runtime/companies.py list
     python scripts/runtime/companies.py stale          # classifications needing a re-check

@@ -12,9 +12,9 @@ from datetime import datetime
 from pathlib import Path
 
 import events
+from profile_paths import state_path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_STATE = REPO_ROOT / "data" / "state" / "state.json"
+DEFAULT_STATE = state_path()
 LOCK_MAX_AGE_HOURS = 12
 SCHEMA_VERSION = 1
 SESSION_COUNTERS = (
@@ -390,7 +390,7 @@ def main(argv=None):
         "--state",
         type=Path,
         default=DEFAULT_STATE,
-        help="checkpoint JSON path (default: data/state/state.json)",
+        help="checkpoint JSON path (default: my_profile/runtime/state.json)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     validate_command = commands.add_parser("validate", help="validate checkpoint structure")

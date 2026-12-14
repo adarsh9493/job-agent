@@ -14,8 +14,12 @@ except ImportError:
     from PyPDF2 import PdfReader
     from PyPDF2.errors import PdfReadError
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PROFILE_PATH = PROJECT_ROOT / "data" / "profile" / "profile.json"
+RUNTIME_DIR = Path(__file__).resolve().parents[1] / "runtime"
+if str(RUNTIME_DIR) not in sys.path:
+    sys.path.insert(0, str(RUNTIME_DIR))
+from profile_paths import profile_json  # noqa: E402
+
+PROFILE_PATH = profile_json()
 
 
 def verify_text(text: str, expected_name: str, min_chars: int) -> tuple[bool, list[str]]:
@@ -31,6 +35,11 @@ def verify_text(text: str, expected_name: str, min_chars: int) -> tuple[bool, li
 
 
 def expected_name() -> str:
+    if not PROFILE_PATH.is_file():
+        raise ValueError(
+            f"Profile not found at {PROFILE_PATH}; run onboarding (see "
+            "agent/skills/onboarding/SKILL.md) to create my_profile/."
+        )
     with PROFILE_PATH.open(encoding="utf-8-sig") as profile_file:
         profile = json.load(profile_file)
     identity = profile.get("identity", {}) if isinstance(profile, dict) else {}

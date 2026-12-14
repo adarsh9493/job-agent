@@ -23,7 +23,7 @@ Deterministic work. A script does the real work; the model only calls it and rea
 ## Heavy tier - stronger model
 
 Judgement that cannot be reduced to a script. Never guess: if the answer is not in
-`data/profile/`, log it and skip.
+`my_profile/career/`, log it and skip.
 
 | Work | Why heavy |
 |---|---|

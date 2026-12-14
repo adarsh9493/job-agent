@@ -10,24 +10,44 @@ application history: a clone starts empty and each user onboards their own copy.
 
 ## Privacy
 
-Personal data belongs under `my_profile/`, which is gitignored:
+Personal data belongs under `my_profile/`, which is gitignored by one parent rule:
 
 ```
 my_profile/
-  profile/       profile.json, answers-bank.json, companies.md, legal-blockers.json
-  master/        master resume and master cover letter
-  vault/         optional portal credentials
-  state/         session state, queue, event log, run lock
-  tracker/       applications.xlsx
-  applications/  current/ and history/ job folders
+  profile.json        legal name, contact, work authorization, preferences
+  career/
+    resume/           master resume, master cover letter, tailoring base
+    answers/          answers-bank.json
+    preferences/      companies.md, companies.json, legal-blockers.json, prior applications
+  applications/
+    history/current/  in-progress job folders
+    history/archive/  confirmed application folders
+    tracker/          applications.xlsx
+  generated/
+    resumes/          generated resume PDF copies
+    cover-letters/    generated cover-letter PDF copies
+  runtime/            state, hot slice, queue, event log, run lock
+  secrets/            optional portal credentials
 ```
 
-The profile-root migration to `my_profile/` is not implemented yet; until it lands the scripts read
-the legacy `data/` directory. Both paths are gitignored and must never be committed.
+One profile per clone. The default root is `my_profile/`; set `JOB_AGENT_PROFILE_DIR` to another
+folder to use a different root. Path resolution creates no directories; a script creates one only
+when it writes. The legacy `data/` tree is not read as a fallback and is not migrated automatically:
+leave it untouched or move your own files manually. Both paths are gitignored and must never be
+committed.
 
-Never commit `.env*` files, credentials, private keys, vault files, or generated documents. Policy
-text in `agent/` and `AGENTS.md` stays user-agnostic: profile facts belong in `my_profile/`, not in
-instructions.
+Why one parent rule: every profile file, generated document, runtime file, and secret is private, so
+ignoring the whole directory protects new nested files without per-folder rules. Reusable templates
+(`templates/`) and policy text (`AGENTS.md`, `agent/`) live outside the profile because they are
+public and user-agnostic; profile facts belong in `my_profile/`, not in instructions. Never commit
+`.env*` files, credentials, private keys, vault files, or generated documents.
+
+The answer bank keeps its existing schema at `my_profile/career/answers/answers-bank.json`. Query it
+with `python scripts/runtime/answers.py find "<question>"` and record new answers with
+`answers.py add "<question>" "<answer>"`; a missing bank returns setup guidance rather than invented
+answers. To initialize a blank profile, add your master resume to `my_profile/career/resume/`, run
+the first `start` onboarding, and create state/tracker with `checkpoint.py init` and `tracker.py
+init` (all non-destructive).
 
 ## Operating constraints
 
@@ -67,16 +87,15 @@ pinned packages.
 
 ## What you provide (one time)
 
-Paths below are the legacy `data/` layout used by today's scripts; the target is the same structure
-under `my_profile/`.
-
-- Your master resume and master cover letter → `data/master/`
+- Your master resume and master cover letter → `my_profile/career/resume/`
 - A user-configured mail server in OpenCode's own MCP config for narrowly scoped portal OTPs and
   application responses. Never commit mail credentials.
-- Portal credentials, if needed, stay under `data/vault/`; reads are always masked. If a password
-  cannot be entered safely through OpenCode, enter it manually.
-- Work authorization, locations, salary, and target-company preferences during first-run onboarding.
-- The tracker workbook is created on first start and stays local under `data/tracker/`.
+- Portal credentials, if needed, stay under `my_profile/secrets/`; reads are always masked. If a
+  password cannot be entered safely through OpenCode, enter it manually.
+- Work authorization, locations, salary, and target-company preferences during first-run onboarding;
+  stored in `my_profile/profile.json` and `my_profile/career/`.
+- The tracker workbook is created on first start and stays local under
+  `my_profile/applications/tracker/`.
 
 ## Layout
 
@@ -96,8 +115,8 @@ scripts/          Executable helpers (no policy text)
   maintenance/      MAINTAIN.md, sync_adapters, context_report, validate_all, dry_run
 templates/        resume.html, cover-letter.html (ATS-friendly)
 tests/            contract + privacy tests and fixtures (never real data)
-data/             Legacy personal + generated data (gitignored)
-my_profile/       Personal profile data root (gitignored; migration pending)
+data/             Legacy local data (gitignored; not migrated or read)
+my_profile/       Personal profile root (gitignored; one per clone)
 ```
 
 ## OpenCode configuration

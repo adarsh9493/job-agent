@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Render the working queue from `state.json` into a tiny `queue.md` the agent can read whole.
 
-    python scripts/runtime/queue.py view          # rebuild data/state/queue.md and print it
+    python scripts/runtime/queue.py view          # rebuild my_profile/runtime/queue.md and print it
     python scripts/runtime/queue.py view --json   # same data as one JSON line
 
 The queue lives in `state.queue` (array of objects with company, title, url, job_id, status,

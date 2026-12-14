@@ -10,8 +10,8 @@ description: Use when completing job applications in a visible browser. Submit a
 ## Inputs
 
 - Job folder PDFs (resume + cover letter).
-- `data/profile/profile.json`, `data/profile/answers-bank.json`.
-- `data/vault/credentials.txt`.
+- `my_profile/profile.json`, `my_profile/career/answers/answers-bank.json`.
+- `my_profile/secrets/credentials.txt`.
 
 ## Steps
 
@@ -27,7 +27,8 @@ description: Use when completing job applications in a visible browser. Submit a
    company or job. Save each newly learned non-legal answer with
    `python scripts/runtime/answers.py add "<q>" "<a>"` immediately.
 4. Never guess a required field. Legal/eligibility unknowns: log to
-   `data/profile/legal-blockers.json`, stop this application, and continue to the next one
+   `my_profile/career/preferences/legal-blockers.json`, stop this application, and continue to
+   the next one
    (`AGENTS.md` rule 4) — do not wait for a response.
 5. CAPTCHA → `reference/captcha.md`.
 6. Portal quirks (Greenhouse, Ashby, embedded forms) → `reference/portals.md`. Workday →
@@ -55,5 +56,5 @@ description: Use when completing job applications in a visible browser. Submit a
 
 ## Outputs
 
-- Submitted application and confirmation screenshot; applied folder archived to `history/`; answers
-  bank updated; tracker row written.
+- Submitted application and confirmation screenshot; applied folder archived to
+  `my_profile/applications/history/archive/`; answers bank updated; tracker row written.

@@ -21,8 +21,8 @@ screenshots are the source of truth for "did it go out"). Company names in the
 tracker are free text, so matching is done on a normalised alias key.
 
 Usage:
-    python skills/job-search/scripts/sweep.py                   # print approved-company order
-    python skills/job-search/scripts/sweep.py --company Lucid    # check active interview block
+    python scripts/runtime/sweep.py                   # print approved-company order
+    python scripts/runtime/sweep.py --company Lucid    # check active interview block
 """
 from __future__ import annotations
 
@@ -33,11 +33,15 @@ import re
 import sys
 from datetime import date, datetime, timedelta
 
-PROJ = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-TRACKER = os.path.join(PROJ, "data", "tracker", "applications.xlsx")
-COMPANIES = os.path.join(PROJ, "data", "profile", "companies.md")
-COMPANIES_JSON = os.path.join(PROJ, "data", "profile", "companies.json")
-STATE = os.path.join(PROJ, "data", "state", "state.json")
+from _common import COMPANIES_JSON as _COMPANIES_JSON
+from _common import COMPANIES_MD as _COMPANIES_MD
+from _common import STATE_PATH as _STATE_PATH
+from _common import TRACKER_PATH as _TRACKER_PATH
+
+TRACKER = str(_TRACKER_PATH)
+COMPANIES = str(_COMPANIES_MD)
+COMPANIES_JSON = str(_COMPANIES_JSON)
+STATE = str(_STATE_PATH)
 # statuses that represent a real application (used to derive the rotating cursor)
 APPLIED_STATUS = (
     "applied", "application", "interview", "offer", "rejected",

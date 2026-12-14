@@ -16,7 +16,6 @@ data/
 
 # Vault, credentials, and local secrets
 data/vault/
-my_profile/vault/
 *.txt
 !PREREQUISITES.md
 !README.md

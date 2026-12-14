@@ -2,7 +2,7 @@
 """Final pre-submit gate: guard checks + verified PDFs + two-pass review evidence.
 
     python scripts/runtime/presubmit.py --company "Lucid Motors" --title "ADAS Validation Engineer" \\
-        --job-id 4009378007 --folder data/applications/current/Lucid_ADAS --match 87
+        --job-id 4009378007 --folder my_profile/applications/history/current/Lucid_ADAS --match 87
 
 Prints one JSON line. Exit 0 only when every gate passes and `submit` is true; any failure
 prints `{"ok":false,...}` and exits 1. Run it immediately before clicking Submit.

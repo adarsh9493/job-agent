@@ -10,13 +10,15 @@ current policy in `AGENTS.md`; it does not define a separate search policy.
 
 ## Inputs
 
-- `data/profile/companies.md` — approved companies, career URLs, ATS types, and industry evidence.
-  Query it with `python scripts/runtime/companies.py show "<name>"` (cached verdict + stale flag).
-- `data/profile/profile.json` — work authorization, locations, exclusions, and salary floor.
-- `data/tracker/applications.xlsx` — check duplicates with
+- `my_profile/career/preferences/companies.md` — approved companies, career URLs, ATS types, and
+  industry evidence. Query it with `python scripts/runtime/companies.py show "<name>"` (cached
+  verdict + stale flag).
+- `my_profile/profile.json` — work authorization, locations, exclusions, and salary floor.
+- `my_profile/applications/tracker/applications.xlsx` — check duplicates with
   `python scripts/runtime/tracker.py has-applied`; never read the sheet whole.
-- `data/profile/prior-applications.md` — pre-existing applications; compare company + title + location.
-- `data/state/state.json` — current queue and rotating sweep cursor; read it through
+- `my_profile/career/preferences/prior-applications.md` — pre-existing applications; compare company
+  + title + location.
+- `my_profile/runtime/state.json` — current queue and rotating sweep cursor; read it through
   `python scripts/runtime/state.py` / `sweep.py --next`.
 
 **Full filter definitions (automotive-first, role function, strict ADAS/AD lock, freshness, sweep):
@@ -26,7 +28,7 @@ current policy in `AGENTS.md`; it does not define a separate search policy.
 
 1. Load profile, tracker, prior applications, and state once for the sweep; reuse those loaded facts
    between companies and re-read only when a source changes. Re-grade folders in
-   `data/applications/current/` against the strict ADAS/AD rule in `AGENTS.md`.
+   `my_profile/applications/history/current/` against the strict ADAS/AD rule in `AGENTS.md`.
    Leave in-scope work intact; remove only out-of-scope generated drafts.
 2. Walk the approved company list in order from the saved rotating cursor. Read the company’s own
    business sources and classify mixed-business roles by business line before searching. Record the
@@ -69,4 +71,4 @@ current policy in `AGENTS.md`; it does not define a separate search policy.
 ## Output
 
 Eligible, nonduplicate ADAS/AD validation candidates with observed job descriptions and the queue
-updated in `data/state/state.json`.
+updated in `my_profile/runtime/state.json`.

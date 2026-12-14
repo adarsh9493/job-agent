@@ -12,7 +12,7 @@ concrete tool OpenCode exposes. MCP servers are declared in `agent/mcp.json` and
 | `browser` | One visible browser page: navigate, click, type, read the accessibility tree or a targeted locator, screenshot for confirmation, close the page | open parallel pages, read a whole-page dump when one locator answers the question |
 | `shell` | Run the `scripts/` entry points and `git` in the project root | run ad-hoc scrapers, install packages mid-run, delete `my_profile/` |
 | `file-read` | Read `AGENTS.md`, `agent/`, and slices returned by scripts | read `state.json`, `answers-bank.json`, `applications.xlsx`, `queue.md`, or `events.jsonl` in full |
-| `file-write` | Write inside the profile root (`my_profile/`; legacy `data/`), plus regenerate `opencode.jsonc` via the sync script | edit `AGENTS.md`, `agent/`, or `scripts/` during a run |
+| `file-write` | Write inside the profile root (`my_profile/`, or `JOB_AGENT_PROFILE_DIR`), plus regenerate `opencode.jsonc` via the sync script | edit `AGENTS.md`, `agent/`, or `scripts/` during a run |
 | `mail` | Narrow queries: portal sender domain + `since`; read only OTPs, verification links, confirmations, rejections | open, summarise, or quote any other message |
 
 ## OpenCode mapping

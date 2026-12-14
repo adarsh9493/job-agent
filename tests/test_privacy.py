@@ -33,8 +33,27 @@ REQUIRED_IGNORE_RULES = (
 )
 
 IGNORE_SAMPLES = (
-    "my_profile/profile/profile.json",
-    "my_profile/tracker/applications.xlsx",
+    "my_profile/profile.json",
+    "my_profile/career/resume/master_resume.docx",
+    "my_profile/career/resume/master-resume.docx",
+    "my_profile/career/resume/tailoring-base.json",
+    "my_profile/career/answers/answer_bank.json",
+    "my_profile/career/answers/answers-bank.json",
+    "my_profile/career/preferences/jobs.json",
+    "my_profile/career/preferences/companies.md",
+    "my_profile/career/preferences/legal-blockers.json",
+    "my_profile/applications/history/applications.json",
+    "my_profile/applications/history/current/Job/tailoring.json",
+    "my_profile/applications/history/archive/Job/confirmation_screenshot.png",
+    "my_profile/applications/tracker/tracker.xlsx",
+    "my_profile/applications/tracker/applications.xlsx",
+    "my_profile/generated/resumes/sample.pdf",
+    "my_profile/generated/resumes/Job/Resume.pdf",
+    "my_profile/generated/cover-letters/Job/CoverLetter.pdf",
+    "my_profile/runtime/checkpoint.json",
+    "my_profile/runtime/state.json",
+    "my_profile/secrets/credentials.json",
+    "my_profile/secrets/credentials.txt",
     "data/profile/answers-bank.json",
     "data/tracker/applications.xlsx",
     ".env",
@@ -116,6 +135,17 @@ class GitignoreTests(unittest.TestCase):
         missing = [rule for rule in REQUIRED_IGNORE_RULES if rule not in rules]
         self.assertEqual(missing, [], f"missing .gitignore rules: {missing}")
 
+    def test_profile_root_is_protected_by_one_parent_rule(self):
+        rules = [
+            line.strip()
+            for line in GITIGNORE.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        self.assertEqual(rules.count("my_profile/"), 1)
+        per_folder = [rule for rule in rules
+                      if rule.startswith("my_profile/") and rule != "my_profile/"]
+        self.assertEqual(per_folder, [], f"per-subfolder profile rules: {per_folder}")
+
     def test_rules_ignore_representative_personal_and_secret_paths(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             repo = Path(temp_dir)
@@ -150,6 +180,14 @@ class PersonalDataTests(unittest.TestCase):
                 if match.group(1).lower() in PERSONAL_EMAIL_DOMAINS:
                     hits.append(f"{path.relative_to(ROOT)}: {match.group(0)}")
         self.assertEqual(hits, [], f"personal email address in tracked files: {hits}")
+
+    def test_no_profile_files_are_tracked(self):
+        hits = [
+            str(path.relative_to(ROOT)).replace("\\", "/")
+            for path in tracked_files()
+            if path.relative_to(ROOT).parts[:1] == ("my_profile",)
+        ]
+        self.assertEqual(hits, [], f"profile files are tracked: {hits}")
 
     def test_tracked_files_contain_no_absolute_user_paths(self):
         hits = []

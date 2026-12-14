@@ -1,6 +1,6 @@
 """Session runtime tests: briefing, run lock, schema migration, checkpoints, event log.
 
-All tests use temporary fixtures; nothing here reads or writes real `data/`.
+All tests use temporary fixtures; nothing here reads or writes a real profile.
 """
 import contextlib
 import io

@@ -12,19 +12,26 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "data"
-STATE_PATH = DATA / "state" / "state.json"
-HOT_PATH = DATA / "state" / "hot.json"
-QUEUE_MD = DATA / "state" / "queue.md"
-EVENTS_PATH = DATA / "state" / "events.jsonl"
-LOCK_PATH = DATA / "state" / "run.lock"
-ANSWERS_PATH = DATA / "profile" / "answers-bank.json"
-PROFILE_PATH = DATA / "profile" / "profile.json"
-COMPANIES_MD = DATA / "profile" / "companies.md"
-COMPANIES_JSON = DATA / "profile" / "companies.json"
-TRACKER_PATH = DATA / "tracker" / "applications.xlsx"
-LEGAL_BLOCKERS = DATA / "profile" / "legal-blockers.json"
+import profile_paths
+
+ROOT = profile_paths.ROOT
+PROFILE = profile_paths.profile_root()
+PROFILE_PATH = profile_paths.profile_json()
+STATE_PATH = profile_paths.state_path()
+HOT_PATH = profile_paths.hot_path()
+QUEUE_MD = profile_paths.queue_md()
+EVENTS_PATH = profile_paths.events_path()
+LOCK_PATH = profile_paths.lock_path()
+ANSWERS_PATH = profile_paths.answers_path()
+COMPANIES_MD = profile_paths.companies_md()
+COMPANIES_JSON = profile_paths.companies_json()
+TRACKER_PATH = profile_paths.tracker_path()
+LEGAL_BLOCKERS = profile_paths.legal_blockers()
+VAULT_PATH = profile_paths.vault_path()
+CURRENT_DIR = profile_paths.current_dir()
+ARCHIVE_DIR = profile_paths.archive_dir()
+GENERATED_RESUMES = profile_paths.generated_resumes()
+GENERATED_COVER_LETTERS = profile_paths.generated_cover_letters()
 
 STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "by", "do", "does", "for", "from", "have", "how",

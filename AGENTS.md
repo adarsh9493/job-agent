@@ -1,6 +1,6 @@
 # Job Agent
 
-Autonomous job-application agent. Personal and generated data lives in `data/` (gitignored).
+Autonomous job-application agent. Personal and generated data lives in `my_profile/` (gitignored).
 Canonical instructions: this file + `agent/skills/` (one skill per step, plus a skill's
 `reference/` file only when named). Tool names: `agent/TOOLS.md`; model tiers:
 `agent/MODEL_POLICY.md`. Edit `agent/`, then run `scripts/maintenance/sync_adapters.py`.
@@ -35,8 +35,8 @@ python scripts/runtime/queue.py view
 4. **Never submit** when the user is legally or otherwise ineligible, or a required legal answer is
    unknown. Sponsorship: apply when the posting is silent; block only when it says sponsorship is
    unavailable or the profile establishes ineligibility. Other genuine legal/eligibility blockers:
-   pause that application, inform the user, log to `data/profile/legal-blockers.json`, continue
-   without waiting.
+   pause that application, inform the user, log to
+   `my_profile/career/preferences/legal-blockers.json`, continue without waiting.
 5. **Never store** SSN, government ID numbers, bank or card numbers. If a form asks, pause for
    manual entry.
 6. **Respect work-authorization limits.** Never apply to roles the user is ineligible for.

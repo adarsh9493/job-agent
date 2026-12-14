@@ -5,6 +5,32 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 3 - personal profile isolation and answer-bank path migration (2026-12-14)
+
+- Added the centralized resolver `scripts/runtime/profile_paths.py`: default root is the
+  repository `my_profile/`, `JOB_AGENT_PROFILE_DIR` overrides it for temporary/test runs, paths are
+  normalized for Windows and macOS/Linux, and resolution/import never creates directories. Writers
+  create only the directory they write to.
+- Adopted the simplified profile layout: `profile.json`; `career/{resume,answers,preferences}`;
+  `applications/{history,tracker}` (with `history/current` and `history/archive` job folders);
+  `generated/{resumes,cover-letters}`; `runtime`; `secrets`.
+- Rewired all runtime, tailoring, and maintenance scripts onto the resolver (`_common`, `boot`,
+  `guard`, `creds`, `sweep`, `checkpoint`, `archive`, `migrate_state`, `presubmit`, `gen`,
+  `build_all`, `verify_pdf`, `match_score`, `split_tailoring`) and removed duplicated path logic.
+- Moved the answer bank to `my_profile/career/answers/answers-bank.json` with its existing schema,
+  token-scoring `find`, immediate `add`, and `count` behavior preserved; a missing bank returns setup
+  guidance instead of fabricated answers, and missing profile data gives onboarding guidance.
+- Preserved the Excel tracker schema/operations, application history/archive behavior, resume
+  tailoring outputs, and all submission/guard gates. Generated PDFs are copied under
+  `generated/resumes/<job>/` and `generated/cover-letters/<job>/`.
+- Legacy `data/` is no longer read as a fallback and is not migrated automatically; the backup ZIP
+  was never opened, moved, or modified.
+- `.gitignore` keeps one parent rule (`my_profile/`) for the whole profile tree; privacy tests check
+  every nested level in an isolated temporary repository and verify no profile files are tracked.
+- Added portable resolver/integration tests (`tests/test_profile_paths.py`): 122 tests / 0 failures
+  / 1 skipped (optional personal-name scan); `validate_all.py` green (tests, adapters, context,
+  dry_run).
+
 ### Phase 2 - runtime stability and green test baseline (2026-12-14)
 
 - `AGENTS.md` now fits the 5,120 B session budget (5,043 B) by removing duplication and dropping

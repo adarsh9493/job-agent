@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Look up or record a form answer in `data/profile/answers-bank.json`.
+"""Look up or record a form answer in `my_profile/career/answers/answers-bank.json`.
 
     python scripts/runtime/answers.py find "Do you require sponsorship?"
     python scripts/runtime/answers.py add "Willing to relocate?" "Yes"
@@ -16,6 +16,13 @@ import sys
 from _common import ANSWERS_PATH, emit, norm, read_json, today, words, write_json
 
 EMPTY = {"version": 1, "updated_at": today(), "answers": {}}
+
+
+def missing_guidance() -> str:
+    return (
+        f"answers bank not found at {ANSWERS_PATH}; run onboarding to create it, or "
+        "add one with 'python scripts/runtime/answers.py add \"<question>\" \"<answer>\"'"
+    )
 
 
 def load() -> dict:
@@ -66,11 +73,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "find":
-        emit({"question": args.question, "matches": find(args.question, args.limit)})
+        payload = {"question": args.question, "matches": find(args.question, args.limit)}
+        if not ANSWERS_PATH.is_file():
+            payload["setup"] = missing_guidance()
+        emit(payload)
         return 0
 
     if args.command == "count":
-        emit({"answers": len(load()["answers"])})
+        payload = {"answers": len(load()["answers"])}
+        if not ANSWERS_PATH.is_file():
+            payload["setup"] = missing_guidance()
+        emit(payload)
         return 0
 
     question, answer = args.question.strip(), args.answer.strip()

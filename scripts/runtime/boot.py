@@ -15,12 +15,9 @@ import argparse
 import json
 from datetime import date
 
-from _common import DATA, STATE_PATH, read_json
+from _common import LEGAL_BLOCKERS, LOCK_PATH as LOCK, STATE_PATH, read_json
 import checkpoint
 import state as state_module
-
-LEGAL_BLOCKERS = DATA / "profile" / "legal-blockers.json"
-LOCK = DATA / "state" / "run.lock"
 BRIEF_LIMIT = 2048
 
 

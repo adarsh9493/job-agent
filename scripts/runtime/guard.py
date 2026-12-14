@@ -15,7 +15,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from _common import DATA, STATE_PATH, emit, norm, read_json
+from _common import LEGAL_BLOCKERS, LOCK_PATH as LOCK, STATE_PATH, emit, norm, read_json
 import checkpoint
 import companies
 import tracker
@@ -24,9 +24,6 @@ SCAN_DIR = Path(__file__).resolve().parents[1] / "scan"
 if str(SCAN_DIR) not in sys.path:
     sys.path.insert(0, str(SCAN_DIR))
 from fresh_scan import MGR_OUT
-
-LEGAL_BLOCKERS = DATA / "profile" / "legal-blockers.json"
-LOCK = DATA / "state" / "run.lock"
 
 
 def _legal_blocker(company: str, job_id=None, title=None):

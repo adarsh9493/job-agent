@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Tailoring generator: builds a resume + cover letter HTML from the master resume content
-(data/master/master resume.docx). Only real, master-derived content is used; nothing invented.
+(`my_profile/career/resume/`). Only real, master-derived content is used; nothing invented.
 Usage:  python gen.py <job folder | job key>
 """
 import html
@@ -11,12 +11,21 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PROFILE_PATH = PROJECT_ROOT / "data" / "profile" / "profile.json"
+RUNTIME_DIR = Path(__file__).resolve().parents[1] / "runtime"
+if str(RUNTIME_DIR) not in sys.path:
+    sys.path.insert(0, str(RUNTIME_DIR))
+from profile_paths import applications_dir, current_dir, profile_json, resume_dir  # noqa: E402
+
+PROFILE_PATH = profile_json()
 TEMP = os.path.join(tempfile.gettempdir(), "job-agent")
 
 
 def profile_identity():
+    if not PROFILE_PATH.is_file():
+        raise ValueError(
+            f"Profile not found at {PROFILE_PATH}; run onboarding (see "
+            "agent/skills/onboarding/SKILL.md) to create my_profile/."
+        )
     with PROFILE_PATH.open(encoding="utf-8-sig") as profile_file:
         identity = json.load(profile_file).get("identity", {})
     if not isinstance(identity, dict) or not identity.get("legal_name"):
@@ -79,8 +88,9 @@ COV_CSS = """
 """
 
 # ---------------------------------------------------------------- shared content (all master-derived)
-BASE_PATH = PROJECT_ROOT / "data" / "profile" / "tailoring-base.json"
-APPS_DIR = PROJECT_ROOT / "data" / "applications"
+BASE_PATH = resume_dir() / "tailoring-base.json"
+APPS_DIR = applications_dir()
+CURRENT_APPS_DIR = current_dir()
 REQUIRED_BASE = ("PROJECTS", "EXPERIENCE", "EDUCATION")
 
 
@@ -109,7 +119,7 @@ EDUCATION = _BASE["EDUCATION"]
 
 
 def job_config_paths():
-    """Every per-job tailoring.json under data/applications (current and history)."""
+    """Every per-job tailoring.json under applications/history (current and archive)."""
     return sorted(APPS_DIR.rglob("tailoring.json")) if APPS_DIR.is_dir() else []
 
 

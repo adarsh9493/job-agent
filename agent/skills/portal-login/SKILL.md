@@ -11,9 +11,9 @@ description: Use when creating or logging in to career-portal accounts. Handle p
 
 ## Inputs
 
-- `data/profile/profile.json` — legal name, job email.
-- `data/profile/answers-bank.json`.
-- `data/vault/credentials.txt` — existing shared credentials.
+- `my_profile/profile.json` — legal name, job email.
+- `my_profile/career/answers/answers-bank.json`.
+- `my_profile/secrets/credentials.txt` — existing shared credentials.
 - Mail tool for OTPs and reset links.
 
 ## Steps
@@ -56,4 +56,4 @@ description: Use when creating or logging in to career-portal accounts. Handle p
 
 ## Outputs
 
-- Authenticated session; `data/vault/credentials.txt` updated.
+- Authenticated session; `my_profile/secrets/credentials.txt` updated.

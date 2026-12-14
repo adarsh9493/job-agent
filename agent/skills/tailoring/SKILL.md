@@ -9,10 +9,11 @@ description: Use when preparing application documents for a specific job. Create
 
 ## Inputs
 
-- `data/master/` — master resume (the **only** source of truth) and master cover letter.
-- The job description (`job-description.md`) and `data/profile/profile.json`.
+- `my_profile/career/resume/` — master resume (the **only** source of truth) and master cover letter.
+- The job description (`job-description.md`) and `my_profile/profile.json`.
 - `templates/resume.html`, `templates/cover-letter.html`.
-- Optional shortcut: shared content in `data/profile/tailoring-base.json` plus the job's own
+- Optional shortcut: shared content in `my_profile/career/resume/tailoring-base.json` plus the job's
+  own
   `<job folder>/tailoring.json`; render with `python scripts/tailoring/gen.py <job folder>` or
   `build_all.py`. A fresh setup may not have these files — that never blocks the manual workflow.
 

@@ -18,7 +18,7 @@ document (Greenhouse replaces the file input, so `.files.length` is unreliable).
 
 ## Job folder
 
-`data/applications/current/<Company>_<Title>_<JobID>_<YYYY-MM-DD>/` keeps only:
+`my_profile/applications/history/current/<Company>_<Title>_<JobID>_<YYYY-MM-DD>/` keeps only:
 
 - `<First>_<Last>_Resume.pdf`
 - `<First>_<Last>_CoverLetter.pdf`
@@ -32,7 +32,8 @@ drafts after each application.
 ## Archive
 
 After a successful submit, run `python scripts/runtime/archive.py` once to move confirmed folders
-from `data/applications/current/` to `data/applications/history/`. A folder counts as applied when
+from `my_profile/applications/history/current/` to `my_profile/applications/history/archive/`. A
+folder counts as applied when
 it holds `confirmation_screenshot.png`, any image file, or a file named with `confirm` / `applied`
 / `success`. Run it again at stop to catch manually applied folders. Before ending a session,
 confirm the project folder is clean and organized.

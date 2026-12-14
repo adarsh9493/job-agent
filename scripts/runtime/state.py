@@ -1,10 +1,10 @@
 #!/usr/bin/env python
-"""Read or write one value in `data/state/state.json`, or get the compact session slice.
+"""Read or write one value in `my_profile/runtime/state.json`, or get the compact session slice.
 
     python scripts/runtime/state.py get sweep.cursor
     python scripts/runtime/state.py set current.step "form"
     python scripts/runtime/state.py keys
-    python scripts/runtime/state.py hot          # rebuild data/state/hot.json (<= 1024 bytes)
+    python scripts/runtime/state.py hot          # rebuild my_profile/runtime/hot.json (<= 1024 bytes)
 
 `hot` is the only state file the agent reads at session start. The full state.json keeps the
 history; hot.json carries just what the next decision needs.

@@ -1,7 +1,7 @@
 """Workflow contract tests.
 
 These tests are the guard rails for G1 (the flow never breaks when something changes) and
-G4 (OpenCode is the only supported environment). They run on fixtures only - never on real data/.
+G4 (OpenCode is the only supported environment). They run on fixtures only - never on real profile data.
 """
 import contextlib
 import io
@@ -194,6 +194,11 @@ class PolicyTests(unittest.TestCase):
             "read `data/tracker/applications.xlsx`",
             "read `data/profile/companies.md`",
             "read `data/state/queue.md`",
+            "read `my_profile/runtime/state.json`",
+            "read `my_profile/career/answers/answers-bank.json`",
+            "read `my_profile/applications/tracker/applications.xlsx`",
+            "read `my_profile/career/preferences/companies.md`",
+            "read `my_profile/runtime/queue.md`",
             "load the tracker",
         )
         for path in canonical_files():
