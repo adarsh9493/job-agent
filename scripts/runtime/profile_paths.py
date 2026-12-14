@@ -1,6 +1,7 @@
 """Resolve the single per-clone profile directory and its standard paths.
 
 Default root: ``<repo>/my_profile``. Override with ``JOB_AGENT_PROFILE_DIR``.
+Every helper accepts an optional explicit ``root`` for isolated tests or a future API/UI layer.
 Path resolution never creates directories; writers call ``mkdir`` only when writing.
 """
 from __future__ import annotations
@@ -15,129 +16,135 @@ DEFAULT_ROOT = ROOT / "my_profile"
 
 def _normalise(value: str) -> Path:
     """Expand ~ and environment variables; Path handles both / and \\ on Windows."""
-    return Path(os.path.expandvars(os.path.expanduser(value.strip())))
+    return Path(os.path.expandvars(os.path.expanduser(str(value).strip())))
 
 
-def profile_root() -> Path:
+def profile_root(root: str | Path | None = None) -> Path:
+    if root is not None:
+        return _normalise(str(root))
     override = os.environ.get(ENV_VAR, "").strip()
     return _normalise(override) if override else DEFAULT_ROOT
 
 
-def profile_json() -> Path:
-    return profile_root() / "profile.json"
+def profile_json(root=None) -> Path:
+    return profile_root(root) / "profile.json"
 
 
-def career_dir() -> Path:
-    return profile_root() / "career"
+def career_dir(root=None) -> Path:
+    return profile_root(root) / "career"
 
 
-def resume_dir() -> Path:
-    return career_dir() / "resume"
+def resume_dir(root=None) -> Path:
+    return career_dir(root) / "resume"
 
 
-def tailoring_base() -> Path:
-    return resume_dir() / "tailoring-base.json"
+def tailoring_base(root=None) -> Path:
+    return resume_dir(root) / "tailoring-base.json"
 
 
-def tailoring_content() -> Path:
-    return resume_dir() / "tailoring-content.json"
+def tailoring_content(root=None) -> Path:
+    return resume_dir(root) / "tailoring-content.json"
 
 
-def tailoring_jobs() -> Path:
-    return resume_dir() / "tailoring-jobs"
+def tailoring_jobs(root=None) -> Path:
+    return resume_dir(root) / "tailoring-jobs"
 
 
-def answers_dir() -> Path:
-    return career_dir() / "answers"
+def resume_review_artifact(root=None) -> Path:
+    return resume_dir(root) / "resume-review.json"
 
 
-def answers_path() -> Path:
-    return answers_dir() / "answers-bank.json"
+def answers_dir(root=None) -> Path:
+    return career_dir(root) / "answers"
 
 
-def preferences_dir() -> Path:
-    return career_dir() / "preferences"
+def answers_path(root=None) -> Path:
+    return answers_dir(root) / "answers-bank.json"
 
 
-def companies_md() -> Path:
-    return preferences_dir() / "companies.md"
+def preferences_dir(root=None) -> Path:
+    return career_dir(root) / "preferences"
 
 
-def companies_json() -> Path:
-    return preferences_dir() / "companies.json"
+def companies_md(root=None) -> Path:
+    return preferences_dir(root) / "companies.md"
 
 
-def legal_blockers() -> Path:
-    return preferences_dir() / "legal-blockers.json"
+def companies_json(root=None) -> Path:
+    return preferences_dir(root) / "companies.json"
 
 
-def prior_applications() -> Path:
-    return preferences_dir() / "prior-applications.md"
+def legal_blockers(root=None) -> Path:
+    return preferences_dir(root) / "legal-blockers.json"
 
 
-def applications_dir() -> Path:
-    return profile_root() / "applications"
+def prior_applications(root=None) -> Path:
+    return preferences_dir(root) / "prior-applications.md"
 
 
-def history_dir() -> Path:
-    return applications_dir() / "history"
+def applications_dir(root=None) -> Path:
+    return profile_root(root) / "applications"
 
 
-def current_dir() -> Path:
-    return history_dir() / "current"
+def history_dir(root=None) -> Path:
+    return applications_dir(root) / "history"
 
 
-def archive_dir() -> Path:
-    return history_dir() / "archive"
+def current_dir(root=None) -> Path:
+    return history_dir(root) / "current"
 
 
-def tracker_dir() -> Path:
-    return applications_dir() / "tracker"
+def archive_dir(root=None) -> Path:
+    return history_dir(root) / "archive"
 
 
-def tracker_path() -> Path:
-    return tracker_dir() / "applications.xlsx"
+def tracker_dir(root=None) -> Path:
+    return applications_dir(root) / "tracker"
 
 
-def generated_dir() -> Path:
-    return profile_root() / "generated"
+def tracker_path(root=None) -> Path:
+    return tracker_dir(root) / "applications.xlsx"
 
 
-def generated_resumes() -> Path:
-    return generated_dir() / "resumes"
+def generated_dir(root=None) -> Path:
+    return profile_root(root) / "generated"
 
 
-def generated_cover_letters() -> Path:
-    return generated_dir() / "cover-letters"
+def generated_resumes(root=None) -> Path:
+    return generated_dir(root) / "resumes"
 
 
-def runtime_dir() -> Path:
-    return profile_root() / "runtime"
+def generated_cover_letters(root=None) -> Path:
+    return generated_dir(root) / "cover-letters"
 
 
-def state_path() -> Path:
-    return runtime_dir() / "state.json"
+def runtime_dir(root=None) -> Path:
+    return profile_root(root) / "runtime"
 
 
-def hot_path() -> Path:
-    return runtime_dir() / "hot.json"
+def state_path(root=None) -> Path:
+    return runtime_dir(root) / "state.json"
 
 
-def queue_md() -> Path:
-    return runtime_dir() / "queue.md"
+def hot_path(root=None) -> Path:
+    return runtime_dir(root) / "hot.json"
 
 
-def events_path() -> Path:
-    return runtime_dir() / "events.jsonl"
+def queue_md(root=None) -> Path:
+    return runtime_dir(root) / "queue.md"
 
 
-def lock_path() -> Path:
-    return runtime_dir() / "run.lock"
+def events_path(root=None) -> Path:
+    return runtime_dir(root) / "events.jsonl"
 
 
-def secrets_dir() -> Path:
-    return profile_root() / "secrets"
+def lock_path(root=None) -> Path:
+    return runtime_dir(root) / "run.lock"
 
 
-def vault_path() -> Path:
-    return secrets_dir() / "credentials.txt"
+def secrets_dir(root=None) -> Path:
+    return profile_root(root) / "secrets"
+
+
+def vault_path(root=None) -> Path:
+    return secrets_dir(root) / "credentials.txt"

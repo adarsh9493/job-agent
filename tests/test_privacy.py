@@ -37,6 +37,7 @@ IGNORE_SAMPLES = (
     "my_profile/career/resume/master_resume.docx",
     "my_profile/career/resume/master-resume.docx",
     "my_profile/career/resume/tailoring-base.json",
+    "my_profile/career/resume/resume-review.json",
     "my_profile/career/answers/answer_bank.json",
     "my_profile/career/answers/answers-bank.json",
     "my_profile/career/preferences/jobs.json",

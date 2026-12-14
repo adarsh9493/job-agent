@@ -5,6 +5,46 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 4 - guided user profile onboarding and UI-ready backend services (2026-12-14)
+
+- Added reusable backend services under `scripts/services/` with documented interfaces
+  (`scripts/services/README.md`) for profile initialization/validation/load/save/completeness,
+  resume extraction/review/confirmation, Answer Bank operations, job preferences, Excel tracker
+  initialization/validation/operations, privacy helpers, and structured readiness reports. A
+  future UI/API layer can call these directly with an optional profile root.
+- Added the thin terminal adapter `scripts/runtime/onboarding.py` with `init`, `status`,
+  `validate`, `resume`, `confirm-resume`, `preferences`, `tracker-init`, `tracker-status`, and
+  `answer-bank-init`; all business logic stays in the services.
+- Profile initialization is idempotent and non-overwriting, creates the simplified structure and
+  blank `profile.json` skeleton without fake personal data, and never creates the tracker.
+  Existing profile files, master resumes, company lists, and answer banks are preserved byte-for-byte.
+- Resume setup accepts PDF/DOCX (plus TXT/MD) using pypdf and stdlib DOCX XML extraction (no new
+  dependency). It preserves the original master resume without overwriting, extracts only content
+  present in the resume into `career/resume/resume-review.json`, and never saves verified profile
+  fields until `confirm-resume --approve`. Work authorization, sponsorship, immigration status,
+  salary expectations, and legal declarations are never inferred.
+- Answer Bank schema version 1 and exact/normalized-containment/token-overlap matching remain
+  compatible. Added an optional top-level `metadata` map with `approved`, `needs_review`, and
+  `restricted` statuses plus creation/modification/approval dates. New or edited answers start
+  `needs_review`; legacy answers are never assumed approved; sensitive/legal questions are
+  `restricted`, cannot be approved for automatic reuse, and require explicit per-use confirmation.
+  Added service and CLI support for add/update/delete/review/approve/revoke/needs-review and
+  approved-only application lookup.
+- Added preference services for `profile.json` `preferences` plus `companies.md`/`companies.json`
+  validation without invented defaults, and tracker services delegating to the existing
+  `tracker.py` schema/formatting with explicit-only initialization and graceful missing/invalid
+  handling.
+- Added structured readiness reporting with independent operation statuses (`Ready`, `Missing`,
+  `Optional`, `Needs review`, `Invalid`); missing Answer Bank/tracker does not block unrelated
+  operations, missing preferences are `Optional`, and reports/logs never expose profile values,
+  answer text, or credentials. Added secret-redaction and forbidden-identifier helpers.
+- Updated onboarding/application-fill skills, `AGENTS.md` (5,111 B, under the 5,120 B budget),
+  `README.md`, and `SETUP.md`; onboarding skill is 5,091 B. `.gitignore` keeps the single
+  `my_profile/` parent rule and no profile data is tracked.
+- Added portable tests in `tests/test_onboarding.py`; full suite 147 tests / 0 failures / 1 skipped
+  (optional personal-name scan), `validate_all.py` green (tests, adapters, context, dry_run).
+  Legacy `data/` and the backup ZIP were not opened, migrated, or modified.
+
 ### Phase 3 - personal profile isolation and answer-bank path migration (2026-12-14)
 
 - Added the centralized resolver `scripts/runtime/profile_paths.py`: default root is the

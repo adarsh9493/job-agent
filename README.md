@@ -42,12 +42,52 @@ ignoring the whole directory protects new nested files without per-folder rules.
 public and user-agnostic; profile facts belong in `my_profile/`, not in instructions. Never commit
 `.env*` files, credentials, private keys, vault files, or generated documents.
 
-The answer bank keeps its existing schema at `my_profile/career/answers/answers-bank.json`. Query it
-with `python scripts/runtime/answers.py find "<question>"` and record new answers with
-`answers.py add "<question>" "<answer>"`; a missing bank returns setup guidance rather than invented
-answers. To initialize a blank profile, add your master resume to `my_profile/career/resume/`, run
-the first `start` onboarding, and create state/tracker with `checkpoint.py init` and `tracker.py
-init` (all non-destructive).
+The answer bank keeps schema version 1 at `my_profile/career/answers/answers-bank.json`. Query it
+with `python scripts/runtime/answers.py find "<question>"` (add `--approved-only` for automatic
+reuse) and save new answers with `answers.py add "<question>" "<answer>"`. New or edited answers
+start as `needs_review`; only `approved` answers may be reused automatically. Legal, immigration,
+sponsorship, salary, background-check, and other sensitive questions are `restricted` and always
+require explicit user confirmation per use. A missing bank returns setup guidance rather than
+invented answers. See [scripts/services/README.md](scripts/services/README.md) for the reusable
+onboarding service interfaces used by the terminal helper and intended for the future UI/API.
+
+## Onboarding (terminal)
+
+All onboarding commands accept an isolated profile root through `JOB_AGENT_PROFILE_DIR`; the
+default is `my_profile/` in this clone. They create files only when missing and never overwrite
+existing profile files, trackers, answers, or master resumes.
+
+```powershell
+# 1. Safe, idempotent profile structure + empty profile.json + empty answer bank
+python scripts/runtime/onboarding.py init
+
+# 2. Extract a resume into a review artifact; review it, then confirm explicitly
+python scripts/runtime/onboarding.py resume "C:\path\to\master-resume.pdf"
+python scripts/runtime/onboarding.py confirm-resume --approve
+
+# 3. Optional job preferences and company list (companies.md)
+python scripts/runtime/onboarding.py preferences set target_titles '["ADAS Validation Engineer"]'
+python scripts/runtime/onboarding.py preferences validate
+
+# 4. Answer Bank management and approval
+python scripts/runtime/answers.py add "Willing to relocate?" "Yes"
+python scripts/runtime/answers.py review
+python scripts/runtime/answers.py approve "Willing to relocate?"
+
+# 5. Explicit tracker initialization (never created by unrelated commands)
+python scripts/runtime/onboarding.py tracker-init
+
+# 6. Structured readiness report for the future UI/dashboard
+python scripts/runtime/onboarding.py status --text
+```
+
+`onboarding.py resume` extracts only text present in the resume (PDF/DOCX/TXT/MD) into
+`career/resume/resume-review.json` and preserves the original as the master resume without
+overwriting an existing one. Extracted fields are not saved to `profile.json` until
+`confirm-resume --approve`. Work authorization, sponsorship, immigration status, salary
+expectations, and legal declarations are never inferred from a resume. `onboarding.py status`
+reports each operation independently (`Ready`, `Missing`, `Optional`, `Needs review`, `Invalid`)
+and never exposes profile values, answer text, or credentials.
 
 ## Operating constraints
 
@@ -94,8 +134,8 @@ pinned packages.
   password cannot be entered safely through OpenCode, enter it manually.
 - Work authorization, locations, salary, and target-company preferences during first-run onboarding;
   stored in `my_profile/profile.json` and `my_profile/career/`.
-- The tracker workbook is created on first start and stays local under
-  `my_profile/applications/tracker/`.
+- The tracker workbook is created only on explicit request (`onboarding.py tracker-init` or
+  `tracker.py init`) and stays local under `my_profile/applications/tracker/`.
 
 ## Layout
 
@@ -108,8 +148,10 @@ agent/            Canonical instructions - the only place to edit
   MODEL_POLICY.md   light vs heavy model tiers
   mcp.json          canonical MCP servers
 scripts/          Executable helpers (no policy text)
-  runtime/          boot, state, answers, tracker, queue, sweep, events, creds, mail, guard,
-                    presubmit, checkpoint, migration, archive
+  runtime/          boot, state, answers, onboarding, tracker, queue, sweep, events, creds, mail,
+                    guard, presubmit, checkpoint, migration, archive
+  services/         reusable onboarding/profile/answer-bank/preferences/tracker/readiness backend
+                    (README.md documents the UI-ready interfaces)
   scan/             fresh_scan
   tailoring/        gen, build_all, render_pdf, verify_pdf, match_score
   maintenance/      MAINTAIN.md, sync_adapters, context_report, validate_all, dry_run

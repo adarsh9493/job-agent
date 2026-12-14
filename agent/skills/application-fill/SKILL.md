@@ -18,14 +18,18 @@ description: Use when completing job applications in a visible browser. Submit a
 1. **Preflight before filling:** run `python scripts/runtime/guard.py --company "<co>" --title "<title>"
    --job-id <id> --url <url> --folder <job-folder>`. If it returns `ok:false`, record the reason
    and move to the next role; do not fill or submit this one.
-2. Fill from `profile.json` and the answers bank (`python scripts/runtime/answers.py find "<q>"`).
-   Always attach the resume. Attach the cover letter when the portal provides or requires an
-   upload field; a portal with no cover-letter field is not by itself a reason to stop or withhold
-   submission. Confirm the visible attachment filenames.
+2. Fill from `profile.json` and the answers bank (`python scripts/runtime/answers.py find "<q>"`
+   or `find "<q>" --approved-only`). Reuse only matches whose status is `approved`. A
+   `needs_review` answer or any `restricted` (legal/immigration/sensitive) question requires asking
+   the user for confirmation before use; legal questions are never auto-answered. Always attach
+   the resume. Attach the cover letter when the portal provides or requires an upload field; a
+   portal with no cover-letter field is not by itself a reason to stop or withhold submission.
+   Confirm the visible attachment filenames.
 3. Use one browser page at a time (`AGENTS.md` rule 12). Reuse the authenticated portal session
    while it remains valid; navigate the same page rather than opening a new tab for another
    company or job. Save each newly learned non-legal answer with
-   `python scripts/runtime/answers.py add "<q>" "<a>"` immediately.
+   `python scripts/runtime/answers.py add "<q>" "<a>"` immediately; it starts `needs_review` until
+   the user explicitly approves it with `answers.py approve "<q>"`.
 4. Never guess a required field. Legal/eligibility unknowns: log to
    `my_profile/career/preferences/legal-blockers.json`, stop this application, and continue to
    the next one

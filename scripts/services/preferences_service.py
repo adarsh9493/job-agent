@@ -1,0 +1,191 @@
+"""Job preference services stored in profile.json plus the approved-company list."""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+_RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
+if str(_RUNTIME) not in sys.path:
+    sys.path.insert(0, str(_RUNTIME))
+
+import profile_paths  # noqa: E402
+from . import profile_service, storage  # noqa: E402
+
+# Known preference keys and their expected shapes. Unknown keys are preserved with a warning so
+# newer UI fields do not break older services. No defaults are invented.
+LIST_KEYS = ("target_titles", "locations", "work_modes", "exclusions")
+STRING_KEYS = ("notice_period", "start_date", "cover_letter_tone")
+BOOL_OR_NULL_KEYS = ("relocation", "willing_to_relocate")
+SCALAR_OR_NULL_KEYS = ("salary_floor", "salary_expectations")
+
+COMPANIES_TEMPLATE = (
+    "# Target Companies\n\n"
+    "| # | Company | Sector | Careers URL | ATS |\n"
+    "|---|---|---|---|---|\n"
+)
+
+
+def _load_profile_required(root=None) -> tuple[dict | None, dict | None]:
+    """Return (profile, error_result); validates existing files without rewriting them."""
+    read = profile_service.read_profile(root)
+    if not read["exists"]:
+        return None, None
+    if not read["valid"]:
+        return None, {"ok": False, "error": "profile.json is invalid; left untouched",
+                      "errors": read["errors"], "path": read["path"]}
+    return read["profile"], None
+
+
+def initialize_preferences(root=None) -> dict:
+    """Idempotently add an empty preferences object and header-only company list if missing.
+
+    Existing profile.json content is never modified here; preferences become editable only
+    through explicit ``save_preferences``/``update_preferences`` calls.
+    """
+    preferences_created = False
+    if not profile_service.profile_exists(root):
+        init = profile_service.initialize_profile(root)
+        if not init.get("ok"):
+            return init
+        preferences_created = bool(init.get("profile_created"))
+    else:
+        _, error = _load_profile_required(root)
+        if error:
+            return error
+    profile = profile_service.load_profile(root, default={}) or {}
+    if "preferences" not in profile:
+        # Leave the existing file byte-for-byte untouched; empty preferences are read as {}.
+        preferences_created = False
+
+    companies_file = profile_paths.companies_md(root)
+    companies_created = False
+    if not companies_file.exists():
+        companies_file.parent.mkdir(parents=True, exist_ok=True)
+        companies_file.write_text(COMPANIES_TEMPLATE, encoding="utf-8", newline="\n")
+        companies_created = True
+    return {
+        "ok": True,
+        "preferences_created": preferences_created,
+        "companies_md_created": companies_created,
+        "preferences_path": str(profile_paths.profile_json(root)),
+        "companies_md": str(companies_file),
+    }
+
+
+def load_preferences(root=None) -> dict:
+    profile = profile_service.load_profile(root, default={}) or {}
+    preferences = profile.get("preferences")
+    return dict(preferences) if isinstance(preferences, dict) else {}
+
+
+def validate_preferences(preferences=None, root=None) -> dict:
+    if preferences is None:
+        preferences = load_preferences(root)
+    if not isinstance(preferences, dict):
+        return {"valid": False, "status": "Invalid", "errors": ["preferences must be an object"],
+                "warnings": [], "empty": False}
+    errors: list[str] = []
+    warnings: list[str] = []
+    for key, value in preferences.items():
+        if key in LIST_KEYS:
+            if not isinstance(value, list):
+                errors.append(f"preferences.{key} must be a list")
+            elif any(not isinstance(item, str) for item in value):
+                errors.append(f"preferences.{key} entries must be strings")
+        elif key in STRING_KEYS:
+            if value is not None and not isinstance(value, str):
+                errors.append(f"preferences.{key} must be a string")
+        elif key in BOOL_OR_NULL_KEYS:
+            if value is not None and not isinstance(value, bool):
+                errors.append(f"preferences.{key} must be true, false, or null")
+        elif key in SCALAR_OR_NULL_KEYS:
+            if value is not None and (isinstance(value, bool)
+                                      or not isinstance(value, (int, float, str))):
+                errors.append(f"preferences.{key} must be a number, string, or null")
+        else:
+            warnings.append(f"unknown preference key preserved: {key}")
+    if errors:
+        return {"valid": False, "status": "Invalid", "errors": errors, "warnings": warnings,
+                "empty": not bool(preferences)}
+    if not preferences:
+        return {"valid": True, "status": "Optional", "errors": [], "warnings": warnings,
+                "empty": True, "message": "no job preferences set yet; add target titles, "
+                                           "locations, work modes, or salary floor when ready"}
+    return {"valid": True, "status": "Ready", "errors": [], "warnings": warnings, "empty": False}
+
+
+def save_preferences(preferences: dict, root=None) -> dict:
+    validation = validate_preferences(preferences)
+    if not validation["valid"]:
+        return {"ok": False, "error": "invalid preferences",
+                "errors": validation["errors"], "warnings": validation["warnings"]}
+    profile, error = _load_profile_required(root)
+    if error:
+        return error
+    if profile is None:
+        init = profile_service.initialize_profile(root)
+        if not init["ok"]:
+            return init
+        profile = profile_service.load_profile(root, default=profile_service.empty_profile())
+    payload = dict(profile)
+    payload["preferences"] = dict(preferences)
+    saved = profile_service.save_profile(payload, root)
+    if not saved["ok"]:
+        return saved
+    return {"ok": True, "path": saved["path"], "status": validation["status"],
+            "preferences": dict(preferences)}
+
+
+def update_preferences(patch: dict, root=None) -> dict:
+    if not isinstance(patch, dict):
+        return {"ok": False, "error": "preference patch must be an object"}
+    merged = load_preferences(root)
+    merged.update(patch)
+    return save_preferences(merged, root)
+
+
+def companies_status(root=None) -> dict:
+    """Inspect the approved-company preference list without exposing personal data."""
+    md = profile_paths.companies_md(root)
+    js = profile_paths.companies_json(root)
+    count = 0
+    source = None
+    if js.is_file():
+        data = storage.read_json(js, default=None)
+        if isinstance(data, dict) and isinstance(data.get("companies"), list):
+            count = sum(1 for row in data["companies"]
+                        if isinstance(row, dict) and row.get("name"))
+            if count:
+                source = str(js)
+        elif data is None:
+            return {"status": "Invalid", "exists": True, "valid": False,
+                    "company_count": 0, "path": str(js),
+                    "error": "companies.json is not a readable JSON object"}
+    if not count and md.is_file():
+        names = []
+        try:
+            with open(md, encoding="utf-8-sig") as handle:
+                for line in handle:
+                    stripped = line.strip()
+                    if not stripped.startswith("|"):
+                        continue
+                    cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+                    if (len(cells) >= 2 and re.fullmatch(r"\d+", cells[0]) and cells[1]
+                            and set(cells[1]) != {"-"}):
+                        names.append(cells[1])
+        except OSError:
+            return {"status": "Invalid", "exists": True, "valid": False,
+                    "company_count": 0, "path": str(md),
+                    "error": "companies.md could not be read"}
+        count = len(names)
+        if count:
+            source = str(md)
+    if not count:
+        return {"status": "Missing", "exists": md.exists() or js.exists(), "valid": True,
+                "company_count": 0, "path": str(md),
+                "message": "no approved companies yet; complete company research or add entries "
+                           "to career/preferences/companies.md"}
+    return {"status": "Ready", "exists": True, "valid": True, "company_count": count,
+            "path": source}

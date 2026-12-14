@@ -95,24 +95,108 @@ my_profile/
 ```
 
 A fresh clone has no `my_profile/`; scripts resolve paths without creating directories and create
-only what a write needs. Safe ways to initialize a blank profile:
+only what a write needs. Initialize a blank profile safely through the terminal:
 
-- Drop your master resume (required) and master cover letter into `my_profile/career/resume/`.
-- Let the first `start` onboarding collect profile and eligibility details; it writes
-  `my_profile/profile.json` and `my_profile/career/answers/answers-bank.json`.
-- Create the tracker safely with `python scripts/runtime/tracker.py init`; it creates the exact
-  schema and never overwrites an existing workbook.
-- Initialize session state with `python scripts/runtime/checkpoint.py init` (also done by the
-  first `start`).
+```powershell
+# Optional isolated profile root for testing (PowerShell syntax; use export on macOS/Linux)
+$env:JOB_AGENT_PROFILE_DIR = "$env:TEMP\job-profile"
+python scripts/runtime/onboarding.py init
+python scripts/runtime/onboarding.py status --text
+```
 
-The answer bank keeps the existing `{"version": 1, "updated_at": ..., "answers": {question: answer}}`
-schema. The agent looks up answers with `python scripts/runtime/answers.py find "<question>"` (top
-three matches) and saves each newly learned non-legal answer immediately with
-`answers.py add "<question>" "<answer>"`; legal/eligibility unknowns still pause and go to
-`my_profile/career/preferences/legal-blockers.json`. When the bank does not exist yet, `find` and
-`count` return setup guidance instead of inventing answers. Portal credentials, if used, stay in
-`my_profile/secrets/`; the credential helper always masks reads, and if the harness cannot enter a
-password without exposing it, enter it manually.
+`init` is idempotent: it creates the simplified directory tree, an empty `profile.json` skeleton,
+an empty Answer Bank, and a header-only company list only when missing. It never overwrites
+existing files, never creates fake personal data or applications, and never creates the tracker.
+Remove the `JOB_AGENT_PROFILE_DIR` setting to return to the default repo `my_profile/`.
+
+### Master resume and profile review
+
+1. Put your master resume somewhere local and run
+   `python scripts/runtime/onboarding.py resume "<path-to-resume>"`.
+   PDF, DOCX, TXT, and MD are accepted. The original is preserved as the master resume in
+   `my_profile/career/resume/` (an existing master resume is never overwritten).
+2. Extraction writes `my_profile/career/resume/resume-review.json` with contact, education,
+   experience (title, employer, dates, details), employers, job titles, employment dates, skills,
+   projects, certifications, and professional experience found in the resume. Nothing is saved to
+   `profile.json` yet.
+3. Inspect/edit the review artifact, then confirm explicitly:
+   `python scripts/runtime/onboarding.py confirm-resume --approve`.
+   Work authorization, sponsorship, immigration status, salary expectations, and legal
+   declarations are never inferred from the resume; add them yourself through onboarding/terminal
+   or `profile.json`. The first `start` onboarding still walks through missing eligibility,
+   logistics, and application-basics questions in small batches.
+
+### Job preferences
+
+Preferences live in `my_profile/profile.json` under `preferences` (for example `target_titles`,
+`locations`, `work_modes`, `relocation`, `salary_floor`, `exclusions`) with no invented defaults.
+The approved company list remains `my_profile/career/preferences/companies.md` /
+`companies.json` for existing job-scanning compatibility. Manage them with:
+
+```powershell
+python scripts/runtime/onboarding.py preferences init
+python scripts/runtime/onboarding.py preferences set locations '["Detroit, MI"]'
+python scripts/runtime/onboarding.py preferences validate
+```
+
+Empty preferences are reported as `Optional` and do not block profile initialization or other
+unrelated operations.
+
+### Answer Bank and approval status
+
+`my_profile/career/answers/answers-bank.json` keeps the existing schema
+`{"version": 1, "updated_at": ..., "answers": {question: answer}}` with an optional backward-compatible
+`metadata` map for approval state and dates. Matching behavior is unchanged (exact, normalized
+containment, token overlap). Initialize and manage it with:
+
+```powershell
+python scripts/runtime/answers.py init
+python scripts/runtime/answers.py add "Willing to relocate?" "Yes"
+python scripts/runtime/answers.py review
+python scripts/runtime/answers.py approve "Willing to relocate?"
+python scripts/runtime/answers.py find "Will you relocate?" --approved-only
+python scripts/runtime/answers.py revoke "Willing to relocate?"
+python scripts/runtime/answers.py update "Willing to relocate?" "No"
+python scripts/runtime/answers.py delete "Willing to relocate?"
+python scripts/runtime/answers.py needs-review
+```
+
+Approval states:
+
+- `approved` — explicitly reviewed and approved by the user; the agent may reuse it.
+- `needs_review` — new, edited, or legacy unapproved answer; confirm before reuse.
+- `restricted` — legal/immigration/sensitive question (work authorization, sponsorship,
+  background checks, legal attestations, salary, EEO, etc.); always requires explicit per-use
+  confirmation and can never be approved for automatic reuse. Never guess these answers.
+
+Existing legacy answer-bank files are preserved and read as `needs_review` (or `restricted`) until
+you explicitly approve individual answers; nothing is imported or migrated from legacy `data/`.
+When the bank is missing, commands return setup guidance instead of invented answers.
+
+### Excel tracker
+
+Create it only when requested with `python scripts/runtime/onboarding.py tracker-init` or
+`python scripts/runtime/tracker.py init`. It creates the fixed 12-column Applications sheet,
+Legend sheet, formatting, and validations, never overwrites an existing workbook, and adds no
+fake rows. Missing or invalid trackers are reported without blocking unrelated profile
+operations.
+
+### Readiness report
+
+Run `python scripts/runtime/onboarding.py status` for structured JSON or `status --text` for a
+human summary. It evaluates each operation independently with `Ready`, `Missing`, `Optional`,
+`Needs review`, or `Invalid`: profile basics, resume tailoring (needs master resume), job scanning
+(needs approved companies; missing Answer Bank/tracker do not block it), answer-bank reuse
+(unapproved/restricted answers are not auto-reused), application fill, preferences, and tracker.
+It never prints profile values, answer text, or credentials.
+
+The terminal commands are thin adapters over reusable backend services documented in
+[scripts/services/README.md](scripts/services/README.md); a future UI/API can invoke the same
+functions for upload, profile review, preferences, Answer Bank management, and readiness display.
+
+Portal credentials, if used, stay in `my_profile/secrets/`; the credential helper always masks
+reads, and if the harness cannot enter a password without exposing it, enter it manually. Create
+session state with `python scripts/runtime/checkpoint.py init` (also done by first `start`).
 
 Reusable templates (`templates/resume.html`, `templates/cover-letter.html`), prompts (`agent/`),
 skills, and scripts are public repository assets and stay outside `my_profile/`; never put user
