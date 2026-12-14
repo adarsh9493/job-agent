@@ -1,7 +1,7 @@
 """Workflow contract tests.
 
 These tests are the guard rails for G1 (the flow never breaks when something changes) and
-G4 (works with any harness). They run on fixtures only - never on real data/.
+G4 (OpenCode is the only supported environment). They run on fixtures only - never on real data/.
 """
 import contextlib
 import io
@@ -42,10 +42,8 @@ SKILL_NAMES = {
 # Root allowlist: anything else at the top level fails the build (G5).
 ALLOWED_ROOT_FILES = {
     ".gitignore",
-    ".mcp.json",
     "AGENTS.md",
     "CHANGELOG.md",
-    "CLAUDE.md",
     "LICENSE",
     "PREREQUISITES.md",
     "README.md",
@@ -54,13 +52,12 @@ ALLOWED_ROOT_FILES = {
     "requirements.txt",
 }
 ALLOWED_ROOT_DIRS = {
-    ".claude",
     ".git",
-    ".github",
     ".venv",
     ".vscode",
     "agent",
     "data",
+    "my_profile",
     "scripts",
     "templates",
     "tests",
@@ -113,7 +110,7 @@ class LayoutTests(unittest.TestCase):
         stray = [
             p for p in ROOT.rglob("SKILL.md")
             if not ignored & set(p.relative_to(ROOT).parts)
-            and not {"agent", ".claude", ".github"} & set(p.relative_to(ROOT).parts)
+            and "agent" not in p.relative_to(ROOT).parts
         ]
         self.assertEqual(stray, [])
         self.assertEqual(list((ROOT / "agent").rglob("*.py")), [])
@@ -130,24 +127,17 @@ class AdapterTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_every_mcp_config_contains_pinned_playwright(self):
-        configs = {
-            ".vscode/mcp.json": ("servers",),
-            ".mcp.json": ("mcpServers",),
-            "opencode.jsonc": ("mcp", "servers"),
-        }
-        for rel, keys in configs.items():
-            data = json.loads(read(ROOT / rel))
-            for key in keys:
-                data = data[key]
-            self.assertIn("playwright", data, rel)
-            entry = data["playwright"]
-            args = entry.get("args", entry.get("command", [])[1:])
-            self.assertIn("-y", args)
-            self.assertTrue(
-                any(arg.startswith("@playwright/mcp@") for arg in args), rel
-            )
-            self.assertFalse(any("@latest" in arg for arg in args), rel)
+    def test_opencode_config_contains_pinned_playwright(self):
+        data = json.loads(read(ROOT / "opencode.jsonc"))["mcp"]["servers"]
+        self.assertEqual(set(data), {"playwright"})
+        entry = data["playwright"]
+        self.assertEqual(entry["type"], "local")
+        args = entry["command"][1:]
+        self.assertIn("-y", args)
+        self.assertTrue(
+            any(arg.startswith("@playwright/mcp@") for arg in args), "opencode.jsonc"
+        )
+        self.assertFalse(any("@latest" in arg for arg in args), "opencode.jsonc")
 
     def test_canonical_files_name_no_harness_or_tool(self):
         for path in canonical_files():

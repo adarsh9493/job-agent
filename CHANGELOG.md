@@ -3,6 +3,34 @@
 All notable changes to this project. Maintenance sessions follow the phase plan in the
 maintenance brief; every phase records its test state here.
 
+## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
+
+### Phase 1 - privacy cleanup and OpenCode-only (2026-12-14)
+
+- Removed personal data from the tracked tree: the copyright holder, the personal name in the
+  review checklist, education/degree/EEO/sponsorship facts, tenure and employer history, and a
+  personal email in a docstring. Canonical instructions now reference `profile.json` instead of
+  baked-in profile facts.
+- Removed the Claude Code and GitHub Copilot integrations (`CLAUDE.md`, `.claude/`,
+  `.github/copilot-instructions.md`, `.github/skills/`, `.mcp.json`, `.vscode/mcp.json`).
+  `sync_adapters.py` now generates only `opencode.jsonc` from `agent/mcp.json`.
+- `.gitignore`: added `my_profile/`, `.env*`, credential/private-key patterns, and local runtime
+  artifacts; removed the VS Code MCP exception.
+- Docs describe OpenCode as the only supported environment and `my_profile/` as the profile root
+  (migration pending); `agent/TOOLS.md` maps capabilities to OpenCode tools only.
+- Added `tests/test_privacy.py`: gitignore coverage in a temporary repository, tracked-file PII
+  scans, OpenCode-only layout checks, and a guard that `sync_adapters.py` generates only
+  `opencode.jsonc`.
+
+#### Test state (2026-12-14)
+
+| Run | Command | Result |
+|---|---|---|
+| Full suite | `python -m unittest discover -s tests` | **95 run, 2 failed, 1 skipped** - both failures pre-existing: `AGENTS.md` is 5,148 B vs the 5,120 B budget (it was 5,182 B before this phase), and the lock test uses a hard-coded `2026-10-31` lease that is stale under the 12-hour rule; the skipped test is the opt-in `JOB_AGENT_PERSONAL_NAME` scan |
+| Config | `sync_adapters.py --check` | `{"ok":true,"generated":1,"changed":0}` |
+| Dry run | `dry_run.py --verbose` | `ok: true`, submit stubbed |
+| Context | `context_report.py --verbose` | session start 1,573 tokens, worst phase 9,975, `over_budget: ["AGENTS.md"]` |
+
 ## [Unreleased] - maintenance refactor (branch `refactor/harness-agnostic`)
 
 ### Phase 0 - Safety net (2026-10-31)
@@ -12,8 +40,8 @@ maintenance brief; every phase records its test state here.
 - Data backup: `data/backups/pre-refactor-2026-10-31.zip` (13.6 MB, 207 entries).
   Regenerable Chrome profile caches under `data/vault/` are excluded; `credentials.txt`,
   all JSON, tracker, applications and portal notes are included. Nothing deleted.
-- Real Python 3.12.10 installed (`C:\Users\adars\AppData\Local\Programs\Python\Python312`),
-  `.venv` created, Playwright Chromium installed.
+- Real Python 3.12.10 installed in the default per-user location, `.venv` created, Playwright
+  Chromium installed.
 - `requirements.txt` added with exact pins: `playwright==1.64.1`, `openpyxl==3.1.5`,
   `pypdf==6.21.4`.
 - `@playwright/mcp` pinned from `@latest` to `0.0.84` in `.vscode/mcp.json`.

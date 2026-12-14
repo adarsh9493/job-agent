@@ -4,7 +4,7 @@
     python scripts/runtime/creds.py list
     python scripts/runtime/creds.py get --domain generalmotors
     printf '%s' "$PW" | python scripts/runtime/creds.py set --key workday_foo_password --password-stdin
-    python scripts/runtime/creds.py new --key workday_foo --username adarsh.9493@gmail.com
+    python scripts/runtime/creds.py new --key workday_foo --username you@example.com
 
 Secrets are always masked. `new` generates a 24-character password, stores it, and never prints it.
 There is no command-line option that reveals a password.

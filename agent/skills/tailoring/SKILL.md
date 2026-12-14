@@ -41,7 +41,8 @@ Length: **2 pages is the target; 3 pages allowed.** Never cut real, relevant con
 4. **Key Projects & Programs** — every project/program from the master, scannable at a glance.
 5. **Professional Experience** — each role lists its **projects as labelled sub-blocks** (project
    name + dates + its own bullets). Never bury project names in a run-on company line.
-6. **Education** — CSU Fullerton (2017) + JNTU (2014) only. **Never Trine University.**
+6. **Education** — entries exactly as they appear in the master resume and `profile.json`. Never
+   add a school, degree, or date that is not there.
 7. **Additional** — only if there is real content (certifications, tools). Omit if empty.
 
 Project presentation and ATS rules: `reference/resume-structure.md`.

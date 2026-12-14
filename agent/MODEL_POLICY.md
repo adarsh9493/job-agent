@@ -17,7 +17,7 @@ Deterministic work. A script does the real work; the model only calls it and rea
 | Answers bank lookup/add | `scripts/runtime/answers.py` |
 | Match score, PDF verify | `scripts/tailoring/match_score.py`, `verify_pdf.py` |
 | Archive, checkpoint | `scripts/runtime/archive.py`, `checkpoint.py` |
-| Mail watch | `scripts/runtime/gmail.py` |
+| Mail watch | `scripts/runtime/mail.py` |
 | URL allowlist, pre-submit gate | `scripts/runtime/guard.py`, `presubmit.py` |
 
 ## Heavy tier - stronger model

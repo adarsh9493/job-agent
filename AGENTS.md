@@ -45,15 +45,15 @@ python scripts/runtime/queue.py view
    all / I accept; else close/× or I do not accept) with a real click before anything else;
    re-check after each fresh navigation.
 9. **Never press Enter/Return inside form fields** — Greenhouse react-selects trigger the implicit
-   Submit (Lucid 2026-10-12); close menus with Escape. **Review every filled form twice before
+   Submit; close menus with Escape. **Review every filled form twice before
    Submit** (pass 1 truth & eligibility, pass 2 completeness & accuracy —
    `application-fill/reference/review-checklist.md`). The agent submits **on its own** when both
    passes are clean. Attach the cover letter when the portal offers an upload field; no field is
    not a blocker (record it). Only then click Submit.
 10. **Write like a human.** Free text (answers, "why this role", cover letters, recruiter messages)
     must read like the user talking — natural, specific, plain-spoken; no resume-speak, buzzwords,
-    or templated filler. Real experience only; never state an untrue tenure — **9+ years
-    total** (Apr 2017 → present), **Ford Feb 2021 → present (~5.5 yrs, contract via Actalent)**.
+    or templated filler. Real experience only; never state an untrue tenure — take every employer,
+    title, date, and total years from the master resume and `profile.json`.
     Prefer concrete detail (CAN logs, HIL/SIL rigs, target hardware) to adjectives.
 11. **Be autonomous — don't lean on the user.** Decide, act, record. Save each new answer to the
     answers bank immediately; self-answer anything consistent with the profile; batch genuinely
