@@ -12,7 +12,8 @@ responses.
 
 `data/tracker/applications.xlsx` — two sheets: `Applications` (the data) and `Legend` (the color
 key). Initialize a fresh clone with `python scripts/runtime/tracker.py init`; it creates the exact
-schema if missing and leaves an existing workbook untouched.
+schema if missing and leaves an existing workbook untouched. If the workbook is missing, `summary`
+exits 3 with a message instead of raising or creating one.
 
 ## Columns (exactly these 12, in this order — do not add, remove, or reorder)
 

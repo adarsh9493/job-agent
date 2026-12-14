@@ -42,7 +42,10 @@ instructions.
 ## Requirements
 
 See [SETUP.md](SETUP.md) for installation and [PREREQUISITES.md](PREREQUISITES.md) for version
-details. Install and authenticate the required tools before the first run.
+details. Install and authenticate the required tools before the first run. Run every Python helper
+with the project virtual environment — `.\.venv\Scripts\python.exe` on Windows,
+`.venv/bin/python` on macOS/Linux — because a bare `python` may be a global interpreter without the
+pinned packages.
 
 ## How to start
 

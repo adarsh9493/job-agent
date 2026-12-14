@@ -9,6 +9,8 @@
         --note "Recruiter screen booked"
 
 Output is one line of JSON. The workbook schema is fixed (see agent/skills/tracker/SKILL.md).
+`summary` needs an existing workbook: when it is missing it prints an actionable message on
+stderr and exits 3 without creating or touching anything.
 """
 from __future__ import annotations
 
@@ -274,7 +276,13 @@ def main(argv: list[str] | None = None) -> int:
         emit(has_applied(args.company, args.job_id, args.url, args.title))
         return 0
     if args.command == "summary":
-        emit(summary())
+        path = TRACKER_PATH
+        if not os.path.isfile(path):
+            print(f"tracker: no workbook at {path}; run "
+                  f"'python scripts/runtime/tracker.py init' to create an empty tracker "
+                  f"(nothing was created and nothing was changed)", file=sys.stderr)
+            return 3
+        emit(summary(path))
         return 0
     if args.command == "add":
         emit(add(

@@ -1,6 +1,11 @@
 #!/usr/bin/env python
-"""Archive application folders that contain confirmation evidence."""
+"""Archive application folders that contain confirmation evidence.
 
+    python scripts/runtime/archive.py            # move confirmed folders to history/
+    python scripts/runtime/archive.py --help     # usage only; moves nothing
+"""
+
+import argparse
 import os
 import shutil
 import sys
@@ -62,9 +67,12 @@ def archive_applied_folders(current_dir=CURRENT_DIR, history_dir=HISTORY_DIR):
     return results
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.parse_args(argv)
+
     print("=== Archive confirmed applications ===")
-    results = archive_applied_folders()
+    results = archive_applied_folders(CURRENT_DIR, HISTORY_DIR)
     moved = [(name, detail) for name, action, detail in results if action == "moved"]
     left = [name for name, action, _ in results if action == "left"]
     conflicts = [name for name, action, _ in results if action == "conflict"]

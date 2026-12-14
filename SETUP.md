@@ -7,7 +7,8 @@ See [agent/TOOLS.md](agent/TOOLS.md).
 
 ## Install runtime dependencies
 
-From the repository root in PowerShell:
+Create and use the project virtual environment so the pinned packages are always the ones on
+`sys.path`. Windows (PowerShell):
 
 ```powershell
 py -3.12 -m venv .venv
@@ -17,10 +18,32 @@ py -3.12 -m venv .venv
 node --version
 ```
 
+macOS / Linux:
+
+```bash
+python3.12 -m venv .venv
+./.venv/bin/python -m pip install --upgrade pip
+./.venv/bin/python -m pip install -r requirements.txt
+./.venv/bin/python -m playwright install chromium
+node --version
+```
+
 `requirements.txt` contains the pinned Python dependencies. Node.js 20+ supplies `npx`, used by the
 pinned `@playwright/mcp@0.0.84` browser server. A system Chrome installation is not used to render
-PDFs; Playwright's installed Chromium is used. If using another OS, adapt the venv commands and run
-all validation gates before a RUN session.
+PDFs; Playwright's installed Chromium is used.
+
+## Python interpreter
+
+Every command that runs Python must use the venv interpreter:
+
+- Windows: `.\.venv\Scripts\python.exe`, or activate once with `.\.venv\Scripts\Activate.ps1`.
+- macOS / Linux: `.venv/bin/python`, or activate once with `source .venv/bin/activate`.
+
+A bare `python` or `python3` can resolve to a global interpreter without the pinned packages, and
+the helper scripts fail with `ModuleNotFoundError` there. Run the validation gate with the venv
+interpreter too: `validate_all.py` runs every check under the interpreter that starts it
+(`sys.executable`), so a global interpreter would test the wrong environment. Do not install the
+pins globally.
 
 ## Connect OpenCode
 

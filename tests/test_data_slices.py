@@ -198,6 +198,33 @@ class TrackerSliceTests(unittest.TestCase):
             self.assertFalse(result["ok"])
             self.assertIn("no matching row", result["error"])
 
+    def test_summary_reports_a_missing_workbook_without_creating_one(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "tracker" / "applications.xlsx"
+            error = io.StringIO()
+            with patch.object(tracker, "TRACKER_PATH", path), \
+                    contextlib.redirect_stderr(error):
+                code, out = captured(tracker.main, ["summary"])
+            self.assertEqual(code, 3)
+            self.assertEqual(out, "")
+            self.assertIn(str(path), error.getvalue())
+            self.assertIn("tracker.py init", error.getvalue())
+            self.assertFalse(path.exists())
+            self.assertFalse(path.parent.exists())
+
+    def test_summary_cli_reads_an_existing_workbook_without_writing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = self.workbook(Path(temp_dir) / "applications.xlsx")
+            tracker.add("Lucid Motors", "ADAS Validation Engineer", path=path, status="Applied")
+            before = path.read_bytes()
+            with patch.object(tracker, "TRACKER_PATH", path):
+                code, out = captured(tracker.main, ["summary"])
+            self.assertEqual(code, 0)
+            payload = json.loads(out)
+            self.assertEqual(payload["total"], 1)
+            self.assertEqual(payload["by_status"], {"Applied": 1})
+            self.assertEqual(path.read_bytes(), before)
+
 
 COMPANIES_FIXTURE = """# Target Companies (test fixture)
 
@@ -306,6 +333,51 @@ class SweepNextTests(unittest.TestCase):
             code, out = captured(sweep.main)
         self.assertEqual(code, 0)
         self.assertIsNone(json.loads(out)["next"])
+
+    def test_next_without_a_tracker_plans_from_an_empty_history(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            companies = Path(temp_dir) / "companies.md"
+            companies.write_text(COMPANIES_FIXTURE, encoding="utf-8")
+            missing = Path(temp_dir) / "missing.xlsx"
+            with patch.object(sweep, "TRACKER", str(missing)), \
+                    patch.object(sweep, "STATE", str(Path(temp_dir) / "state.json")), \
+                    patch.object(sweep, "COMPANIES_JSON", str(Path(temp_dir) / "companies.json")):
+                code, out = captured(sweep.main,
+                                    ["--next", "--companies-file", str(companies)])
+
+        payload = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["next"], "Target Automotive")
+        self.assertIn("tracker.py init", payload["tracker"])
+        self.assertFalse(missing.exists())
+
+    def test_next_uses_the_tracker_when_it_exists(self):
+        import openpyxl
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            companies = Path(temp_dir) / "companies.md"
+            companies.write_text(COMPANIES_FIXTURE, encoding="utf-8")
+            workbook_path = Path(temp_dir) / "applications.xlsx"
+            book = openpyxl.Workbook()
+            sheet = book.active
+            sheet.title = "Applications"
+            sheet.append(tracker.COLUMNS)
+            sheet.append(["2026-12-01", "Other Motors", "Validation Engineer", None, None,
+                          None, None, None, None, "Applied", None, None])
+            book.save(workbook_path)
+
+            with patch.object(sweep, "TRACKER", str(workbook_path)), \
+                    patch.object(sweep, "STATE", str(Path(temp_dir) / "state.json")), \
+                    patch.object(sweep, "COMPANIES_JSON", str(Path(temp_dir) / "companies.json")):
+                code, out = captured(sweep.main,
+                                    ["--next", "--companies-file", str(companies)])
+                history = sweep.last_applied()
+
+        payload = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertIn("othermotors", history)
+        self.assertNotIn("tracker", payload)
+        self.assertEqual(payload["next"], "Target Automotive")
 
 
 class BudgetTests(unittest.TestCase):

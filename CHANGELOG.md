@@ -5,6 +5,40 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 2 - runtime stability and green test baseline (2026-12-14)
+
+- `AGENTS.md` now fits the 5,120 B session budget (5,043 B) by removing duplication and dropping
+  examples that already live in the tailoring skill: no rule was removed. The rule 11 sentence that
+  restated rule 4's pause/log/continue steps is gone, and the "personal data under `data/`"
+  parenthetical duplicated the header note.
+- Run leases read the clock through `checkpoint._now()`, so lock tests inject a fixed timestamp
+  instead of depending on today's date. Production TTL behaviour (12 hours, stale replacement,
+  release, heartbeat) is unchanged and covered by new tests: active lease, lease inside the TTL,
+  expired lease replaced on acquire, released lease, plus briefing behaviour for held and stale
+  leases.
+- `sweep.py --next` no longer crashes when the tracker workbook is missing: planning proceeds with
+  an empty application history, the JSON gains a `tracker` note with the fix, the human listing
+  warns on stderr, and an empty company list is reported as such instead of "every company is
+  interview-blocked". `sweep.main()` accepts an argv list like the other helpers.
+- `tracker.py summary` no longer raises on a missing workbook: it prints an actionable message on
+  stderr and exits 3 without creating or touching anything. With a workbook present it behaves as
+  before (read-only, verified byte-identical after the call).
+- `archive.py` now has an argument parser: `--help` prints usage and exits 0 before any archiving.
+  Running with no arguments still archives confirmed folders.
+- Docs: `SETUP.md` and `PREREQUISITES.md` give Windows and macOS/Linux venv commands and state that
+  every helper (including `validate_all.py`) must run under the venv interpreter; `README.md` and
+  `requirements.txt` repeat the short form.
+
+#### Test state (2026-12-14)
+
+| Run | Command | Result |
+|---|---|---|
+| Full suite | `python -m unittest discover -s tests` | **106 run, 0 failed, 1 skipped** (baseline before this phase: 95 run, 2 failed, 1 skipped) - the skip is the opt-in `JOB_AGENT_PERSONAL_NAME` scan |
+| Config | `sync_adapters.py --check` | `{"ok":true,"generated":1,"changed":0}` |
+| Dry run | `dry_run.py --verbose` | `ok: true`, submit stubbed |
+| Context | `context_report.py --verbose` | session start 1,547 tokens, worst phase 9,968, `over_budget: []` |
+| Gate | `validate_all.py` | `{"ok":true,"gates":{"tests":true,"adapters":true,"context":true,"dry_run":true}}` |
+
 ### Phase 1 - privacy cleanup and OpenCode-only (2026-12-14)
 
 - Removed personal data from the tracked tree: the copyright holder, the personal name in the

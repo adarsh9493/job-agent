@@ -55,7 +55,8 @@ generic software QA role that could apply to anything is OUT. Re-grade folders i
 - Prefer postings from the **last 24 hours**; allow up to **7 days** only when fresher results are
   exhausted. Never queue unknown or older dates.
 - **One fresh, eligible, nonduplicate role per company per round**, in `companies.md` list order
-  from the saved rotating cursor (`python scripts/runtime/sweep.py --next`).
+  from the saved rotating cursor (`python scripts/runtime/sweep.py --next`). If that JSON carries a
+  `tracker` field, no workbook exists yet and the order ignores application history.
 - **No per-company caps, no queue cap, no cooling period.** Only company-stated application limits
   and the active-interview blocklist apply. Stale spacing settings in `state.json` must not cool a
   company.

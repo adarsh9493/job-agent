@@ -142,6 +142,8 @@ def key(name: str) -> str:
 def _rows():
     import openpyxl
 
+    if not os.path.isfile(TRACKER):
+        return []
     ws = openpyxl.load_workbook(TRACKER, data_only=True)["Applications"]
     out = []
     for row in ws.iter_rows(min_row=2, values_only=True):
@@ -332,7 +334,7 @@ def status(company: str, today: date | None = None) -> dict:
             "interview_blocked": interview_blocked, "reason": reason}
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--company")
     ap.add_argument("--today")
@@ -340,22 +342,27 @@ def main() -> int:
     ap.add_argument("--companies-file", default=COMPANIES)
     ap.add_argument("--next", action="store_true",
                     help="print only the next company to work (JSON)")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     today = datetime.strptime(args.today, "%Y-%m-%d").date() if args.today else date.today()
+    tracker_missing = not os.path.isfile(TRACKER)
 
     if args.next:
         entries = plan(today, args.companies_file, args.cursor)
         nxt = next((entry for entry in entries if not entry.get("interview_blocked")), None)
         if nxt is None:
-            print(json.dumps({"next": None, "reason": "every company is interview-blocked"},
-                             separators=(",", ":")))
+            reason = ("no approved companies in companies.md" if not entries
+                      else "every company is interview-blocked")
+            print(json.dumps({"next": None, "reason": reason}, separators=(",", ":")))
             return 0
-        print(json.dumps({
+        payload = {
             "next": nxt["company"],
             "last": nxt["last"].isoformat() if nxt["last"] else None,
             "days": nxt["days"],
             "index": nxt["idx"],
-        }, separators=(",", ":")))
+        }
+        if tracker_missing:
+            payload["tracker"] = f"missing: {TRACKER} (run tracker.py init)"
+        print(json.dumps(payload, separators=(",", ":")))
         return 0
 
     if args.company:
@@ -368,6 +375,9 @@ def main() -> int:
         return 1 if s.get("interview_blocked") else 0
 
     entries = plan(today, args.companies_file, args.cursor)
+    if tracker_missing:
+        print(f"sweep: no tracker workbook at {TRACKER}; planning without application history "
+              f"(create it with 'python scripts/runtime/tracker.py init')", file=sys.stderr)
     start = next((e["company"] for e in entries if e.get("start")), "?")
     print(f"approved-company order (rotating cursor) — {today}\n"
           f"round starts at: {start}\n")

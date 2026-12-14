@@ -53,14 +53,13 @@ python scripts/runtime/queue.py view
 10. **Write like a human.** Free text (answers, "why this role", cover letters, recruiter messages)
     must read like the user talking — natural, specific, plain-spoken; no resume-speak, buzzwords,
     or templated filler. Real experience only; never state an untrue tenure — take every employer,
-    title, date, and total years from the master resume and `profile.json`.
-    Prefer concrete detail (CAN logs, HIL/SIL rigs, target hardware) to adjectives.
+    title, date, and total years from the master resume and `profile.json`. Prefer concrete detail to
+    adjectives; the tailoring skill holds the examples.
 11. **Be autonomous — don't lean on the user.** Decide, act, record. Save each new answer to the
     answers bank immediately; self-answer anything consistent with the profile; batch genuinely
-    required questions; ask at most once per session. Legal/eligibility unknowns (rule 4) are
-    the only exception: pause that application, inform the user, log the blocker, continue. Target
-    zero input between "start" and "stop"; a brand-new user reaches full autonomy within 5
-    applications. Keep the setup user-agnostic (personal data under `data/`).
+    required questions; ask at most once per session. Legal/eligibility unknowns (rule 4) are the
+    only exception. Target zero input between "start" and "stop"; a brand-new user reaches full
+    autonomy within 5 applications. Keep the setup user-agnostic.
 12. **Use one visible browser page only.** Reuse it sequentially; never open parallel pages. Close
     finished and remaining pages when supported, and verify closure. If controls expose no page/close
     operation, open none and report that; never claim closure.

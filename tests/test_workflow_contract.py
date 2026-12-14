@@ -449,6 +449,45 @@ class ArchiveTests(unittest.TestCase):
             self.assertTrue((history / "Applied").is_dir())
             self.assertTrue(queued.is_dir())
 
+    def test_help_prints_usage_and_has_no_archive_side_effects(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            current = Path(temp_dir) / "current"
+            history = Path(temp_dir) / "history"
+            applied = current / "Applied"
+            applied.mkdir(parents=True)
+            (applied / "confirmation_screenshot.png").touch()
+
+            out = io.StringIO()
+            with patch.object(archive, "CURRENT_DIR", str(current)), \
+                    patch.object(archive, "HISTORY_DIR", str(history)), \
+                    contextlib.redirect_stdout(out), \
+                    self.assertRaises(SystemExit) as raised:
+                archive.main(["--help"])
+
+            self.assertEqual(raised.exception.code, 0)
+            self.assertIn("usage", out.getvalue().lower())
+            self.assertTrue(applied.is_dir())
+            self.assertFalse((history / "Applied").exists())
+            self.assertFalse(history.exists())
+
+    def test_main_without_arguments_still_archives_confirmed_folders(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            current = Path(temp_dir) / "current"
+            history = Path(temp_dir) / "history"
+            applied = current / "Applied"
+            applied.mkdir(parents=True)
+            (applied / "confirmation_screenshot.png").touch()
+
+            out = io.StringIO()
+            with patch.object(archive, "CURRENT_DIR", str(current)), \
+                    patch.object(archive, "HISTORY_DIR", str(history)), \
+                    contextlib.redirect_stdout(out):
+                code = archive.main([])
+
+            self.assertEqual(code, 0)
+            self.assertTrue((history / "Applied").is_dir())
+            self.assertIn("moved: 1", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

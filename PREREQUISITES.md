@@ -10,9 +10,9 @@ servers listed in `agent/TOOLS.md`.
 | Component | Required baseline |
 |---|---|
 | OS | Windows 10/11 (other OSes require a local validation pass) |
-| Python | 3.12 |
-| Python packages | Exact pins in `requirements.txt` |
-| Playwright browser | Chromium installed with `python -m playwright install chromium` |
+| Python | 3.12 in the project virtual environment `.venv` |
+| Python packages | Exact pins in `requirements.txt`, installed into `.venv` |
+| Playwright browser | Chromium installed into `.venv` with `python -m playwright install chromium` |
 | Node.js | 20+ and `npx` for the pinned `@playwright/mcp@0.0.84` server |
 | Git | Required to clone and update the repository |
 | OpenCode | Current release with browser and mail MCP servers |
@@ -21,7 +21,7 @@ servers listed in `agent/TOOLS.md`.
 OpenCode is the only supported environment. The repository ships no adapters for other tools;
 configure the Playwright and mail MCP servers inside OpenCode.
 
-Install from the repository root (PowerShell):
+Install from the repository root with the project virtual environment. Windows (PowerShell):
 
 ```powershell
 py -3.12 -m venv .venv
@@ -29,6 +29,19 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m playwright install chromium
 ```
+
+macOS / Linux:
+
+```bash
+python3.12 -m venv .venv
+./.venv/bin/python -m pip install --upgrade pip
+./.venv/bin/python -m pip install -r requirements.txt
+./.venv/bin/python -m playwright install chromium
+```
+
+Run every helper script with that interpreter (`.venv\Scripts\python.exe` on Windows,
+`.venv/bin/python` on macOS/Linux) or after activating the venv. A bare `python`/`python3` may be
+a global interpreter without the pinned packages; do not install them globally.
 
 ## Required OpenCode capabilities
 
