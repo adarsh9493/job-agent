@@ -192,7 +192,32 @@ It never prints profile values, answer text, or credentials.
 
 The terminal commands are thin adapters over reusable backend services documented in
 [scripts/services/README.md](scripts/services/README.md); a future UI/API can invoke the same
-functions for upload, profile review, preferences, Answer Bank management, and readiness display.
+functions for upload, profile review, preferences, Answer Bank management, readiness display, and
+full-JD matching.
+
+## Full-JD matching
+
+After onboarding is confirmed, evaluate a complete job description instead of relying on the job
+title:
+
+```powershell
+python scripts/runtime/match_job.py analyze --jd path\to\job-description.md --title "ADAS Validation Engineer"
+python scripts/runtime/match_job.py evaluate --jd path\to\job-description.md --company "Fixture Motors"
+python scripts/runtime/match_job.py evaluate --job-folder my_profile\applications\history\current\Job_Folder
+python scripts/runtime/match_job.py rank --job-folder folderA --job-folder folderB --tiers A,B --text
+```
+
+Results classify the role as **Tier A — Strong match**, **Tier B — Potential match**, or **Tier C —
+Weak match**, with a reproducible score breakdown and explanations of direct, transferable,
+partial, and missing evidence, mandatory vs preferred gaps, potential constraints, and items needing
+user confirmation. Work authorization, sponsorship, and clearance are never inferred: missing
+confirmed profile information is reported as `Needs confirmation`, not an automatic rejection.
+Soft preferences reduce ranking score; only explicit `hard_exclusions` or an explicit profile
+contradiction create a hard constraint. Missing job descriptions are reported as `Incomplete
+analysis`, never as Tier C. `fresh_scan.py --include-adjacent` can surface related-title postings
+for full-JD review while the existing strict tester-title default and approved-company/duplicate
+gates remain intact. Use `JOB_AGENT_PROFILE_DIR` to run matching against an isolated temporary
+profile. Full service interfaces are in [scripts/services/README.md](scripts/services/README.md).
 
 Portal credentials, if used, stay in `my_profile/secrets/`; the credential helper always masks
 reads, and if the harness cannot enter a password without exposing it, enter it manually. Create

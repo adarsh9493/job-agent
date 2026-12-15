@@ -89,6 +89,64 @@ expectations, and legal declarations are never inferred from a resume. `onboardi
 reports each operation independently (`Ready`, `Missing`, `Optional`, `Needs review`, `Invalid`)
 and never exposes profile values, answer text, or credentials.
 
+## Full-JD matching
+
+Beyond the title-only discovery prefilter and the legacy tailored-PDF `Match %` score
+(`scripts/tailoring/match_score.py`, kept for tracker compatibility), the matching engine
+analyzes the complete job description and compares it with the confirmed profile, approved Answer
+Bank entries, and explicit job preferences. Reusable services are documented in
+[scripts/services/README.md](scripts/services/README.md); the terminal adapter is
+`scripts/runtime/match_job.py`.
+
+```powershell
+python scripts/runtime/match_job.py analyze --jd path/to/job-description.md --title "ADAS Validation Engineer"
+python scripts/runtime/match_job.py evaluate --jd path/to/job-description.md --company "Fixture Motors"
+python scripts/runtime/match_job.py evaluate --job-folder my_profile/applications/history/current/Job_Folder
+python scripts/runtime/match_job.py rank --job-folder folderA --job-folder folderB --text
+```
+
+- **JD extraction:** role title/company/location/work mode/employment type/seniority; mandatory
+  and preferred skills, tools, experience, domain knowledge, education, certifications,
+  responsibilities, and industry experience; potential constraints (location, travel, work
+  authorization, sponsorship, clearance, employment type). Repeated keywords are deduplicated;
+  missing or partial descriptions are marked incomplete/partial rather than invented.
+- **Candidate evidence:** only confirmed `profile.json` sections and explicitly approved Answer
+  Bank entries are used (plus explicitly supplied confirmed master-resume text). Unconfirmed
+  resume-review artifacts and unapproved answers are ignored. Evidence is classified as direct,
+  transferable, partial, missing, or needs confirmation. Missing evidence is never treated as
+  proof that the user lacks a skill or experience.
+- **Tier A — Strong match:** strong mandatory coverage, at least adequate responsibility alignment,
+  no hard constraint, and at most limited noncritical gaps. Preferred gaps do not force a lower
+  tier.
+- **Tier B — Potential match:** meaningful mandatory/transferable alignment with some core gaps or
+  items needing clarification; still worth review. Adjacent experience and preferred gaps do not
+  eliminate a role.
+- **Tier C — Weak match:** major mandatory evidence gaps or an explicit hard constraint/exclusion,
+  always with an explanation. A different job title alone never causes Tier C.
+- **Scoring:** required component weights are skills 35%, responsibilities 25%, domain 15%,
+  experience 15%, education 5%, certifications 5% (only categories present in the JD count);
+  direct/transferable/partial/missing evidence weights are 1.0/0.6/0.3/0; preferred coverage is
+  15% when present; soft preference mismatches subtract up to 30 points. Every result includes the
+  component breakdown, weights, counts, and explanation; the score is reproducible and is not used
+  to disguise missing information.
+- **Hard vs soft:** soft preferences (`target_titles`, `locations`, `work_modes`,
+  `employment_types`, `salary_floor`, `exclusions`) reduce ranking score and never auto-eliminate;
+  explicitly configured `hard_exclusions` or an explicit profile contradiction on a legal
+  requirement can make a hard constraint (Tier C). Unknown work authorization/sponsorship/clearance
+  is always reported as `Needs confirmation`, never inferred or auto-rejected, and legal answers
+  are never guessed.
+- **Structured results and ranking:** each result includes job metadata and original URL, tier,
+  score, analysis completeness, status, confidence, strong/partial/transferable/missing
+  qualifications, mandatory and preferred gaps, constraints, items requiring confirmation,
+  score breakdown, and explanation. `rank_jobs` orders A > B > C > incomplete then score then
+  preference alignment; `rank_jobs_report` preserves explicitly filtered `omitted` jobs and
+  explains why each ranked result is ordered where it is. Missing JDs are `Incomplete analysis`,
+  never Tier C.
+- **Discovery:** `scripts/scan/fresh_scan.py --include-adjacent` surfaces related-title postings
+  (`ADJACENT`) for full-JD review while preserving the existing strict tester-title default,
+  approved-company filtering, source adapters, dedupe/tracker/guard gates, and user exclusions.
+  Approved Answer Bank/service and confirmed-profile rules from onboarding remain unchanged.
+
 ## Operating constraints
 
 - Background job discovery uses `scripts/scan/fresh_scan.py` only. The visible browser is opened only
@@ -148,10 +206,10 @@ agent/            Canonical instructions - the only place to edit
   MODEL_POLICY.md   light vs heavy model tiers
   mcp.json          canonical MCP servers
 scripts/          Executable helpers (no policy text)
-  runtime/          boot, state, answers, onboarding, tracker, queue, sweep, events, creds, mail,
-                    guard, presubmit, checkpoint, migration, archive
-  services/         reusable onboarding/profile/answer-bank/preferences/tracker/readiness backend
-                    (README.md documents the UI-ready interfaces)
+  runtime/          boot, state, answers, onboarding, match_job, tracker, queue, sweep, events,
+                    creds, mail, guard, presubmit, checkpoint, migration, archive
+  services/         reusable onboarding/profile/answer-bank/preferences/tracker/readiness and
+                    full-JD matching backend (README.md documents the UI-ready interfaces)
   scan/             fresh_scan
   tailoring/        gen, build_all, render_pdf, verify_pdf, match_score
   maintenance/      MAINTAIN.md, sync_adapters, context_report, validate_all, dry_run

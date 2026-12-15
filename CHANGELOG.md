@@ -5,6 +5,47 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 5 - full job description analysis and intelligent job matching (2026-12-14)
+
+- Added reusable full-JD matching services under `scripts/services/`:
+  `jd_analysis_service.py`, `candidate_evidence_service.py`, and `matching_service.py`, plus the
+  thin terminal adapter `scripts/runtime/match_job.py` (`analyze`, `evaluate`, `rank`).
+- JD extraction covers role metadata (title, company, location, work mode, employment type,
+  seniority), mandatory versus preferred skills/tools/experience/domain/education/certifications/
+  responsibilities/industry experience, potential constraints (location, travel, work
+  authorization, sponsorship, clearance, employment type), unspecified content, and analysis
+  completeness. Missing/short descriptions are marked incomplete and never filled with invented
+  requirements; repeated JD/metadata analyses are cached as isolated copies.
+- Candidate evidence uses only confirmed `profile.json` sections, optionally supplied confirmed
+  resume text, and explicitly approved Answer Bank entries; unconfirmed resume-review artifacts,
+  unapproved answers, legacy `data/`, and personal contact values are never promoted into verified
+  evidence. Evidence is classified as direct, transferable, partial, missing, or needs confirmation;
+  missing evidence is never described as proof of lack.
+- Explainable Tier A (Strong), Tier B (Potential), and Tier C (Weak) classification with
+  mandatory/preferred separation, no title-based penalty, preferred gaps not forcing Tier C, and
+  full-JD unavailable reported as incomplete rather than weak. Scoring uses documented required
+  component weights (skills 35%, responsibilities 25%, domain 15%, experience 15%, education 5%,
+  certifications 5% for applicable categories), evidence weights (direct 1.0, transferable 0.6,
+  partial 0.3, missing 0), 15% preferred contribution when present, and up to 30 points of soft
+  preference penalties, with a returned breakdown and reproducible score. Repeated keywords and
+  JD length are not rewarded.
+- Hard constraints versus soft preferences: unknown work authorization/sponsorship/clearance is
+  `Needs confirmation` and never inferred or auto-rejected; explicit profile contradictions or
+  user-configured `hard_exclusions` can produce a hard constraint/Tier C; soft preferences and
+  preferred legal items reduce ranking or request confirmation without hard elimination.
+- Structured results include job metadata/URL, tier, score, analysis completeness/status/confidence,
+  strong/partial/transferable/missing qualifications, mandatory/preferred gaps, constraints,
+  confirmation items, score breakdown, and explanation. Ranking returns A > B > C > incomplete,
+  deterministic tie-breakers, per-job ranking reasons, and explicit configurable filters that
+  preserve omitted jobs in `rank_jobs_report` instead of silently discarding them.
+- Discovery: `fresh_scan.py --include-adjacent` surfaces related-title postings (`ADJACENT`) for
+  full-JD review while preserving the existing strict default, approved-company filters, source
+  adapters, dedupe/tracker/guard gates, and existing `match_score.py` tracker `Match %` behavior.
+- Updated `scripts/services/README.md`, `README.md`, `SETUP.md`, and the job-search skill
+  (`AGENTS.md` remains 5,111 B; job-search skill 5,111 B; onboarding skill 5,091 B — all under the
+  5,120 B budget). Added `tests/test_matching.py`; full suite 181 tests / 0 failures / 1 skipped,
+  `validate_all.py` green. Legacy `data/` and the backup ZIP remain untouched.
+
 ### Phase 4 - guided user profile onboarding and UI-ready backend services (2026-12-14)
 
 - Added reusable backend services under `scripts/services/` with documented interfaces

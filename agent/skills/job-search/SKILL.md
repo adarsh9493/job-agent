@@ -41,6 +41,9 @@ current policy in `AGENTS.md`; it does not define a separate search policy.
 4. Inspect the complete job description. The primary validation target must be ADAS/AD/autonomy;
    a relevant title or a general automotive employer is not enough. Reject unrelated roles including
    EV/powertrain, infotainment, production quality, generic SDET/QA, and non-automotive robotics.
+   Use `match_job.py evaluate --jd <path> --title "<t>" --company "<co>"` (or `--job-folder`) for
+   Tier A/B/C results; `fresh_scan.py --include-adjacent` surfaces related titles. Title alone never
+   rejects.
 5. Apply the freshness rule: prefer postings from the last 24 hours; use up to 7 days only after
    fresher results are exhausted. Never queue unknown or older dates.
 6. Check work authorization, sponsorship, location, salary floor, exclusions, manager status, and
@@ -55,8 +58,9 @@ current policy in `AGENTS.md`; it does not define a separate search policy.
    eligible role, then the best match. Continue round-robin from the next company after each round.
    There is no agent-imposed cooling period or queue cap; obey only company-stated application limits
    and active interview blocks.
-10. Save the observed job description in the job folder. Score against the exact tailored resume PDF
-    after rendering. Match score is a tailoring signal, never an eligibility gate.
+10. Save the observed JD in the job folder. Prioritize with the full-JD matcher (Tier A > B > C,
+    then score/preferences); missing JD is incomplete, not weak. Score the exact tailored resume PDF
+    after rendering; `Match %` is a tailoring signal, never an eligibility gate.
 
 ## Rules
 

@@ -63,8 +63,10 @@ generic software QA role that could apply to anything is OUT. Re-grade folders i
   company.
 - Within a round, prefer a company's never-applied-to state when picking among its fresh roles, but
   do not reorder the list.
-- `fresh_scan.py` is the only automated posting scanner. For unsupported boards or scan failures,
-  search the official career portal directly — **no scanner result is not proof of no jobs**.
+- `fresh_scan.py` is the only automated posting scanner. Use `--include-adjacent` to surface related
+  titles for full-JD matching (`match_job.py`); the primary tester-title policy remains the default.
+  For unsupported boards or scan failures, search the official career portal directly — **no scanner
+  result is not proof of no jobs**.
 - Sweep every session and apply immediately when an in-scope role is found.
 - Never add a daily application cap or cap reminder unless the user asks for one.
 

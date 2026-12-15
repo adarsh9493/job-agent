@@ -153,6 +153,12 @@ DEV_OUT = re.compile(
     r"student|co-?op|intern|contract)", re.I)
 
 MGR_OUT = re.compile(r"(\bmanager\b|director|head of|\bvp\b|chief |supervisor)", re.I)
+# Related titles that are not primary tester titles but may contain ADAS/AD validation work in the
+# full JD. They are only surfaced with --include-adjacent; the full-JD matcher decides relevance.
+ADJACENT_TITLE = re.compile(
+    r"\b(systems?|integration|automation|hil|sil|mil|simulation|sensor|perception|adas|"
+    r"autonomous|autonomy|functional safety|safety|reliability|embedded|software|controls?|"
+    r"calibration|diagnostic|platform|quality assurance|qa|verification)\b", re.I)
 JUNK_OUT = re.compile(
     r"(intern|co-?op|apprentice|sales|marketing|finance|accounting|\bhr\b|human resources|"
     r"legal|recruiter|talent|procurement|supply chain|buyer|driver|technician|"
@@ -435,12 +441,31 @@ def in_scope(title: str) -> str | None:
     return None
 
 
+def classify_title(title: str) -> dict:
+    """Policy prefilter plus an adjacent-title hint for full-JD review.
+
+    ``primary`` preserves the existing strict tester-title policy. ``adjacent`` is not an
+    eligibility decision; it only says the full JD deserves matching when --include-adjacent is
+    used. Manager/junk/non-related titles remain excluded.
+    """
+    reason = in_scope(title)
+    if reason is None:
+        return {"scope": "primary", "reason": None}
+    if reason in ("manager", "junk"):
+        return {"scope": "excluded", "reason": reason}
+    if ADJACENT_TITLE.search(title):
+        return {"scope": "adjacent", "reason": reason}
+    return {"scope": "excluded", "reason": reason}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--max-days", type=int, default=7)
     ap.add_argument("--company", choices=sorted(BOARDS), help="scan one approved company board")
     ap.add_argument("--probe", action="store_true", help="only report reachable boards")
     ap.add_argument("--verbose", action="store_true", help="show filtered-out fresh roles too")
+    ap.add_argument("--include-adjacent", action="store_true",
+                    help="surface related titles for full-JD matching; primary policy still applies")
     args = ap.parse_args()
 
     if not args.company and not args.probe:
@@ -479,11 +504,23 @@ def main() -> int:
             loc = j["location"] or ""
             if NON_US.search(loc):
                 reason = "non-US"
+                scope = "excluded"
             else:
-                reason = in_scope(j["title"])
-            if reason and not args.verbose:
+                scope_info = classify_title(j["title"])
+                scope = scope_info["scope"]
+                reason = scope_info["reason"]
+                if scope == "adjacent" and not args.include_adjacent:
+                    reason = reason or "adjacent"
+            if scope == "excluded" and not args.verbose:
                 continue
-            flag = "CANDIDATE" if reason is None else f"out({reason})"
+            if scope == "adjacent" and not args.include_adjacent and not args.verbose:
+                continue
+            if scope == "primary":
+                flag = "CANDIDATE"
+            elif scope == "adjacent":
+                flag = "ADJACENT"
+            else:
+                flag = f"out({reason})"
             hits.append((age, f"    {flag} [{age:>2}d] {j['title'][:78]} | {loc[:40]} | {j['url']}"))
         hits.sort()
         if not hits:

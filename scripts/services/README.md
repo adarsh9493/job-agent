@@ -125,6 +125,90 @@ Delegates workbook creation/schema to the existing `scripts/runtime/tracker.py` 
 - `find_forbidden_keys(payload)` — forbidden SSN/ID/bank/card key paths (paths only, never values).
 - `redact_secrets(payload)` — recursive redaction of secret-looking keys/strings for safe logging.
 
+## Full-JD matching services (Phase 5)
+
+The matching engine is independent of the title-only scanner prefilter and the legacy 65/35 PDF
+match score (`scripts/tailoring/match_score.py` is preserved for the tracker's `Match %` column).
+Future UI/API can call these directly; `scripts/runtime/match_job.py` is the thin terminal adapter.
+
+### `jd_analysis_service`
+
+- `analyze_job_description(text, title=..., company=..., location=..., url=..., job_id=..., employment_type=...)`
+  returns a cached, reproducible analysis with:
+  - `role`: title, company, location, work_mode (`onsite`/`hybrid`/`remote`/`unknown`),
+    employment_type, seniority, URL, job ID.
+  - `required` / `preferred`: `items`, unique `skills`, `tools`, `experience`, `domain_knowledge`,
+    `education`, `certifications`, `responsibilities`, `industry_experience`; explicit
+    "required"/"preferred" wording overrides a section heading.
+  - `potential_constraints`: location, travel, work_authorization, sponsorship, clearance,
+    employment_type lists plus `constraint_items` carrying required/preferred section context.
+  - `unspecified`, `analysis_notes`, `analysis_completeness` (`complete`/`partial`/`missing`) and
+    `analysis_complete`. Missing text produces `missing`, never invented requirements.
+- `analysis_for_job(job)`, `terms_in(text, vocabulary)`, `clear_analysis_cache()`.
+- Repeated identical JD/metadata inputs are served from an in-memory cache of isolated copies.
+
+### `candidate_evidence_service`
+
+- `build_candidate_evidence(profile, resume_text="", approved_answers=None, root=None)` builds
+  verified evidence from the confirmed profile sections, optionally supplied confirmed master
+  resume text, and only **approved** Answer Bank entries. Unconfirmed resume-review artifacts,
+  legacy `data/`, and unapproved answers are never read or promoted.
+- `load_candidate_evidence(root=None, ...)` reads the resolved profile (honoring
+  `JOB_AGENT_PROFILE_DIR`) and approved answers; incomplete profiles remain usable as missing
+  evidence without crashing.
+- Evidence includes terms/domain terms/tokens, skills, titles, employers, education,
+  certifications, projects, experience, explicit `experience_years` (only when stated in the
+  profile), sources, and warnings. Missing skills are missing evidence, not proof of lack.
+
+### `matching_service`
+
+- `evaluate_job(job, profile=None, preferences=None, candidate_evidence=None, analysis=None, root=None)`
+  returns structured results: job/title/company/location/URL, `tier` (`A`/`B`/`C` or `None` for
+  incomplete), `tier_label`, `match_score`, `analysis_completeness`, `status`
+  (`Complete`/`Needs confirmation`/`Incomplete analysis`/`Needs profile`), `confidence`,
+  `strong_matching_qualifications`, `partially_matching_qualifications`,
+  `transferable_experience`, `missing_qualifications`, `mandatory_requirement_gaps`,
+  `preferred_qualification_gaps`, `potential_constraints`, `items_requiring_confirmation`,
+  `preference_mismatches`, `constraint_evaluations`, `score_breakdown`, `jd_analysis`,
+  `candidate_sources`, `candidate_warnings`, `needs_confirmation`, `hard_constraint`, and a clear
+  `explanation`.
+- Tier A (Strong) requires strong mandatory coverage with at most one core gap and adequate
+  responsibility evidence; Tier B (Potential) has meaningful mandatory/transferable alignment;
+  Tier C (Weak) has major mandatory evidence gaps or a hard constraint/exclusion. Preferred gaps
+  never force a weak tier, and title differences are never scored.
+- Scoring: required components are weighted `skills .35`, `responsibilities .25`, `domain .15`,
+  `experience .15`, `education .05`, `certifications .05` (only categories present in the JD are
+  applicable); evidence weights are direct `1.0`, transferable `0.6`, partial `0.3`, missing `0`.
+  Preferred coverage contributes 15% when present; soft preference mismatches subtract 10 each
+  (max 30); the full component/weight breakdown is returned. Repeated keywords are deduplicated,
+  benefits/about text is ignored, and JD length is not rewarded.
+- Legal/immigration constraints never infer candidate status: missing profile authorization or
+  clearance is `Needs confirmation`; an explicit profile contradiction or explicit configured
+  `hard_exclusions` can produce `hard_constraint: true` and Tier C. Soft preferences
+  (`target_titles`, `locations`, `work_modes`, `employment_types`, `salary_floor`, `exclusions`)
+  reduce ranking score rather than hard-eliminating.
+- `rank_jobs(jobs, ...)` returns all evaluated jobs sorted A > B > C > incomplete, then score, then
+  fewer preference mismatches, with deterministic tie-breakers and per-job `ranking.reason`.
+  `rank_jobs_report(jobs, ...)` returns `{ranked, omitted, filters, ranking_explanation}` so
+  configurable `tiers`/`min_score`/`include_incomplete` filters are explicit and never silently
+  discard jobs.
+- `load_job_folder(folder)` reads `job-description.md` plus optional `tailoring.json`/`job.json`
+  metadata; `explain_ranking(results)` formats ranking reasons.
+
+### Matching terminal examples
+
+```powershell
+python scripts/runtime/match_job.py analyze --jd path/to/job-description.md --title "ADAS Validation Engineer"
+python scripts/runtime/match_job.py evaluate --jd path/to/job-description.md --title "ADAS Validation Engineer" --company "Fixture Motors"
+python scripts/runtime/match_job.py evaluate --job-folder my_profile/applications/history/current/Job_Folder
+python scripts/runtime/match_job.py rank --job-folder folder1 --job-folder folder2 --tiers A,B
+python scripts/runtime/match_job.py rank --jobs-json jobs.json --text
+```
+
+`fresh_scan.py --include-adjacent` surfaces related-title postings (`ADJACENT`) for full-JD review
+while preserving the existing strict tester-title policy as the default. Missing job descriptions
+are reported as incomplete analysis, never as Tier C.
+
 ## Terminal examples
 
 ```powershell
