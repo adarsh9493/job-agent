@@ -5,6 +5,41 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 6 - end-to-end workflow and OpenCode integration (2026-12-15)
+
+- Added reusable orchestration `scripts/services/workflow_service.py` and thin terminal adapter
+  `scripts/runtime/workflow.py` coordinating existing discovery, full-JD matching, candidate
+  evidence, resume tailoring, Answer Bank, and tracker services without duplicating business logic.
+- Discovery workflow filters approved companies, configured exclusions, freshness, title policy
+  (primary/adjacent/`--include-adjacent`), and duplicates (tracker/job folders); retrieves full JD
+  via posting text/path/fetcher or `attach-jd`; evaluates and ranks with source/URL preserved.
+  Missing JD remains incomplete analysis. Workflow state persists atomically in
+  `my_profile/runtime/workflow.json` (honors `JOB_AGENT_PROFILE_DIR`) with stages Discovered,
+  Analyzed, Ready for review, Resume prepared, Application questions reviewed, Ready for
+  submission, Submitted by user, Follow-up / completed; partial failures preserve completed work.
+- Added opportunity review (structured + `--text`) showing title/company, location/work mode, URL,
+  tier/score, completeness, strong/transferable/missing/preferred gaps, confirmation items and
+  ranking explanation, with explicit filters/omitted and `inspect` for full analysis; B/C/incomplete
+  results are never hidden by default.
+- Resume tailoring integration writes `tailoring-brief.json` from verified evidence, validates
+  `tailoring.json` to reject unsupported technical terms/missing-evidence keywords, preserves the
+  master resume, delegates PDF generation to existing `build_all.py`/generated locations, and
+  requires explicit `review-resume --approve` before submission readiness.
+- Answer Bank workflow integration: relevant approved-only proposals with source, low-relevance
+  keyword matches and unapproved answers require confirmation, new answers start `needs_review`,
+  explicit approve/edit/revoke supported, and restricted/legal questions require explicit per-use
+  confirmation (never auto-answered). Question review uses an explicit relevance threshold.
+- Human approval and tracker safeguards: `submission-review` lists details/blockers;
+  `approve-submission --approve` records explicit human approval; `record-submission --confirm`
+  records the user's submission and idempotently creates/checks the existing 12-column tracker row.
+  No browser submission/automatic submission was added; `guard.py`, `presubmit.py`, CAPTCHA handoff,
+  archive flow, and tracker schema remain intact. Missing tracker preserves state and syncs on retry.
+- Updated `application-fill`, `job-search`, `onboarding`, and `tailoring` skills, `AGENTS.md`
+  (5,117 B), `scripts/services/README.md`, `README.md`, and `SETUP.md`; all skills remain under the
+  5,120 B budget. Added `tests/test_workflow_integration.py`; full suite 195 tests / 0 failures /
+  1 skipped (optional personal-name scan), `validate_all.py` green. Legacy `data/` and the backup
+  ZIP remain untouched.
+
 ### Phase 5 - full job description analysis and intelligent job matching (2026-12-14)
 
 - Added reusable full-JD matching services under `scripts/services/`:

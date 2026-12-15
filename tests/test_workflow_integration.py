@@ -1,0 +1,690 @@
+"""End-to-end Phase 6 workflow integration tests using isolated temporary profiles."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+for sub in ("scripts", "scripts/runtime", "scripts/scan", "scripts/tailoring"):
+    path = str(ROOT / sub)
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+import profile_paths  # noqa: E402
+from services import (  # noqa: E402
+    answer_bank_service as banks,
+    profile_service,
+    tracker_service,
+    workflow_service as wf,
+)
+
+TODAY = date(2026, 12, 14)
+
+STRONG_JD = """ADAS Validation Engineer
+Fixture Motors - Detroit, MI (Hybrid)
+Required Qualifications:
+- 3+ years of experience in ADAS validation
+- Python and CANoe required
+- HIL testing and test automation required
+- Analyze requirements and log defects
+- Bachelor's degree in engineering
+Preferred Qualifications:
+- CANape preferred
+Responsibilities:
+- Develop and execute HIL test plans for ADAS features
+- Analyze requirements and log defects
+"""
+
+STRONG_PROFILE = {
+    "schema_version": 1,
+    "identity": {
+        "legal_name": "Fixture User",
+        "email": "fixture@example.com",
+        "phone": "555-010-0100",
+    },
+    "work_authorization": {"status": "US citizen"},
+    "skills": ["Python", "CANoe", "HIL", "ADAS validation", "test automation",
+               "requirements analysis"],
+    "experience": [{
+        "title": "ADAS Validation Engineer",
+        "employer": "Fixture Motors",
+        "dates": "2020 - Present",
+        "details": [
+            "Developed HIL test plans and test automation for ADAS features",
+            "Analyzed requirements and logged defects",
+        ],
+    }],
+    "education": ["B.S. Mechanical Engineering"],
+    "projects": ["ADAS sensor test rig"],
+    "certifications": ["Example Safety Certificate"],
+    "years_experience": 5,
+    "preferences": {
+        "target_titles": ["ADAS Validation Engineer"],
+        "locations": ["Detroit, MI"],
+        "work_modes": ["hybrid"],
+    },
+}
+
+COMPANIES_MD = (
+    "# Target Companies\n\n"
+    "| # | Company | Sector | Careers URL | ATS |\n"
+    "|---|---|---|---|---|\n"
+    "| 1 | Fixture Motors | Automotive | https://example.com/jobs | Workday |\n"
+)
+
+
+def make_root(temp_dir: str, profile: dict | None = None, tracker: bool = True) -> Path:
+    root = Path(temp_dir) / "profile"
+    profile_service.initialize_profile(root)
+    saved = profile_service.save_profile(copy.deepcopy(profile or STRONG_PROFILE), root)
+    assert saved["ok"], saved
+    (root / "career" / "preferences" / "companies.md").write_text(
+        COMPANIES_MD, encoding="utf-8"
+    )
+    banks.initialize(root=root)
+    if tracker:
+        tracker_service.initialize_tracker(root)
+    return root
+
+
+def posting(title="ADAS Validation Engineer", company="Fixture Motors",
+            posted=TODAY.isoformat(), url="https://example.com/job/1",
+            job_id="J1", jd_text=STRONG_JD, **extra) -> dict:
+    item = {
+        "title": title, "company": company, "location": "Detroit, MI",
+        "posted": posted, "url": url, "job_id": job_id,
+        "source": "fixture-scanner", "jd_text": jd_text,
+    }
+    item.update(extra)
+    return item
+
+
+def fake_builder(folder, root):
+    folder = Path(folder)
+    resume = folder / "Fixture_User_Resume.pdf"
+    cover = folder / "Fixture_User_CoverLetter.pdf"
+    resume.write_bytes(b"%PDF-fixture-resume")
+    cover.write_bytes(b"%PDF-fixture-cover")
+    generated_resume = profile_paths.generated_resumes(root) / folder.name / resume.name
+    generated_cover = profile_paths.generated_cover_letters(root) / folder.name / cover.name
+    generated_resume.parent.mkdir(parents=True, exist_ok=True)
+    generated_cover.parent.mkdir(parents=True, exist_ok=True)
+    generated_resume.write_bytes(resume.read_bytes())
+    generated_cover.write_bytes(cover.read_bytes())
+    return {"ok": True, "generated_files": [str(resume), str(cover),
+                                             str(generated_resume), str(generated_cover)]}
+
+
+def valid_tailoring_config(folder: Path) -> dict:
+    return {
+        "key": "fixture_job",
+        "folder": folder.name,
+        "summary": "ADAS validation engineer with Python, CANoe, HIL test and test automation.",
+        "skills": [["Tools", "Python, CANoe"], ["Validation", "HIL, ADAS validation"]],
+        "project_order": [],
+        "cover_paras": ["Fixture cover letter based on verified ADAS validation experience."],
+        "cover_company": "Fixture Motors",
+        "cover_addr": "Detroit, MI",
+    }
+
+
+def prepare_selected(root: Path, key: str, *, render=False, builder=None,
+                     config=None) -> dict:
+    selected = wf.select_opportunity(root, key)
+    assert selected["ok"], selected
+    folder = Path(selected["folder"])
+    if config is not None:
+        (folder / "tailoring.json").write_text(json.dumps(config), encoding="utf-8")
+    return wf.prepare_resume(root, key, render=render, builder=builder)
+
+
+def ready_for_submission(temp_dir: str, profile: dict | None = None,
+                         jd_text: str = STRONG_JD, tracker: bool = True):
+    root = make_root(temp_dir, profile=profile, tracker=tracker)
+    discovered = wf.discover_jobs(
+        root, [posting(jd_text=jd_text)], today=TODAY
+    )
+    key = discovered["opportunities"][0]["workflow_key"]
+    selected = wf.select_opportunity(root, key)
+    folder = Path(selected["folder"])
+    (folder / "tailoring.json").write_text(
+        json.dumps(valid_tailoring_config(folder)), encoding="utf-8"
+    )
+    prepared = wf.prepare_resume(root, key, builder=fake_builder)
+    assert prepared["ok"], prepared
+    assert wf.approve_resume(root, key, approve=True)["ok"]
+    assert wf.mark_questions_reviewed(root, key, confirm=True)["ok"]
+    return root, key, folder
+
+
+def run_cli(script: str, *args: str, env: dict):
+    return subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "runtime" / script), *args],
+        cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+    )
+
+
+class DiscoveryAndRankingTests(unittest.TestCase):
+    def test_end_to_end_discovery_filters_ranks_and_preserves_sources(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            tracker_service.add_application(
+                "Fixture Motors", "ADAS Validation Engineer", root=root,
+                job_id="DUP1", status="Applied",
+            )
+            postings = [
+                posting(),
+                posting(title="Systems Engineer", url="https://example.com/job/2",
+                        job_id="J2", jd_text=""),
+                posting(title="ADAS Validation Engineer", company="Unapproved Co",
+                        url="https://example.com/job/3", job_id="J3"),
+                posting(posted=(TODAY - timedelta(days=30)).isoformat(),
+                        url="https://example.com/job/4", job_id="J4"),
+                posting(url="https://example.com/job/dup", job_id="DUP1"),
+                posting(title="Operator", url="https://example.com/job/5", job_id="J5",
+                        jd_text="Requirements:\n- Welding required\n"),
+            ]
+            result = wf.discover_jobs(
+                root, postings, include_adjacent=True, today=TODAY, max_days=7
+            )
+            self.assertTrue(result["ok"])
+            by_url = {item["job"]["url"]: item for item in result["opportunities"]}
+            self.assertIn("https://example.com/job/1", by_url)
+            self.assertEqual(by_url["https://example.com/job/1"]["tier"], "A")
+            self.assertEqual(by_url["https://example.com/job/1"]["workflow_state"],
+                             "Ready for review")
+            self.assertEqual(by_url["https://example.com/job/1"]["job"]["source"],
+                             "fixture-scanner")
+            self.assertEqual(by_url["https://example.com/job/1"]["job"]["url"],
+                             "https://example.com/job/1")
+            # Missing JD is incomplete, not a weak match, and not silently hidden.
+            self.assertIn("https://example.com/job/2", by_url)
+            self.assertIsNone(by_url["https://example.com/job/2"]["tier"])
+            self.assertEqual(by_url["https://example.com/job/2"]["analysis_completeness"],
+                             "missing")
+            self.assertEqual(by_url["https://example.com/job/2"]["workflow_state"],
+                             "Discovered")
+            reasons = " | ".join(item["reason"] for item in result["filtered"])
+            self.assertIn("company not in approved list", reasons)
+            self.assertIn("older than 7 days", reasons)
+            self.assertIn("duplicate", reasons)
+            self.assertIn("title excluded", reasons)
+
+            no_adjacent = wf.discover_jobs(
+                root, [posting(title="Systems Engineer", url="https://example.com/job/2",
+                               job_id="J2", jd_text="")],
+                include_adjacent=False, today=TODAY,
+            )
+            self.assertEqual(no_adjacent["opportunities"], [])
+            self.assertIn("adjacent-title", " | ".join(
+                item["reason"] for item in no_adjacent["filtered"]
+            ))
+
+            # Attaching a complete JD re-evaluates and resumes without losing other work.
+            key = next(item["workflow_key"] for item in result["opportunities"]
+                       if item["job"]["url"] == "https://example.com/job/2")
+            attached = wf.attach_job_description(root, key, jd_text=STRONG_JD)
+            self.assertTrue(attached["ok"])
+            self.assertEqual(attached["match"]["tier"], "A")
+            self.assertEqual(attached["workflow_state"], "Ready for review")
+
+    def test_exclusions_and_unknown_dates_are_configurable(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            profile = copy.deepcopy(STRONG_PROFILE)
+            profile["preferences"]["exclusions"] = ["Manager"]
+            profile["preferences"]["hard_exclusions"] = ["clearance"]
+            root = make_root(temp_dir, profile=profile)
+            postings = [
+                posting(title="ADAS Validation Manager", job_id="M1"),
+                posting(title="ADAS Validation Engineer", job_id="E1",
+                        jd_text=STRONG_JD + "\nActive security clearance required.\n"),
+                posting(title="ADAS Validation Engineer", job_id="X1", posted=None),
+            ]
+            result = wf.discover_jobs(root, postings, today=TODAY, require_fresh=True)
+            self.assertEqual(result["opportunities"], [])
+            reasons = " | ".join(item["reason"] for item in result["filtered"])
+            self.assertIn("configured exclusion", reasons)
+            self.assertIn("unknown posting date", reasons)
+
+    def test_scanner_and_jd_fetcher_partial_failure_keep_completed_work(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            def fetcher(job):
+                if job.get("job_id") == "GOOD":
+                    return STRONG_JD
+                raise RuntimeError("portal unavailable for JD")
+            postings = [
+                posting(job_id="GOOD", url="https://example.com/good", jd_text=None),
+                posting(job_id="FAIL", url="https://example.com/fail", jd_text=None),
+            ]
+            result = wf.discover_jobs(
+                root, postings, today=TODAY, jd_fetcher=fetcher
+            )
+            self.assertTrue(result["ok"])
+            self.assertEqual(len(result["opportunities"]), 2)
+            by_url = {item["job"]["url"]: item for item in result["opportunities"]}
+            self.assertEqual(by_url["https://example.com/good"]["tier"], "A")
+            self.assertEqual(by_url["https://example.com/fail"]["status"],
+                             "Incomplete analysis")
+            self.assertTrue(result["warnings"])
+            state = wf.load_workflow_state(root)
+            self.assertEqual(state["opportunities"][
+                by_url["https://example.com/good"]["workflow_key"]]["state"],
+                "Ready for review")
+
+    def test_missing_profile_is_handled_with_readiness_guidance(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "empty-profile"
+            profile_service.initialize_profile(root)
+            result = wf.discover_jobs(
+                root, [posting()], today=TODAY, companies=["Fixture Motors"]
+            )
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["warnings"])
+            self.assertEqual(result["opportunities"][0]["status"], "Needs profile")
+            self.assertIsNone(result["opportunities"][0]["tier"])
+
+
+class OpportunityReviewTests(unittest.TestCase):
+    def test_review_output_contains_required_fields_and_ranking(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            postings = [
+                posting(url="https://example.com/weak", job_id="W1",
+                        jd_text="Requirements:\n- Kubernetes required\n- Rust required\n"
+                                "- Terraform required\n"),
+                posting(url="https://example.com/strong", job_id="A1"),
+                posting(url="https://example.com/missing", job_id="I1", jd_text=""),
+                posting(url="https://example.com/potential", job_id="B1",
+                        jd_text="Requirements:\n- Python and CANoe required\n"
+                                "- ADAS validation required\n- Kubernetes required\n"
+                                "- Rust required\n"),
+            ]
+            wf.discover_jobs(root, postings, today=TODAY)
+            report = wf.review_opportunities(root)
+            self.assertEqual([item["tier"] for item in report["ranked"]],
+                             ["A", "B", "C", None])
+            required_fields = {
+                "title", "company", "location", "work_mode", "url", "tier",
+                "match_score", "analysis_completeness", "strong_matching_qualifications",
+                "transferable_experience", "mandatory_requirement_gaps",
+                "preferred_qualification_gaps", "items_requiring_confirmation",
+                "ranking_reason", "explanation", "workflow_key", "workflow_state",
+            }
+            for item in report["ranked"]:
+                self.assertTrue(required_fields <= set(item), required_fields - set(item))
+            strong = report["ranked"][0]
+            self.assertEqual(strong["url"], "https://example.com/strong")
+            self.assertIn("Tier A", strong["explanation"])
+            text = report["text"]
+            for marker in ("https://example.com/strong", "https://example.com/missing",
+                           "Tier:", "Ranking:", "Preferred gaps"):
+                self.assertIn(marker, text)
+            self.assertIn("https://example.com/weak", text)
+
+            filtered = wf.review_opportunities(root, tiers={"A"})
+            self.assertEqual(len(filtered["ranked"]), 1)
+            self.assertEqual(len(filtered["omitted"]), 3)
+            self.assertTrue(all(item["reason"] for item in filtered["omitted"]))
+
+            key = strong["workflow_key"]
+            inspected = wf.inspect_opportunity(root, key)
+            self.assertTrue(inspected["ok"])
+            self.assertEqual(inspected["job"]["url"], "https://example.com/strong")
+            self.assertIn("score_breakdown", inspected["match"])
+            self.assertIn("jd_analysis", inspected["match"])
+            self.assertTrue(inspected["history"])
+            self.assertFalse(wf.inspect_opportunity(root, "missing-key")["ok"])
+
+
+class ResumeTailoringWorkflowTests(unittest.TestCase):
+    def test_brief_validation_invented_terms_and_generation_flow(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            master = profile_paths.resume_dir(root) / "master_resume.docx"
+            master_bytes = b"confirmed-master-resume-bytes"
+            master.write_bytes(master_bytes)
+            discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+            key = discovered["opportunities"][0]["workflow_key"]
+            score_before = discovered["opportunities"][0]["match_score"]
+            selected = wf.select_opportunity(root, key)
+            self.assertTrue(selected["ok"])
+            folder = Path(selected["folder"])
+            self.assertTrue((folder / "job-description.md").is_file())
+            self.assertTrue((folder / "match-analysis.json").is_file())
+
+            no_config = wf.prepare_resume(root, key, render=False)
+            self.assertFalse(no_config["ok"])
+            self.assertEqual(no_config["status"], "Needs tailoring config")
+            brief = json.loads(Path(no_config["artifacts"]["tailoring_brief"]).read_text(
+                encoding="utf-8"))
+            self.assertIn("Python", brief["verified_evidence"]["skills"])
+            self.assertTrue(brief["rules"])
+
+            bad_config = valid_tailoring_config(folder)
+            bad_config["skills"].append(["Invented", "Kubernetes"])
+            (folder / "tailoring.json").write_text(json.dumps(bad_config), encoding="utf-8")
+            blocked = wf.prepare_resume(root, key, builder=fake_builder)
+            self.assertFalse(blocked["ok"])
+            self.assertIn("unsupported", blocked["error"])
+            self.assertIn("kubernetes", blocked["unsupported_terms"])
+            self.assertEqual(Path(master).read_bytes(), master_bytes)
+
+            valid = valid_tailoring_config(folder)
+            (folder / "tailoring.json").write_text(json.dumps(valid), encoding="utf-8")
+            fake_called = []
+
+            def builder(folder_arg, root_arg):
+                fake_called.append((folder_arg, root_arg))
+                return fake_builder(folder_arg, root_arg)
+
+            prepared = wf.prepare_resume(root, key, builder=builder)
+            self.assertTrue(prepared["ok"], prepared)
+            self.assertEqual(prepared["workflow_state"], "Resume prepared")
+            self.assertTrue(fake_called)
+            self.assertEqual(Path(master).read_bytes(), master_bytes)
+            for path in prepared["generated_files"]:
+                self.assertTrue(Path(path).is_file())
+            generated_resume = (profile_paths.generated_resumes(root) / folder.name /
+                                 "Fixture_User_Resume.pdf")
+            self.assertTrue(generated_resume.is_file())
+            self.assertEqual(Path(master).read_bytes(), master_bytes)
+            # Tailoring cannot inflate the match result or overwrite the master.
+            inspected = wf.inspect_opportunity(root, key)
+            self.assertEqual(inspected["match"]["match_score"], score_before)
+            self.assertFalse(wf.approve_resume(root, key, approve=False)["ok"])
+            approved = wf.approve_resume(root, key, approve=True)
+            self.assertTrue(approved["ok"])
+            self.assertTrue(approved["resume_reviewed"])
+
+    def test_resume_generation_failure_is_resumable(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+            key = discovered["opportunities"][0]["workflow_key"]
+            selected = wf.select_opportunity(root, key)
+            folder = Path(selected["folder"])
+            (folder / "tailoring.json").write_text(
+                json.dumps(valid_tailoring_config(folder)), encoding="utf-8"
+            )
+            failed = wf.prepare_resume(
+                root, key,
+                builder=lambda folder_arg, root_arg: {"ok": False, "error": "renderer missing"},
+            )
+            self.assertFalse(failed["ok"])
+            self.assertEqual(failed["status"], "Resume generation failed")
+            self.assertEqual(failed["workflow_state"], "Ready for review")
+            retry = wf.prepare_resume(root, key, builder=fake_builder)
+            self.assertTrue(retry["ok"])
+            self.assertEqual(retry["workflow_state"], "Resume prepared")
+            self.assertTrue((folder / "Fixture_User_Resume.pdf").is_file())
+
+
+class AnswerBankWorkflowTests(unittest.TestCase):
+    def test_approved_unapproved_low_relevance_new_edit_revoke_and_restricted(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+            key = discovered["opportunities"][0]["workflow_key"]
+
+            # Approved relevant answer is proposed with its source.
+            banks.add_question("Willing to relocate?", "Yes", root=root)
+            banks.approve_answer("Willing to relocate?", root=root)
+            reviewed = wf.review_question(root, key, "Are you willing to relocate?")
+            self.assertEqual(reviewed["status"], "approved")
+            self.assertTrue(reviewed["auto_reusable"])
+            self.assertFalse(reviewed["requires_user_confirmation"])
+            self.assertEqual(reviewed["proposed_answer"], "Yes")
+            self.assertEqual(reviewed["source"]["type"], "answer_bank")
+            self.assertEqual(reviewed["source"]["question"], "Willing to relocate?")
+
+            # Unapproved keyword overlap is never silently reused.
+            banks.add_question("Do you have a driver's license?", "Yes", root=root)
+            unapproved = wf.review_question(root, key, "Do you have a driver's license?")
+            self.assertEqual(unapproved["status"], "needs_confirmation")
+            self.assertTrue(unapproved["requires_user_confirmation"])
+            self.assertFalse(unapproved["auto_reusable"])
+
+            # Approved but below relevance threshold is not silently reused.
+            banks.add_question("Do you know Python?", "Yes", root=root)
+            banks.approve_answer("Do you know Python?", root=root)
+            low = wf.review_question(root, key, "Do you know Python and Kubernetes?")
+            self.assertEqual(low["status"], "needs_confirmation")
+            self.assertFalse(low["auto_reusable"])
+            self.assertTrue(low["requires_user_confirmation"])
+
+            # New question saved as needs_review, then explicitly approved/edited/revoked.
+            saved = wf.save_question_answer(
+                root, key, "Are you willing to travel?", "Occasionally", approve=False
+            )
+            self.assertTrue(saved["ok"])
+            self.assertEqual(saved["status"], "needs_review")
+            self.assertIn("Occasionally", banks.find_similar(
+                "Are you willing to travel?", root=root)[0]["answer"])
+            approved = wf.approve_question_answer(root, key, "Are you willing to travel?")
+            self.assertEqual(approved["status"], "approved")
+            edited = wf.edit_question_answer(
+                root, key, "Are you willing to travel?", "Up to 10 percent"
+            )
+            self.assertEqual(edited["status"], "needs_review")
+            revoked = wf.approve_question_answer(
+                root, key, "Are you willing to travel?", approve=False
+            )
+            self.assertEqual(revoked["status"], "needs_review")
+
+            # Restricted/legal question requires explicit per-use confirmation; bank stays restricted.
+            restricted = wf.review_question(
+                root, key, "Do you require visa sponsorship?"
+            )
+            self.assertEqual(restricted["status"], "restricted")
+            self.assertTrue(restricted["requires_user_confirmation"])
+            self.assertFalse(restricted["auto_reusable"])
+            saved_restricted = wf.save_question_answer(
+                root, key, "Do you require visa sponsorship?", "No", approve=True
+            )
+            self.assertEqual(saved_restricted["status"], "restricted")
+            self.assertEqual(saved_restricted["answer_bank"]["status"], "restricted")
+            denied = wf.approve_question_answer(
+                root, key, "Do you require visa sponsorship?"
+            )
+            self.assertFalse(denied["ok"])
+            restricted_entries = banks.list_answers(root=root, status="restricted")
+            self.assertTrue(any(item["question"] == "Do you require visa sponsorship?"
+                                for item in restricted_entries))
+            refused = wf.confirm_question_for_job(
+                root, key, "Do you require visa sponsorship?", approve=False
+            )
+            self.assertFalse(refused["ok"])
+            confirmed = wf.confirm_question_for_job(
+                root, key, "Do you require visa sponsorship?", approve=True
+            )
+            self.assertTrue(confirmed["ok"])
+            self.assertEqual(confirmed["status"], "confirmed_for_job")
+            self.assertEqual(confirmed["answer_bank_status"], "restricted")
+
+            report = wf.submission_review(root, key)
+            self.assertFalse(report["ready_for_submission"])
+            self.assertTrue(report["blockers"])
+
+    def test_questions_reviewed_requires_explicit_confirmation_and_resolution(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+            key = discovered["opportunities"][0]["workflow_key"]
+            selected = wf.select_opportunity(root, key)
+            folder = Path(selected["folder"])
+            (folder / "tailoring.json").write_text(
+                json.dumps(valid_tailoring_config(folder)), encoding="utf-8"
+            )
+            self.assertTrue(wf.prepare_resume(root, key, builder=fake_builder)["ok"])
+            self.assertTrue(wf.approve_resume(root, key, approve=True)["ok"])
+            wf.review_question(root, key, "Do you require visa sponsorship?")
+            refused = wf.mark_questions_reviewed(root, key, confirm=False)
+            self.assertFalse(refused["ok"])
+            unresolved = wf.mark_questions_reviewed(root, key, confirm=True)
+            self.assertFalse(unresolved["ok"])
+            self.assertTrue(unresolved["blockers"])
+            wf.save_question_answer(root, key, "Do you require visa sponsorship?", "No")
+            wf.confirm_question_for_job(
+                root, key, "Do you require visa sponsorship?", approve=True
+            )
+            done = wf.mark_questions_reviewed(root, key, confirm=True)
+            self.assertTrue(done["ok"])
+            self.assertEqual(done["workflow_state"], "Application questions reviewed")
+
+
+class SubmissionAndRecoveryTests(unittest.TestCase):
+    def test_human_approval_is_required_and_tracker_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, key, _ = ready_for_submission(temp_dir)
+            review = wf.submission_review(root, key)
+            self.assertTrue(review["ready_for_submission"])
+            self.assertTrue(review["requires_human_approval"])
+            self.assertFalse(review["automatic_submission"])
+            self.assertFalse(review["human_approved"])
+            refused_approval = wf.approve_submission(root, key, approve=False)
+            self.assertFalse(refused_approval["ok"])
+            refused_record = wf.record_submission(root, key, confirm=False)
+            self.assertFalse(refused_record["ok"])
+            refused_unapproved = wf.record_submission(root, key, confirm=True)
+            self.assertFalse(refused_unapproved["ok"])
+            self.assertTrue(refused_unapproved["requires_human_approval"])
+            self.assertEqual(tracker_service.summary(root)["total"], 0)
+
+            approved = wf.approve_submission(root, key, approve=True, note="Looks good")
+            self.assertTrue(approved["ok"])
+            self.assertTrue(approved["human_approved"])
+            self.assertFalse(approved["automatic_submission"])
+            recorded = wf.record_submission(root, key, confirm=True, note="Submitted via portal")
+            self.assertTrue(recorded["ok"])
+            self.assertEqual(recorded["workflow_state"], "Submitted by user")
+            self.assertTrue(recorded["tracker_recorded"])
+            self.assertEqual(tracker_service.summary(root)["total"], 1)
+            self.assertTrue(tracker_service.has_applied(
+                "Fixture Motors", job_id="J1", root=root)["applied"])
+
+            again = wf.record_submission(root, key, confirm=True)
+            self.assertTrue(again["already_recorded"])
+            self.assertEqual(tracker_service.summary(root)["total"], 1)
+            complete = wf.follow_up(root, key, note="Recruiter screen booked")
+            self.assertEqual(complete["workflow_state"], "Follow-up / completed")
+
+    def test_tracker_unavailable_preserves_work_and_syncs_on_resume(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, key, _ = ready_for_submission(temp_dir, tracker=False)
+            self.assertFalse(profile_paths.tracker_path(root).exists())
+            self.assertTrue(wf.approve_submission(root, key, approve=True)["ok"])
+            recorded = wf.record_submission(root, key, confirm=True)
+            self.assertTrue(recorded["ok"])
+            self.assertEqual(recorded["workflow_state"], "Submitted by user")
+            self.assertFalse(recorded["tracker_recorded"])
+            self.assertTrue(recorded["recovery"])
+            # Start tracker later and resync; completed workflow state must survive.
+            tracker_service.initialize_tracker(root)
+            synced = wf.record_submission(root, key, confirm=True)
+            self.assertTrue(synced["already_recorded"])
+            self.assertTrue(synced["tracker_recorded"])
+            self.assertEqual(tracker_service.summary(root)["total"], 1)
+
+    def test_unknown_legal_constraint_blocks_submission_until_explicit_confirmation(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            profile = copy.deepcopy(STRONG_PROFILE)
+            profile.pop("work_authorization")
+            jd = STRONG_JD + (
+                "\nAuthorized to work in the United States without sponsorship.\n"
+            )
+            root, key, _ = ready_for_submission(temp_dir, profile=profile, jd_text=jd)
+            review = wf.submission_review(root, key)
+            self.assertFalse(review["ready_for_submission"])
+            self.assertTrue(any("legal/eligibility confirmation required" in blocker
+                                for blocker in review["blockers"]))
+            refused = wf.confirm_legal_constraint(
+                root, key, "work_authorization", approve=False
+            )
+            self.assertFalse(refused["ok"])
+            self.assertTrue(wf.confirm_legal_constraint(
+                root, key, "work_authorization", approve=True, note="Confirmed by fixture user"
+            )["ok"])
+            # The same line is also a sponsorship constraint; confirm that category too.
+            self.assertTrue(wf.confirm_legal_constraint(
+                root, key, "sponsorship", approve=True, note="Confirmed by fixture user"
+            )["ok"])
+            ready = wf.submission_review(root, key)
+            self.assertTrue(ready["ready_for_submission"], ready["blockers"])
+
+    def test_partial_failure_and_workflow_status_summary(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            result = wf.discover_jobs(
+                root,
+                [posting(), posting(job_id="NOJD", url="https://example.com/nojd",
+                                    jd_text="")],
+                today=TODAY,
+            )
+            status = wf.workflow_status(root)
+            self.assertEqual(len(status["opportunities"]), 2)
+            states = {item["url"]: item["state"] for item in status["opportunities"]}
+            self.assertEqual(states["https://example.com/job/1"], "Ready for review")
+            self.assertEqual(states["https://example.com/nojd"], "Discovered")
+            self.assertTrue(result["ok"])
+
+
+class TerminalWorkflowTests(unittest.TestCase):
+    def test_cli_discover_review_inspect_select_and_isolation(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            postings_path = Path(temp_dir) / "postings.json"
+            postings_path.write_text(json.dumps([posting()]), encoding="utf-8")
+            env = {**os.environ, profile_paths.ENV_VAR: str(root),
+                   "PYTHONDONTWRITEBYTECODE": "1"}
+            discovered = run_cli(
+                "workflow.py", "discover", "--postings", str(postings_path),
+                "--today", TODAY.isoformat(), env=env,
+            )
+            self.assertEqual(discovered.returncode, 0, discovered.stderr)
+            payload = json.loads(discovered.stdout)
+            self.assertEqual(payload["counts"]["reviewed"], 1)
+            key = payload["opportunities"][0]["workflow_key"]
+            self.assertEqual(payload["opportunities"][0]["tier"], "A")
+
+            text_review = run_cli("workflow.py", "review", "--text", env=env)
+            self.assertEqual(text_review.returncode, 0, text_review.stderr)
+            self.assertIn("ADAS Validation Engineer", text_review.stdout)
+            self.assertIn("https://example.com/job/1", text_review.stdout)
+            self.assertIn("Tier: A", text_review.stdout)
+
+            inspected = run_cli("workflow.py", "inspect", key, env=env)
+            self.assertEqual(inspected.returncode, 0, inspected.stderr)
+            self.assertEqual(json.loads(inspected.stdout)["match"]["tier"], "A")
+
+            selected = run_cli("workflow.py", "select", key, env=env)
+            self.assertEqual(selected.returncode, 0, selected.stderr)
+            selected_payload = json.loads(selected.stdout)
+            folder = Path(selected_payload["folder"])
+            self.assertTrue(folder.is_dir())
+            (folder / "tailoring.json").write_text(
+                json.dumps(valid_tailoring_config(folder)), encoding="utf-8"
+            )
+            brief = run_cli("workflow.py", "prepare-resume", key, "--no-render", env=env)
+            self.assertEqual(brief.returncode, 0, brief.stderr)
+            self.assertTrue(json.loads(brief.stdout)["ok"])
+
+            # Explicit approval/confirmation gates are visible in CLI behavior too.
+            resume_approve = run_cli("workflow.py", "review-resume", key, env=env)
+            self.assertEqual(resume_approve.returncode, 1)
+            sub_approve = run_cli("workflow.py", "approve-submission", key, env=env)
+            self.assertEqual(sub_approve.returncode, 1)
+            record_refused = run_cli("workflow.py", "record-submission", key, env=env)
+            self.assertEqual(record_refused.returncode, 1)
+            self.assertFalse((ROOT / "my_profile").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

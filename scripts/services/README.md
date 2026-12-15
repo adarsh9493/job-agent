@@ -209,6 +209,80 @@ python scripts/runtime/match_job.py rank --jobs-json jobs.json --text
 while preserving the existing strict tester-title policy as the default. Missing job descriptions
 are reported as incomplete analysis, never as Tier C.
 
+### End-to-end workflow terminal examples
+
+```powershell
+python scripts/runtime/workflow.py discover --postings postings.json --include-adjacent
+python scripts/runtime/workflow.py attach-jd <key> --jd path/to/job-description.md
+python scripts/runtime/workflow.py review --text
+python scripts/runtime/workflow.py inspect <key>
+python scripts/runtime/workflow.py select <key>
+python scripts/runtime/workflow.py prepare-resume <key>
+python scripts/runtime/workflow.py review-resume <key> --approve
+python scripts/runtime/workflow.py review-question <key> "Do you require sponsorship?"
+python scripts/runtime/workflow.py answer-question <key> "<question>" "<answer>"
+python scripts/runtime/workflow.py confirm-question <key> "<question>" --approve
+python scripts/runtime/workflow.py questions-reviewed <key> --confirm
+python scripts/runtime/workflow.py submission-review <key>
+python scripts/runtime/workflow.py approve-submission <key> --approve
+python scripts/runtime/workflow.py record-submission <key> --confirm
+python scripts/runtime/workflow.py follow-up <key> --note "Recruiter screen booked"
+python scripts/runtime/workflow.py status
+```
+
+`--approve`/`--confirm` flags are explicit human actions; no command clicks a browser or submits an
+application on its own.
+
+## End-to-end workflow service (Phase 6)
+
+`workflow_service.py` coordinates the existing services without duplicating matching, Answer Bank,
+tailoring, or tracker logic. State is persisted atomically in `my_profile/runtime/workflow.json`
+(honoring `JOB_AGENT_PROFILE_DIR`/explicit `root`); job folders remain under
+`applications/history/current/<Company>_<Title>_<JobID>_<date>/`, and generated documents use the
+existing `generated/resumes/` and `generated/cover-letters/` locations.
+
+Main functions:
+
+- `discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=7, today=None,
+  require_fresh=True, jd_fetcher=None, scanner=None, companies=None, ...)` — filters by approved
+  company list, configured exclusions, freshness, title policy (primary/adjacent/--include-adjacent),
+  and duplicate detection (tracker + job-folder metadata); retrieves JD via `jd_text`/`jd_path`/
+  `jd_fetcher`; calls Phase 5 matching; ranks opportunities and returns
+  `{opportunities, omitted, filtered, warnings, counts}`. Missing JD remains `Incomplete analysis`,
+  not Tier C; source and original URL are preserved.
+- `attach_job_description(root, key, jd_text/jd_path)` — attach or refresh a complete JD and
+  re-evaluate/rerank without losing other workflow state.
+- `review_opportunities(root, tiers=None, min_score=None, include_incomplete=True,
+  show_omitted=True)` / `render_review_text` / `inspect_opportunity` — structured + terminal review
+  with title/company, location/work mode, URL, tier/score, completeness, strong/transferable/
+  missing/preferred gaps, confirmation items, rank and explanation. Tier B/C/incomplete results are
+  never hidden by default; explicit filters return omitted/filtered entries.
+- `select_opportunity` — selects a job and creates its job folder with `job-description.md` and
+  `match-analysis.json`.
+- `prepare_resume(root, key, builder=None, render=True)` — writes `tailoring-brief.json` from only
+  verified candidate evidence + structured match analysis, validates `tailoring.json` rejects
+  technical terms absent from verified evidence, and delegates PDF generation to the existing
+  `scripts/tailoring/build_all.py` (or an injected builder). Failures preserve previous state and
+  return recovery guidance. `approve_resume(..., approve=True)` records explicit user review.
+- `review_question`, `save_question_answer`, `confirm_question_for_job`,
+  `approve_question_answer`, `edit_question_answer`, `mark_questions_reviewed` — Answer Bank
+  integration: approved-only relevant proposals with source, low-relevance/unapproved keyword
+  matches require user confirmation, new answers start `needs_review`, restricted/legal questions
+  require explicit per-use confirmation and are never auto-answered.
+- `confirm_legal_constraint(...)` — explicit confirmation of a legal/eligibility constraint; never
+  inferred or auto-approved.
+- `submission_review` / `approve_submission(approve=True)` / `record_submission(confirm=True)` —
+  submission summary and blockers, explicit human approval required before any submission recording,
+  no browser/automatic submission, idempotent tracker update via existing tracker schema; tracker
+  unavailable preserves workflow state and can be synced later. `follow_up` records
+  `Follow-up / completed`.
+- `workflow_status` — compact state overview.
+
+Workflow stages: `Discovered`, `Analyzed`, `Ready for review`, `Resume prepared`,
+`Application questions reviewed`, `Ready for submission`, `Submitted by user`,
+`Follow-up / completed`. Existing `guard.py`, `presubmit.py`, `archive.py`, CAPTCHA handoff, and
+Answer Bank approval rules remain authoritative.
+
 ## Terminal examples
 
 ```powershell

@@ -48,9 +48,10 @@ python scripts/runtime/queue.py view
 9. **Never press Enter/Return inside form fields** — Greenhouse react-selects trigger the implicit
    Submit; close menus with Escape. **Review every filled form twice before
    Submit** (pass 1 truth & eligibility, pass 2 completeness & accuracy —
-   `application-fill/reference/review-checklist.md`). The agent submits **on its own** when both
-   passes are clean. Attach the cover letter when the portal offers an upload field; no field is
-   not a blocker (record it). Only then click Submit.
+   `application-fill/reference/review-checklist.md`). The agent submits **on its own** only
+   after both passes are clean and the user explicitly approves that application. Attach the
+   cover letter when the portal offers an upload field; no field is not a blocker (record it).
+   Only then click Submit.
 10. **Write like a human.** Free text (answers, "why this role", cover letters, recruiter messages)
     must read like the user talking — natural, specific, plain-spoken; no resume-speak, buzzwords,
     or templated filler. Real experience only; never state an untrue tenure — take every employer,
@@ -58,9 +59,8 @@ python scripts/runtime/queue.py view
     adjectives; the tailoring skill holds the examples.
 11. **Be autonomous — don't lean on the user.** Decide, act, record. Save each newly learned
     answer immediately; reuse only approved answers, asking before needs-review or restricted ones.
-    Batch required questions; ask at most once per session. Legal/eligibility unknowns (rule 4) are
-    the only exception. Target zero input between "start" and "stop"; new users reach autonomy
-    within 5 applications. Keep the setup user-agnostic.
+    Batch required questions; ask at most once per session. Rule 4 unknowns are the only exception.
+    Aim for zero input between "start" and "stop"; new users reach autonomy within 5 applications.
 12. **Use one visible browser page only.** Reuse it sequentially; never open parallel pages. Close
     finished and remaining pages when supported, and verify closure. If controls expose no page/close
     operation, open none and report that; never claim closure.

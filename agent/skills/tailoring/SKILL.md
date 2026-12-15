@@ -12,6 +12,9 @@ description: Use when preparing application documents for a specific job. Create
 - `my_profile/career/resume/` — master resume (the **only** source of truth) and master cover letter.
 - The job description (`job-description.md`) and `my_profile/profile.json`.
 - `templates/resume.html`, `templates/cover-letter.html`.
+- Optional workflow artifacts: `match-analysis.json` and `tailoring-brief.json` from
+  `workflow.py prepare-resume <key>` contain verified evidence and gaps; use only verified
+  evidence, never invent claims or insert missing JD keywords to inflate the match.
 - Optional shortcut: shared content in `my_profile/career/resume/tailoring-base.json` plus the job's
   own
   `<job folder>/tailoring.json`; render with `python scripts/tailoring/gen.py <job folder>` or

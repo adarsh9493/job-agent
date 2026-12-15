@@ -142,6 +142,10 @@ def lock_path(root=None) -> Path:
     return runtime_dir(root) / "run.lock"
 
 
+def workflow_path(root=None) -> Path:
+    return runtime_dir(root) / "workflow.json"
+
+
 def secrets_dir(root=None) -> Path:
     return profile_root(root) / "secrets"
 

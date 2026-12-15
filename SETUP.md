@@ -219,6 +219,36 @@ for full-JD review while the existing strict tester-title default and approved-c
 gates remain intact. Use `JOB_AGENT_PROFILE_DIR` to run matching against an isolated temporary
 profile. Full service interfaces are in [scripts/services/README.md](scripts/services/README.md).
 
+## End-to-end workflow commands
+
+Coordinate discovery, matching, resume preparation, application questions, human approval, and
+tracking through the resumable workflow adapter:
+
+```powershell
+python scripts\maintenance\validate_all.py
+python scripts\runtime\workflow.py discover --postings postings.json --include-adjacent
+python scripts\runtime\workflow.py attach-jd <key> --jd path\to\job-description.md
+python scripts\runtime\workflow.py review --text
+python scripts\runtime\workflow.py inspect <key>
+python scripts\runtime\workflow.py select <key>
+python scripts\runtime\workflow.py prepare-resume <key>
+python scripts\runtime\workflow.py review-resume <key> --approve
+python scripts\runtime\workflow.py review-question <key> "<question>"
+python scripts\runtime\workflow.py answer-question <key> "<question>" "<answer>"
+python scripts\runtime\workflow.py confirm-question <key> "<question>" --approve
+python scripts\runtime\workflow.py questions-reviewed <key> --confirm
+python scripts\runtime\workflow.py submission-review <key>
+python scripts\runtime\workflow.py approve-submission <key> --approve
+python scripts\runtime\workflow.py record-submission <key> --confirm
+```
+
+Workflow state is stored in `my_profile/runtime/workflow.json` (or the `JOB_AGENT_PROFILE_DIR`
+equivalent); job artifacts stay in the job folder and generated PDFs use the existing generated
+directories. Partial failures preserve completed work and return recovery steps. The workflow never
+submits automatically: `approve-submission --approve` is an explicit human gate, and the existing
+`guard.py`, `presubmit.py`, CAPTCHA handoff, and archive/tracker rules still apply. Use the same
+`JOB_AGENT_PROFILE_DIR` setting for isolated or test workflows.
+
 Portal credentials, if used, stay in `my_profile/secrets/`; the credential helper always masks
 reads, and if the harness cannot enter a password without exposing it, enter it manually. Create
 session state with `python scripts/runtime/checkpoint.py init` (also done by first `start`).

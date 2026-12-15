@@ -566,6 +566,8 @@ def evaluate_job(job, profile=None, *, preferences=None, candidate_evidence=None
             **analysis.get("role", {}),
             "url": job.get("url", analysis.get("role", {}).get("url", "")),
             "job_id": job.get("job_id", analysis.get("role", {}).get("job_id", "")),
+            **{key: job[key] for key in ("source", "posted", "folder", "key", "job_folder")
+               if job.get(key) not in (None, "")},
         },
         "tier": None,
         "tier_label": TIER_LABELS[None],
@@ -805,11 +807,13 @@ def _explanation(result: dict, analysis: dict, evidence: dict, coverage, missing
 
 
 def rank_jobs(jobs, profile=None, *, preferences=None, root=None,
-              tiers=None, min_score=None, include_incomplete=True) -> list[dict]:
+              tiers=None, min_score=None, include_incomplete=True,
+              candidate_evidence=None) -> list[dict]:
     """Evaluate and sort jobs deterministically; all jobs are returned unless filters are set."""
     evaluated = []
     for index, job in enumerate(jobs or []):
-        result = evaluate_job(job, profile=profile, preferences=preferences, root=root)
+        result = evaluate_job(job, profile=profile, preferences=preferences,
+                              candidate_evidence=candidate_evidence, root=root)
         if not include_incomplete and result["tier"] is None:
             continue
         if tiers and result["tier"] not in set(tiers):
@@ -830,6 +834,39 @@ def rank_jobs(jobs, profile=None, *, preferences=None, root=None,
             "reason": _rank_reason(result),
         }
     return evaluated
+
+
+def rank_evaluated(evaluated, *, tiers=None, min_score=None,
+                   include_incomplete=True) -> tuple[list[dict], list[dict]]:
+    """Rank already-evaluated results and return (selected, omitted) explicitly."""
+    selected = []
+    omitted = []
+    for result in evaluated or []:
+        excluded = False
+        if not include_incomplete and result.get("tier") is None:
+            excluded = True
+        if tiers and result.get("tier") not in set(tiers):
+            excluded = True
+        if min_score is not None and (result.get("match_score") is None
+                                      or result["match_score"] < min_score):
+            excluded = True
+        if excluded:
+            omitted.append({"job": result["job"], "tier": result["tier"],
+                            "status": result["status"],
+                            "reason": "excluded by explicit ranking filters"})
+            continue
+        selected.append(result)
+    selected.sort(key=_rank_key)
+    for rank, result in enumerate(selected, start=1):
+        result["rank"] = rank
+        result["ranking"] = {
+            "tier_rank": TIER_ORDER.get(result["tier"], 3),
+            "match_score": result["match_score"],
+            "preference_mismatches": len(result["preference_mismatches"]),
+            "job_url": result["job"].get("url", ""),
+            "reason": _rank_reason(result),
+        }
+    return selected, omitted
 
 
 def _rank_key(result: dict):
@@ -853,37 +890,18 @@ def _rank_reason(result: dict) -> str:
 
 
 def rank_jobs_report(jobs, profile=None, *, preferences=None, root=None,
-                     tiers=None, min_score=None, include_incomplete=True) -> dict:
+                     tiers=None, min_score=None, include_incomplete=True,
+                     candidate_evidence=None) -> dict:
     """Ranking report that explicitly preserves filtered-out jobs instead of silently dropping."""
-    all_results = []
-    omitted = []
-    for index, job in enumerate(jobs or []):
-        result = evaluate_job(job, profile=profile, preferences=preferences, root=root)
-        excluded = False
-        if not include_incomplete and result["tier"] is None:
-            excluded = True
-        if tiers and result["tier"] not in set(tiers):
-            excluded = True
-        if min_score is not None and (result["match_score"] is None
-                                      or result["match_score"] < min_score):
-            excluded = True
-        if excluded:
-            omitted.append({"job": result["job"], "tier": result["tier"],
-                            "status": result["status"],
-                            "reason": "excluded by explicit ranking filters"})
-            continue
-        result["_input_index"] = index
-        all_results.append(result)
-    all_results.sort(key=_rank_key)
-    for rank, result in enumerate(all_results, start=1):
-        result["rank"] = rank
-        result["ranking"] = {
-            "tier_rank": TIER_ORDER.get(result["tier"], 3),
-            "match_score": result["match_score"],
-            "preference_mismatches": len(result["preference_mismatches"]),
-            "job_url": result["job"].get("url", ""),
-            "reason": _rank_reason(result),
-        }
+    evaluated = [
+        evaluate_job(job, profile=profile, preferences=preferences,
+                     candidate_evidence=candidate_evidence, root=root)
+        for job in (jobs or [])
+    ]
+    all_results, omitted = rank_evaluated(
+        evaluated, tiers=tiers, min_score=min_score,
+        include_incomplete=include_incomplete,
+    )
     return {
         "ranked": all_results,
         "omitted": omitted,

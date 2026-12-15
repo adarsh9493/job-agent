@@ -1,0 +1,1609 @@
+"""End-to-end Job Agent workflow orchestration.
+
+Coordinates the existing Phase 2-5 services rather than reimplementing them: discovery/filtering,
+full-JD matching, ranked opportunity review, tailoring preparation, Answer Bank question review,
+tracker updates, explicit human submission approval, and resumable workflow state.
+
+State is persisted in the resolved profile's `runtime/workflow.json`. No workflow function clicks
+a browser or submits an application; submission can only be recorded after explicit human approval.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import os
+import re
+import subprocess
+import sys
+from datetime import date, datetime
+from pathlib import Path
+
+_RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
+_SCAN = Path(__file__).resolve().parents[1] / "scan"
+for _entry in (str(_RUNTIME), str(_SCAN)):
+    if _entry not in sys.path:
+        sys.path.insert(0, _entry)
+
+import profile_paths  # noqa: E402
+from . import (  # noqa: E402
+    answer_bank_service as banks,
+    candidate_evidence_service as evidence_service,
+    jd_analysis_service,
+    matching_service,
+    preferences_service,
+    privacy,
+    profile_service,
+    storage,
+    tracker_service,
+)
+
+SCHEMA_VERSION = 1
+ROOT = profile_paths.ROOT
+BUILD_ALL = ROOT / "scripts" / "tailoring" / "build_all.py"
+
+STAGE_DISCOVERED = "Discovered"
+STAGE_ANALYZED = "Analyzed"
+STAGE_READY_REVIEW = "Ready for review"
+STAGE_RESUME_PREPARED = "Resume prepared"
+STAGE_QUESTIONS_REVIEWED = "Application questions reviewed"
+STAGE_READY_SUBMISSION = "Ready for submission"
+STAGE_SUBMITTED = "Submitted by user"
+STAGE_FOLLOW_UP = "Follow-up / completed"
+STAGES = (
+    STAGE_DISCOVERED, STAGE_ANALYZED, STAGE_READY_REVIEW, STAGE_RESUME_PREPARED,
+    STAGE_QUESTIONS_REVIEWED, STAGE_READY_SUBMISSION, STAGE_SUBMITTED, STAGE_FOLLOW_UP,
+)
+
+REVIEW_FIELDS = (
+    "strong_matching_qualifications", "partially_matching_qualifications",
+    "transferable_experience", "missing_qualifications", "mandatory_requirement_gaps",
+    "preferred_qualification_gaps", "items_requiring_confirmation", "potential_constraints",
+)
+
+
+def _now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _default_state() -> dict:
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "updated_at": storage.today(),
+        "opportunities": {},
+        "order": [],
+        "active_job": None,
+        "omitted": [],
+        "filtered": [],
+        "last_discovery": {},
+    }
+
+
+def load_workflow_state(root=None) -> dict:
+    path = profile_paths.workflow_path(root)
+    data = storage.read_json(path, default=None)
+    if not isinstance(data, dict) or not isinstance(data.get("opportunities"), dict):
+        return _default_state()
+    state = _default_state()
+    state.update(data)
+    state["order"] = [key for key in data.get("order", []) if key in state["opportunities"]]
+    for key in state["opportunities"]:
+        if key not in state["order"]:
+            state["order"].append(key)
+    return state
+
+
+def save_workflow_state(state: dict, root=None) -> None:
+    state["schema_version"] = SCHEMA_VERSION
+    state["updated_at"] = storage.today()
+    storage.write_json(profile_paths.workflow_path(root), state)
+
+
+def _transition(entry: dict, stage: str, note: str = "") -> None:
+    entry.setdefault("history", [])
+    if entry.get("state") != stage:
+        entry["state"] = stage
+        entry["history"].append({"stage": stage, "at": _now(), "note": note})
+        entry["updated_at"] = _now()
+
+
+def _key_part(value, fallback="job") -> str:
+    text = re.sub(r"[^a-z0-9]+", "-", str(value or "").lower()).strip("-")
+    return (text[:60] or fallback).strip("-")
+
+
+def opportunity_key(job: dict) -> str:
+    if job.get("key"):
+        return str(job["key"])
+    seed = "|".join(str(job.get(field, "") or "") for field in
+                    ("company", "title", "job_id", "url"))
+    digest = hashlib.sha1(seed.encode("utf-8", "replace")).hexdigest()[:8]
+    slug = _key_part(f"{job.get('company', '')} {job.get('title', '')}")
+    return f"{slug or 'job'}-{digest}"
+
+
+def _folder_name(job: dict, today: date) -> str:
+    def clean(value, fallback=""):
+        text = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value or "").strip()).strip("_.")
+        return text[:48] or fallback
+
+    company = clean(job.get("company"), "Company")
+    title = clean(job.get("title"), "Role")
+    ident = clean(job.get("job_id"), "")
+    date_part = job.get("posted") or today.isoformat()
+    date_part = str(date_part)[:10] if isinstance(date_part, str) else today.isoformat()
+    parts = [company, title]
+    if ident:
+        parts.append(ident)
+    parts.append(date_part)
+    return "_".join(parts)
+
+
+def _company_key(name: str) -> str:
+    try:
+        from sweep import key as sweep_key
+        return sweep_key(name)
+    except Exception:
+        return re.sub(r"[^a-z0-9]", "", str(name or "").lower())
+
+
+def _parse_date(value):
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def _duplicate_info(job: dict, root=None, ignore_folder=None) -> dict:
+    """Check tracker and existing job-folder metadata for duplicate applications."""
+    company = str(job.get("company", "") or "")
+    title = str(job.get("title", "") or "")
+    job_id = job.get("job_id")
+    url = job.get("url")
+    if not company:
+        return {"duplicate": False}
+    tracker_missing = False
+    queries = []
+    if job_id:
+        queries.append({"job_id": job_id})
+    if url:
+        queries.append({"url": url})
+    if not queries and title:
+        queries.append({"title": title})
+    try:
+        for query in queries:
+            result = tracker_service.has_applied(company, root=root, **query)
+            tracker_missing = tracker_missing or bool(result.get("tracker_missing"))
+            if result.get("applied"):
+                return {"duplicate": True, "source": "tracker", "detail": result}
+    except Exception:
+        pass
+    ignore_path = None
+    if ignore_folder:
+        try:
+            ignore_path = Path(ignore_folder).resolve()
+        except OSError:
+            ignore_path = Path(ignore_folder)
+    for directory in (profile_paths.current_dir(root), profile_paths.archive_dir(root)):
+        if not directory.is_dir():
+            continue
+        for folder in directory.iterdir():
+            if not folder.is_dir():
+                continue
+            if ignore_path is not None:
+                try:
+                    if folder.resolve() == ignore_path:
+                        continue
+                except OSError:
+                    pass
+            for name in ("tailoring.json", "job.json", "job-meta.json"):
+                meta = storage.read_json(folder / name, default=None)
+                if not isinstance(meta, dict):
+                    continue
+                same_id = job_id and str(meta.get("job_id") or "") \
+                    and str(meta.get("job_id")) == str(job_id)
+                same_url = url and str(meta.get("url") or "") \
+                    and str(meta.get("url")) == str(url)
+                same_title = (company and title and meta.get("company") and meta.get("title")
+                              and _company_key(meta.get("company")) == _company_key(company)
+                              and str(meta.get("title")).strip().lower() == title.strip().lower())
+                if same_id or same_url or same_title:
+                    return {"duplicate": True, "source": "job_folder", "folder": str(folder)}
+    return {"duplicate": False, "tracker_missing": tracker_missing}
+
+
+def _excluded_by_preferences(job: dict, preferences: dict, jd_text: str) -> str | None:
+    searchable = " ".join([
+        str(job.get("title", "")), str(job.get("company", "")),
+        str(job.get("location", "")), str(jd_text or ""),
+    ]).lower()
+    for phrase in [*(preferences.get("hard_exclusions") or []),
+                   *(preferences.get("exclusions") or [])]:
+        text = str(phrase or "").strip().lower()
+        if text and text in searchable:
+            return f"configured exclusion matched: {phrase}"
+    return None
+
+
+def _title_filter(title: str, include_adjacent: bool):
+    from fresh_scan import classify_title
+    info = classify_title(title)
+    if info["scope"] == "excluded":
+        return f"title excluded ({info['reason']})"
+    if info["scope"] == "adjacent" and not include_adjacent:
+        return "adjacent-title (enable --include-adjacent for full-JD review)"
+    return None
+
+
+def _approval_matches(job: dict, approved_companies: list[str]) -> bool:
+    if not approved_companies:
+        return False
+    wanted = _company_key(job.get("company", ""))
+    if not wanted:
+        return False
+    return any(_company_key(name) == wanted or wanted in _company_key(name) or
+               _company_key(name) in wanted for name in approved_companies)
+
+
+def _initial_stage(match_result: dict) -> tuple[str, list[str]]:
+    if match_result.get("analysis_completeness") == "missing":
+        return STAGE_DISCOVERED, [STAGE_DISCOVERED]
+    if match_result.get("tier") in ("A", "B", "C"):
+        return STAGE_READY_REVIEW, [STAGE_DISCOVERED, STAGE_ANALYZED, STAGE_READY_REVIEW]
+    return STAGE_ANALYZED, [STAGE_DISCOVERED, STAGE_ANALYZED]
+
+
+def _upsert_entry(state: dict, job: dict, jd_text: str, match_result: dict,
+                  root=None, today=None) -> dict:
+    key = opportunity_key(job)
+    today = today or date.today()
+    existing = state["opportunities"].get(key)
+    result = copy.deepcopy(match_result)
+    result["workflow_key"] = key
+    result["job"]["key"] = key
+    if job.get("source"):
+        result["job"]["source"] = job["source"]
+    if job.get("posted") and not result["job"].get("posted"):
+        result["job"]["posted"] = job["posted"]
+    stage, stages = _initial_stage(result)
+    if existing:
+        entry = existing
+        entry["job"] = result["job"]
+        entry["jd_text"] = jd_text
+        entry["match"] = result
+        if entry.get("state") in (None, "", STAGE_DISCOVERED, STAGE_ANALYZED,
+                                  STAGE_READY_REVIEW):
+            if entry.get("state") != stage:
+                _transition(entry, stage, "workflow discovery/evaluation refresh")
+        else:
+            entry.setdefault("history", [])
+            entry["updated_at"] = _now()
+    else:
+        folder = job.get("folder") or job.get("job_folder") or ""
+        entry = {
+            "key": key,
+            "job": result["job"],
+            "jd_text": jd_text,
+            "match": result,
+            "state": stages[0],
+            "history": [{"stage": stages[0], "at": _now(), "note": "discovered"}],
+            "selected": False,
+            "folder": str(folder) if folder else "",
+            "resume": {
+                "prepared": False, "reviewed": False, "generated_files": [],
+                "last_error": "", "brief": "",
+            },
+            "questions": [],
+            "questions_reviewed": False,
+            "legal_confirmations": {},
+            "submission": {
+                "approved": False, "approved_at": "", "approval_note": "",
+                "submitted": False, "submitted_at": "", "confirmation_file": "",
+                "tracker_recorded": False, "tracker_error": "",
+            },
+            "created_at": _now(),
+            "updated_at": _now(),
+        }
+        for stage_name in stages[1:]:
+            _transition(entry, stage_name, "initial workflow evaluation")
+        state["opportunities"][key] = entry
+        state["order"].append(key)
+    entry["match"]["workflow_state"] = entry["state"]
+    return entry
+
+
+def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=7,
+                  today=None, require_fresh=True, jd_fetcher=None, scanner=None,
+                  companies=None, profile=None, preferences=None,
+                  candidate_evidence=None) -> dict:
+    """Discover, filter, retrieve JD, analyze, evaluate, and rank opportunities."""
+    if postings is None and callable(scanner):
+        try:
+            postings = scanner()
+        except Exception as error:
+            return {"ok": False, "error": f"scanner failed: {error}", "opportunities": [],
+                    "filtered": [], "omitted": []}
+    if postings is None:
+        postings = []
+    if not isinstance(postings, list):
+        return {"ok": False, "error": "postings must be a list", "opportunities": [],
+                "filtered": [], "omitted": []}
+    today = _parse_date(today) or date.today()
+    read = profile_service.read_profile(root)
+    if profile is None:
+        profile = read["profile"] if read["valid"] else None
+    profile_valid = bool(profile)
+    if preferences is None:
+        preferences = preferences_service.load_preferences(root) if profile_valid else {}
+    preferences = preferences if isinstance(preferences, dict) else {}
+    approved = list(companies) if companies is not None else \
+        preferences_service.approved_companies(root)
+    if candidate_evidence is None:
+        candidate_evidence = evidence_service.load_candidate_evidence(root)
+    warnings = []
+    if not profile_valid:
+        warnings.append("profile.json is missing or invalid; complete onboarding before relying "
+                        "on match results")
+    if not approved:
+        warnings.append("no approved companies configured; all postings are filtered out")
+    if candidate_evidence.get("warnings"):
+        warnings.extend(candidate_evidence["warnings"])
+
+    state = load_workflow_state(root)
+    filtered = []
+    results = []
+    tracker_missing = False
+    for raw in postings:
+        if not isinstance(raw, dict):
+            filtered.append({"job": {}, "reason": "invalid posting entry"})
+            continue
+        job = dict(raw)
+        job["source"] = job.get("source") or "scanner"
+        title = str(job.get("title") or "")
+        jd_text = str(job.get("jd_text") or job.get("description") or "")
+        if not jd_text and job.get("jd_path"):
+            try:
+                jd_text = Path(job["jd_path"]).read_text(encoding="utf-8-sig",
+                                                         errors="replace")
+            except OSError as error:
+                warnings.append(f"JDs unavailable for {title or 'posting'}: {error}")
+        if not jd_text and callable(jd_fetcher):
+            try:
+                fetched = jd_fetcher(job)
+                if isinstance(fetched, str):
+                    jd_text = fetched
+                elif isinstance(fetched, dict):
+                    jd_text = str(fetched.get("jd_text") or fetched.get("description") or "")
+            except Exception as error:
+                warnings.append(f"JD retrieval failed for {title or 'posting'}: {error}")
+        job["jd_text"] = jd_text
+
+        if not _approval_matches(job, approved):
+            filtered.append({"job": job, "reason": "company not in approved list"})
+            continue
+        exclusion = _excluded_by_preferences(job, preferences, jd_text)
+        if exclusion:
+            filtered.append({"job": job, "reason": exclusion})
+            continue
+        posted = _parse_date(job.get("posted"))
+        if posted is None and require_fresh:
+            filtered.append({"job": job, "reason": "unknown posting date"})
+            continue
+        if posted is not None and (today - posted).days > max_days:
+            filtered.append({"job": job,
+                             "reason": f"older than {max_days} days (posted {posted.isoformat()})"})
+            continue
+        title_reason = _title_filter(title, include_adjacent)
+        if title_reason:
+            filtered.append({"job": job, "reason": title_reason})
+            continue
+        duplicate = _duplicate_info(job, root)
+        if duplicate.get("tracker_missing"):
+            tracker_missing = True
+        if duplicate.get("duplicate"):
+            filtered.append({"job": job,
+                             "reason": f"duplicate ({duplicate.get('source', 'known')})"})
+            continue
+        try:
+            match_result = matching_service.evaluate_job(
+                job, profile=profile, preferences=preferences,
+                candidate_evidence=candidate_evidence, root=root,
+            )
+        except Exception as error:
+            filtered.append({"job": job, "reason": f"matching failed: {error}"})
+            continue
+        if not match_result["job"].get("url") and job.get("url"):
+            match_result["job"]["url"] = job["url"]
+        entry = _upsert_entry(state, job, jd_text, match_result, root=root, today=today)
+        results.append(copy.deepcopy(entry["match"]))
+        state["opportunities"][entry["key"]]["match"]["workflow_state"] = entry["state"]
+
+    ranked, omitted = matching_service.rank_evaluated(results)
+    for result in ranked:
+        key = result.get("workflow_key")
+        if key in state["opportunities"]:
+            state["opportunities"][key]["match"] = result
+            state["opportunities"][key]["match"]["workflow_key"] = key
+            state["opportunities"][key]["match"]["workflow_state"] = \
+                state["opportunities"][key]["state"]
+    state["omitted"] = omitted
+    state["filtered"] = filtered
+    state["last_discovery"] = {
+        "generated_at": _now(),
+        "reviewed": len(ranked),
+        "filtered": len(filtered),
+        "omitted": len(omitted),
+        "warnings": warnings,
+        "tracker_missing": tracker_missing,
+        "filters": {"include_adjacent": include_adjacent, "max_days": max_days,
+                    "require_fresh": require_fresh},
+    }
+    save_workflow_state(state, root)
+
+    opportunities = []
+    for result in ranked:
+        key = result.get("workflow_key")
+        entry = state["opportunities"].get(key, {})
+        item = copy.deepcopy(result)
+        item["workflow_key"] = key
+        item["workflow_state"] = entry.get("state", STAGE_DISCOVERED)
+        opportunities.append(item)
+    return {
+        "ok": True,
+        "profile_root": str(profile_paths.profile_root(root)),
+        "generated_at": _now(),
+        "opportunities": opportunities,
+        "ranked": opportunities,
+        "omitted": omitted,
+        "filtered": filtered,
+        "warnings": warnings,
+        "counts": {"reviewed": len(opportunities), "filtered": len(filtered),
+                   "omitted": len(omitted)},
+    }
+
+
+def attach_job_description(root=None, key=None, *, jd_text=None, jd_path=None,
+                           today=None, profile=None, preferences=None,
+                           candidate_evidence=None) -> dict:
+    """Attach/refresh a complete JD for an opportunity and re-evaluate it."""
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    text = str(jd_text or "")
+    if not text and jd_path:
+        try:
+            text = Path(jd_path).read_text(encoding="utf-8-sig", errors="replace")
+        except OSError as error:
+            return {"ok": False, "error": f"could not read JD: {error}"}
+    if not text.strip():
+        return {"ok": False, "error": "job description text is required"}
+    if profile is None:
+        read = profile_service.read_profile(root)
+        profile = read["profile"] if read["valid"] else None
+    if preferences is None:
+        preferences = preferences_service.load_preferences(root) if profile else {}
+    if candidate_evidence is None:
+        candidate_evidence = evidence_service.load_candidate_evidence(root)
+    job = dict(entry["job"])
+    job["jd_text"] = text
+    if jd_path:
+        job["jd_path"] = str(jd_path)
+    result = matching_service.evaluate_job(
+        job, profile=profile, preferences=preferences,
+        candidate_evidence=candidate_evidence, root=root,
+    )
+    entry["job"] = result["job"]
+    entry["job"]["key"] = key
+    entry["jd_text"] = text
+    entry["match"] = result
+    result["workflow_key"] = key
+    if entry["state"] in (STAGE_DISCOVERED, STAGE_ANALYZED, STAGE_READY_REVIEW):
+        stage, _ = _initial_stage(result)
+        if entry["state"] != stage:
+            _transition(entry, stage, "job description attached/re-evaluated")
+    else:
+        entry["updated_at"] = _now()
+    entry["match"]["workflow_state"] = entry["state"]
+    # Re-rank all evaluated opportunities without dropping stored jobs.
+    all_results = []
+    for job_key in state["order"]:
+        stored = state["opportunities"].get(job_key)
+        if stored and stored.get("match"):
+            item = copy.deepcopy(stored["match"])
+            item["workflow_key"] = job_key
+            item["workflow_state"] = stored.get("state", STAGE_DISCOVERED)
+            all_results.append(item)
+    ranked, omitted = matching_service.rank_evaluated(all_results)
+    for item in ranked:
+        job_key = item.get("workflow_key")
+        if job_key in state["opportunities"]:
+            state["opportunities"][job_key]["match"] = item
+            state["opportunities"][job_key]["match"]["workflow_key"] = job_key
+            state["opportunities"][job_key]["match"]["workflow_state"] = \
+                state["opportunities"][job_key]["state"]
+    state["omitted"] = omitted
+    save_workflow_state(state, root)
+    ranked_item = next((item for item in ranked if item.get("workflow_key") == key), result)
+    return {
+        "ok": True,
+        "workflow_key": key,
+        "workflow_state": state["opportunities"][key]["state"],
+        "match": ranked_item,
+        "ranked": ranked,
+        "omitted": omitted,
+    }
+
+
+def _review_summary(entry: dict, result: dict) -> dict:
+    job = result.get("job", entry.get("job", {}))
+    summary = {
+        "workflow_key": entry.get("key"),
+        "workflow_state": entry.get("state"),
+        "selected": bool(entry.get("selected")),
+        "title": job.get("title", ""),
+        "company": job.get("company", ""),
+        "location": job.get("location", ""),
+        "work_mode": job.get("work_mode", "unknown"),
+        "url": job.get("url", ""),
+        "job_id": job.get("job_id", ""),
+        "source": job.get("source", ""),
+        "posted": job.get("posted", ""),
+        "tier": result.get("tier"),
+        "tier_label": result.get("tier_label"),
+        "match_score": result.get("match_score"),
+        "analysis_completeness": result.get("analysis_completeness"),
+        "status": result.get("status"),
+        "confidence": result.get("confidence"),
+        "ranking": result.get("ranking", {}),
+        "ranking_reason": result.get("ranking", {}).get("reason", ""),
+        "explanation": result.get("explanation", ""),
+        "needs_confirmation": result.get("needs_confirmation", False),
+        "hard_constraint": result.get("hard_constraint", False),
+        "job": copy.deepcopy(job),
+    }
+    for field in REVIEW_FIELDS:
+        summary[field] = list(result.get(field, []))
+    return summary
+
+
+def review_opportunities(root=None, *, tiers=None, min_score=None, include_incomplete=True,
+                         show_omitted=True, text=False) -> dict:
+    state = load_workflow_state(root)
+    results = []
+    for key in state["order"]:
+        entry = state["opportunities"].get(key)
+        if not entry or not entry.get("match"):
+            continue
+        item = copy.deepcopy(entry["match"])
+        item["workflow_key"] = key
+        item["workflow_state"] = entry.get("state", STAGE_DISCOVERED)
+        results.append(item)
+    ranked, omitted = matching_service.rank_evaluated(
+        results, tiers=tiers, min_score=min_score, include_incomplete=include_incomplete
+    )
+    summaries = []
+    for result in ranked:
+        key = result.get("workflow_key")
+        entry = state["opportunities"].get(key)
+        if entry:
+            summaries.append(_review_summary(entry, result))
+    omitted_summary = []
+    if show_omitted:
+        for item in omitted:
+            job = item.get("job", {})
+            omitted_summary.append({
+                "title": job.get("title", ""), "company": job.get("company", ""),
+                "location": job.get("location", ""), "url": job.get("url", ""),
+                "tier": item.get("tier"), "status": item.get("status"),
+                "reason": item.get("reason", ""),
+            })
+    report = {
+        "ok": True,
+        "profile_root": str(profile_paths.profile_root(root)),
+        "ranked": summaries,
+        "omitted": omitted_summary,
+        "filtered": state.get("filtered", []) if show_omitted else [],
+        "filters": {"tiers": sorted(tiers) if tiers else None, "min_score": min_score,
+                    "include_incomplete": include_incomplete},
+        "last_discovery": state.get("last_discovery", {}),
+    }
+    report["text"] = render_review_text(report)
+    return report
+
+
+def render_review_text(report: dict) -> str:
+    lines = []
+    if not report.get("ranked"):
+        lines.append("No opportunities to review.")
+    for item in report.get("ranked", []):
+        lines.append(
+            f"{item.get('ranking', {}).get('rank', '?')}. {item.get('title', '?')} "
+            f"@ {item.get('company', '?')} — {item.get('location', '?')} "
+            f"[{item.get('work_mode', 'unknown')}]"
+        )
+        lines.append(f"   URL: {item.get('url', '') or '(none)'}")
+        lines.append(
+            f"   Tier: {item.get('tier') or 'Incomplete'} ({item.get('tier_label')}) | "
+            f"Score: {item.get('match_score') if item.get('match_score') is not None else 'n/a'}"
+            f" | Analysis: {item.get('analysis_completeness')} | Status: {item.get('status')}"
+        )
+        lines.append(f"   Key: {item.get('workflow_key')} | State: {item.get('workflow_state')}")
+        for label, field in (
+            ("Strong matches", "strong_matching_qualifications"),
+            ("Transferable", "transferable_experience"),
+            ("Missing mandatory", "mandatory_requirement_gaps"),
+            ("Preferred gaps", "preferred_qualification_gaps"),
+            ("Needs confirmation", "items_requiring_confirmation"),
+        ):
+            value = item.get(field) or []
+            if value:
+                lines.append(f"   {label}: " + "; ".join(str(v) for v in value[:6]))
+        if item.get("ranking_reason"):
+            lines.append(f"   Ranking: {item['ranking_reason']}")
+        if item.get("explanation"):
+            lines.append(f"   Explanation: {item['explanation']}")
+    omitted = report.get("omitted") or []
+    if omitted:
+        lines.append(f"Omitted by explicit filters ({len(omitted)}):")
+        for item in omitted:
+            lines.append(f"  - {item.get('title', '?')} @ {item.get('company', '?')} "
+                         f"({item.get('tier') or 'Incomplete'}): {item.get('reason')}")
+    filtered = report.get("filtered") or []
+    if filtered:
+        lines.append(f"Filtered during discovery ({len(filtered)}):")
+        for item in filtered[:20]:
+            job = item.get("job", {})
+            lines.append(f"  - {job.get('title', '?')} @ {job.get('company', '?')}: "
+                         f"{item.get('reason')}")
+    return "\n".join(lines)
+
+
+def inspect_opportunity(root=None, key=None) -> dict:
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    return {
+        "ok": True,
+        "workflow_key": key,
+        "workflow_state": entry.get("state"),
+        "job": copy.deepcopy(entry.get("job", {})),
+        "match": copy.deepcopy(entry.get("match", {})),
+        "resume": copy.deepcopy(entry.get("resume", {})),
+        "questions": copy.deepcopy(entry.get("questions", [])),
+        "submission": copy.deepcopy(entry.get("submission", {})),
+        "folder": entry.get("folder", ""),
+        "history": copy.deepcopy(entry.get("history", [])),
+    }
+
+
+def _resolve_folder(entry: dict, root=None, today=None) -> Path:
+    today = today or date.today()
+    existing = entry.get("folder")
+    if existing:
+        path = Path(existing)
+        if path.is_absolute() or path.exists():
+            return path
+        return profile_paths.current_dir(root) / path
+    job = entry["job"]
+    if job.get("folder"):
+        path = Path(job["folder"])
+        if path.is_absolute() or path.exists():
+            return path
+        return profile_paths.current_dir(root) / path
+    return profile_paths.current_dir(root) / _folder_name(job, today)
+
+
+def _write_job_artifacts(entry: dict, folder: Path, root=None) -> dict:
+    folder.mkdir(parents=True, exist_ok=True)
+    written = {}
+    if entry.get("jd_text"):
+        path = folder / "job-description.md"
+        path.write_text(entry["jd_text"], encoding="utf-8", newline="\n")
+        written["job_description"] = str(path)
+    analysis_path = folder / "match-analysis.json"
+    storage.write_json(analysis_path, entry.get("match", {}))
+    written["match_analysis"] = str(analysis_path)
+    return written
+
+
+def select_opportunity(root=None, key=None, today=None) -> dict:
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    folder = _resolve_folder(entry, root, today)
+    written = _write_job_artifacts(entry, folder, root)
+    for other_key, other in state["opportunities"].items():
+        other["selected"] = other_key == key
+    state["active_job"] = key
+    entry["folder"] = str(folder)
+    entry["selected"] = True
+    entry["updated_at"] = _now()
+    save_workflow_state(state, root)
+    return {
+        "ok": True,
+        "workflow_key": key,
+        "workflow_state": entry["state"],
+        "folder": str(folder),
+        "artifacts": written,
+        "next_steps": [
+            "review the full match analysis and tailoring brief",
+            "prepare the tailored resume for this job folder",
+            "review application questions and require explicit answer confirmation",
+            "run submission review and obtain explicit human approval before submitting",
+        ],
+    }
+
+
+def _tailoring_brief(entry: dict, evidence: dict) -> dict:
+    result = entry.get("match", {})
+    return {
+        "schema_version": 1,
+        "workflow_key": entry.get("key"),
+        "job": copy.deepcopy(entry.get("job", {})),
+        "verified_evidence": {
+            "skills": list(evidence.get("skills", [])),
+            "titles": list(evidence.get("titles", [])),
+            "employers": list(evidence.get("employers", [])),
+            "education": list(evidence.get("education", [])),
+            "certifications": list(evidence.get("certifications", [])),
+            "projects": list(evidence.get("projects", [])),
+            "terms": list(evidence.get("terms", [])),
+            "domain_terms": list(evidence.get("domain_terms", [])),
+        },
+        "match": {key: result.get(key) for key in (
+            "tier", "tier_label", "match_score", "status",
+            *REVIEW_FIELDS,
+        )},
+        "rules": [
+            "Use only verified candidate evidence from the confirmed profile/master resume.",
+            "Never add skills, accomplishments, responsibilities, or experience not present in "
+            "verified evidence.",
+            "Do not insert missing/preferred JD keywords to inflate the match score.",
+            "Keep the original master resume unchanged; review generated PDFs before use.",
+        ],
+    }
+
+
+_STRUCTURAL_CONFIG_KEYS = {
+    "key", "folder", "job_id", "url", "company", "title", "location", "posted", "source",
+}
+
+
+def validate_tailoring_config(config: dict, evidence: dict) -> dict:
+    """Reject technical terms in a tailoring config that have no verified candidate evidence."""
+    if not isinstance(config, dict):
+        return {"valid": False, "unsupported_terms": ["config must be a JSON object"]}
+    strings = []
+
+    def collect(value, key=None):
+        if key in _STRUCTURAL_CONFIG_KEYS:
+            return
+        if isinstance(value, str):
+            strings.append(value)
+        elif isinstance(value, dict):
+            for nested_key, nested in value.items():
+                collect(nested, nested_key)
+        elif isinstance(value, list):
+            for nested in value:
+                collect(nested)
+
+    collect(config)
+    text = "\n".join(strings)
+    terms = list(dict.fromkeys(
+        jd_analysis_service.terms_in(text, jd_analysis_service.TECH_TERMS)
+        + jd_analysis_service.terms_in(text, jd_analysis_service.DOMAIN_TERMS)
+    ))
+    unsupported = sorted(term for term in terms
+                         if not matching_service._has_term(evidence, term))
+    return {"valid": not unsupported, "unsupported_terms": unsupported}
+
+
+def _default_build_documents(folder: Path, root=None) -> dict:
+    env = dict(os.environ)
+    env["JOB_AGENT_PROFILE_DIR"] = str(profile_paths.profile_root(root))
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-B", str(BUILD_ALL), str(folder)],
+            cwd=str(ROOT), env=env, capture_output=True, text=True, check=False, timeout=180,
+        )
+    except Exception as error:
+        return {"ok": False, "error": f"resume build failed to start: {error}",
+                "generated_files": []}
+    files = sorted(str(path) for path in folder.glob("*.pdf"))
+    if completed.returncode != 0:
+        return {
+            "ok": False,
+            "error": (completed.stderr or completed.stdout or "resume build failed").strip()
+            [-600:],
+            "generated_files": files,
+        }
+    return {"ok": True, "generated_files": files,
+            "stdout": completed.stdout.strip()[-400:]}
+
+
+def prepare_resume(root=None, key=None, *, builder=None, render=True,
+                   today=None) -> dict:
+    """Prepare the selected job workspace and generate reviewed resume artifacts."""
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    if not entry.get("selected") and not entry.get("folder"):
+        selected = select_opportunity(root, key, today=today)
+        if not selected.get("ok"):
+            return selected
+        state = load_workflow_state(root)
+        entry = state["opportunities"][key]
+    if entry.get("match", {}).get("analysis_completeness") == "missing":
+        return {"ok": False, "error": "full job description unavailable; attach JD before tailoring",
+                "workflow_key": key, "workflow_state": entry.get("state")}
+    evidence = evidence_service.load_candidate_evidence(root)
+    if not evidence.get("usable"):
+        return {"ok": False, "error": "confirmed profile has no usable evidence for tailoring",
+                "workflow_key": key, "workflow_state": entry.get("state"),
+                "candidate_warnings": evidence.get("warnings", [])}
+    folder = _resolve_folder(entry, root, today)
+    entry["folder"] = str(folder)
+    artifacts = _write_job_artifacts(entry, folder, root)
+    brief_path = folder / "tailoring-brief.json"
+    storage.write_json(brief_path, _tailoring_brief(entry, evidence))
+    artifacts["tailoring_brief"] = str(brief_path)
+    entry["resume"]["brief"] = str(brief_path)
+    config_path = folder / "tailoring.json"
+    config = storage.read_json(config_path, default=None)
+    if not isinstance(config, dict):
+        state["opportunities"][key] = entry
+        save_workflow_state(state, root)
+        return {
+            "ok": False,
+            "status": "Needs tailoring config",
+            "workflow_key": key,
+            "workflow_state": entry.get("state"),
+            "folder": str(folder),
+            "artifacts": artifacts,
+            "error": "no tailoring.json found in the job folder; create it from the verified "
+                     "tailoring brief/master resume, then retry",
+            "recovery": "Write tailoring.json from confirmed master-resume content only, then "
+                        "rerun prepare-resume. No PDFs were generated and workflow state is kept.",
+        }
+    validation = validate_tailoring_config(config, evidence)
+    if not validation["valid"]:
+        entry["resume"]["last_error"] = \
+            "unsupported tailoring terms: " + ", ".join(validation["unsupported_terms"])
+        state["opportunities"][key] = entry
+        save_workflow_state(state, root)
+        return {
+            "ok": False,
+            "status": "Needs review",
+            "workflow_key": key,
+            "workflow_state": entry.get("state"),
+            "folder": str(folder),
+            "artifacts": artifacts,
+            "error": "tailoring.json contains unsupported terms with no verified candidate "
+                     "evidence",
+            "unsupported_terms": validation["unsupported_terms"],
+            "recovery": "Remove unsupported claims/keywords from tailoring.json; the match score "
+                        "is computed from profile/JD evidence and must not be inflated.",
+        }
+    if not render:
+        state["opportunities"][key] = entry
+        save_workflow_state(state, root)
+        return {
+            "ok": True,
+            "rendered": False,
+            "status": "Tailoring brief ready",
+            "workflow_key": key,
+            "workflow_state": entry.get("state"),
+            "folder": str(folder),
+            "artifacts": artifacts,
+            "requires_review": True,
+            "next_steps": ["review the tailoring brief and tailoring.json",
+                           "rerun prepare-resume without --no-render to generate PDFs"],
+        }
+    try:
+        outcome = (builder or _default_build_documents)(folder, root)
+    except Exception as error:
+        outcome = {"ok": False, "error": str(error), "generated_files": []}
+    if not isinstance(outcome, dict):
+        outcome = {"ok": False, "error": "document builder returned an invalid result",
+                   "generated_files": []}
+    if not outcome.get("ok"):
+        entry["resume"]["last_error"] = str(outcome.get("error", "document generation failed"))
+        state["opportunities"][key] = entry
+        save_workflow_state(state, root)
+        return {
+            "ok": False,
+            "status": "Resume generation failed",
+            "workflow_key": key,
+            "workflow_state": entry.get("state"),
+            "folder": str(folder),
+            "artifacts": artifacts,
+            "error": entry["resume"]["last_error"],
+            "recovery": "Fix the reported generation issue and rerun prepare-resume; previous "
+                        "workflow state and artifacts were preserved.",
+        }
+    generated = outcome.get("generated_files") or sorted(str(p) for p in folder.glob("*.pdf"))
+    if not generated:
+        entry["resume"]["last_error"] = "document builder reported success but generated no files"
+        state["opportunities"][key] = entry
+        save_workflow_state(state, root)
+        return {
+            "ok": False,
+            "status": "Resume generation failed",
+            "workflow_key": key,
+            "workflow_state": entry.get("state"),
+            "folder": str(folder),
+            "artifacts": artifacts,
+            "error": entry["resume"]["last_error"],
+            "recovery": "Check the tailoring config/renderer and rerun prepare-resume; previous "
+                        "workflow state was preserved.",
+        }
+    entry["resume"].update({
+        "prepared": True,
+        "reviewed": False,
+        "generated_files": list(generated),
+        "last_error": "",
+        "prepared_at": _now(),
+        "brief": str(brief_path),
+    })
+    _transition(entry, STAGE_RESUME_PREPARED, "resume documents generated")
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {
+        "ok": True,
+        "status": STAGE_RESUME_PREPARED,
+        "workflow_key": key,
+        "workflow_state": entry["state"],
+        "folder": str(folder),
+        "artifacts": artifacts,
+        "generated_files": entry["resume"]["generated_files"],
+        "requires_review": True,
+        "next_steps": [
+            "review the generated resume/cover letter in the job folder and generated folders",
+            "then explicitly approve the resume review with review-resume --approve",
+            "review application questions before submission review",
+        ],
+    }
+
+
+def approve_resume(root=None, key=None, approve=False, note="") -> dict:
+    if not approve:
+        return {"ok": False, "error": "explicit approval required: review the generated resume, "
+                                      "then call with approve=True/--approve"}
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    if not entry.get("resume", {}).get("prepared"):
+        return {"ok": False, "error": "no generated resume to review yet; run prepare-resume first"}
+    entry["resume"]["reviewed"] = True
+    entry["resume"]["reviewed_at"] = _now()
+    entry["resume"]["review_note"] = str(note or "")
+    if entry.get("questions_reviewed"):
+        _transition(entry, STAGE_QUESTIONS_REVIEWED, "resume and questions reviewed")
+    entry["updated_at"] = _now()
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {"ok": True, "workflow_key": key, "workflow_state": entry["state"],
+            "resume_reviewed": True,
+            "generated_files": entry["resume"].get("generated_files", [])}
+
+
+def _question_record(entry: dict, question: str) -> dict | None:
+    for record in entry.get("questions", []):
+        if record.get("question") == question:
+            return record
+    return None
+
+
+def _upsert_question(entry: dict, question: str, update: dict) -> dict:
+    record = _question_record(entry, question)
+    if record is None:
+        record = {"question": question, "created_at": _now()}
+        entry.setdefault("questions", []).append(record)
+    if record.get("confirmed_for_job") and update.get("status") not in (
+            "confirmed_for_job", "approved"):
+        # Do not silently downgrade an already explicitly confirmed per-job question.
+        for key, value in update.items():
+            record.setdefault(key, value)
+    else:
+        record.update(update)
+    record["updated_at"] = _now()
+    entry["questions_reviewed"] = False
+    return record
+
+
+def review_question(root=None, key=None, question="", min_relevance=0.75) -> dict:
+    """Search the Answer Bank and return a proposal or need for user input (never auto-guesses)."""
+    question = str(question or "").strip()
+    if not question:
+        return {"ok": False, "error": "question is required"}
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    existing = _question_record(entry, question)
+    if existing and existing.get("confirmed_for_job"):
+        return {"ok": True, "job_key": key, "question": question,
+                "status": existing.get("status", "confirmed_for_job"),
+                "proposed_answer": existing.get("proposed_answer") or existing.get("answer"),
+                "source": existing.get("source", {"type": "per_use_confirmation"}),
+                "requires_user_confirmation": False, "auto_reusable": False,
+                "confirmed_for_job": True, "record": copy.deepcopy(existing),
+                "message": "this question already has explicit per-job confirmation"}
+
+    sensitive = privacy.is_sensitive_question(question)
+    matches = banks.find_similar(question, limit=5, root=root)
+    approved_all = [m for m in matches if m.get("status") == "approved"]
+    approved_relevant = [m for m in approved_all if m.get("score", 0) >= min_relevance]
+    response = {
+        "ok": True,
+        "job_key": key,
+        "question": question,
+        "sensitive": sensitive,
+        "min_relevance": min_relevance,
+        "requires_user_confirmation": True,
+        "auto_reusable": False,
+    }
+    if sensitive:
+        restricted = [m for m in matches if m.get("status") == "restricted"]
+        proposed = restricted[0] if restricted else None
+        status = "restricted"
+        update = {
+            "status": status,
+            "proposed_answer": proposed.get("answer") if proposed else None,
+            "source": ({"type": "answer_bank", "question": proposed.get("question"),
+                        "status": "restricted", "score": proposed.get("score")}
+                       if proposed else {"type": "user_input", "status": "required"}),
+            "requires_user_confirmation": True,
+            "auto_reusable": False,
+            "sensitive": True,
+            "reason": "legal/immigration/sensitive question requires explicit per-use confirmation",
+        }
+        message = ("restricted/legal question: ask the user and confirm explicitly for this job; "
+                   "never auto-answer or infer eligibility")
+    elif approved_relevant:
+        match = approved_relevant[0]
+        status = "approved"
+        update = {
+            "status": status,
+            "proposed_answer": match.get("answer"),
+            "source": {"type": "answer_bank", "question": match.get("question"),
+                       "status": "approved", "score": match.get("score")},
+            "requires_user_confirmation": False,
+            "auto_reusable": True,
+            "sensitive": False,
+            "reason": "relevantly matching approved answer",
+        }
+        message = "approved answer found; show this answer and source to the user"
+    else:
+        candidate = matches[0] if matches else None
+        if candidate and candidate.get("status") == "approved":
+            status = "needs_confirmation"
+            reason = f"approved answer score {candidate.get('score')} is below relevance " \
+                     f"threshold {min_relevance}; ask before reuse"
+        elif candidate:
+            status = "needs_confirmation"
+            reason = "candidate answer is not approved; ask the user before reuse"
+        else:
+            status = "new_question"
+            reason = "no sufficiently relevant approved answer; ask the user for input"
+        update = {
+            "status": status,
+            "proposed_answer": candidate.get("answer") if candidate else None,
+            "source": ({"type": "answer_bank", "question": candidate.get("question"),
+                        "status": candidate.get("status"), "score": candidate.get("score")}
+                       if candidate else {"type": "user_input", "status": "required"}),
+            "requires_user_confirmation": True,
+            "auto_reusable": False,
+            "sensitive": False,
+            "reason": reason,
+        }
+        message = reason
+    record = _upsert_question(entry, question, update)
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    response.update({
+        "status": update["status"],
+        "proposed_answer": update["proposed_answer"],
+        "source": update["source"],
+        "requires_user_confirmation": update["requires_user_confirmation"],
+        "auto_reusable": update["auto_reusable"],
+        "message": message,
+        "record": copy.deepcopy(record),
+    })
+    return response
+
+
+def save_question_answer(root=None, key=None, question="", answer="", approve=False) -> dict:
+    question = str(question or "").strip()
+    answer = str(answer or "").strip()
+    if not question or not answer:
+        return {"ok": False, "error": "question and answer must not be empty"}
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    sensitive = privacy.is_sensitive_question(question)
+    bank_result = banks.confirm_new_answer(
+        question, answer, approve=bool(approve) and not sensitive, root=root
+    )
+    if not bank_result.get("ok"):
+        return bank_result
+    if sensitive:
+        status = "restricted"
+        update = {
+            "status": status,
+            "proposed_answer": answer,
+            "source": {"type": "user", "status": "restricted", "question": question},
+            "requires_user_confirmation": True,
+            "auto_reusable": False,
+            "sensitive": True,
+            "confirmed_for_job": False,
+            "reason": "legal/immigration/sensitive answer saved as restricted; explicit "
+                      "per-use confirmation still required",
+        }
+    elif bank_result.get("status") == "approved":
+        status = "approved"
+        update = {
+            "status": status,
+            "proposed_answer": answer,
+            "source": {"type": "user", "status": "approved", "question": question},
+            "requires_user_confirmation": False,
+            "auto_reusable": True,
+            "sensitive": False,
+            "confirmed_for_job": True,
+            "reason": "user provided and explicitly approved this answer",
+        }
+    else:
+        status = "needs_review"
+        update = {
+            "status": status,
+            "proposed_answer": answer,
+            "source": {"type": "user", "status": "needs_review", "question": question},
+            "requires_user_confirmation": True,
+            "auto_reusable": False,
+            "sensitive": False,
+            "confirmed_for_job": False,
+            "reason": "new/edited answer saved as needs_review until explicitly approved",
+        }
+    record = _upsert_question(entry, question, update)
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {
+        "ok": True,
+        "job_key": key,
+        "question": question,
+        "answer": answer,
+        "answer_bank": bank_result,
+        "status": status,
+        "requires_user_confirmation": update["requires_user_confirmation"],
+        "auto_reusable": update["auto_reusable"],
+        "record": copy.deepcopy(record),
+    }
+
+
+def confirm_question_for_job(root=None, key=None, question="", approve=False,
+                             answer=None) -> dict:
+    """Explicit per-use confirmation, required especially for restricted/legal questions."""
+    question = str(question or "").strip()
+    if not approve:
+        return {"ok": False, "error": "explicit confirmation required for this question"}
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    answer_text = str(answer).strip() if isinstance(answer, str) and answer.strip() else None
+    if answer_text is None:
+        matches = banks.find_similar(question, limit=5, root=root)
+        exact = next((m for m in matches if m.get("question") == question), None)
+        candidate = exact or (matches[0] if matches else None)
+        if candidate:
+            answer_text = candidate.get("answer")
+    if not answer_text:
+        return {"ok": False, "error": "an answer is required before confirming this question"}
+    sensitive = privacy.is_sensitive_question(question)
+    if sensitive:
+        matches = banks.find_similar(question, limit=5, root=root)
+        if not any(m.get("question") == question and m.get("answer") == answer_text
+                   for m in matches):
+            banks.confirm_new_answer(question, answer_text, approve=False, root=root)
+        record = _upsert_question(entry, question, {
+            "status": "confirmed_for_job",
+            "proposed_answer": answer_text,
+            "source": {"type": "per_use_confirmation", "question": question,
+                       "status": "restricted"},
+            "requires_user_confirmation": False,
+            "auto_reusable": False,
+            "sensitive": True,
+            "confirmed_for_job": True,
+            "confirmed_at": _now(),
+            "reason": "explicit per-use confirmation recorded for this application only",
+        })
+        state["opportunities"][key] = entry
+        save_workflow_state(state, root)
+        return {"ok": True, "job_key": key, "question": question, "status": "confirmed_for_job",
+                "answer": answer_text, "answer_bank_status": "restricted",
+                "requires_user_confirmation": False, "record": copy.deepcopy(record)}
+    # Non-sensitive explicit confirmation: save/approve in the Answer Bank only with approve=True.
+    bank_result = banks.confirm_new_answer(question, answer_text, approve=True, root=root)
+    if not bank_result.get("ok"):
+        return bank_result
+    status = "approved" if bank_result.get("status") == "approved" else "needs_review"
+    record = _upsert_question(entry, question, {
+        "status": status,
+        "proposed_answer": answer_text,
+        "source": {"type": "user", "status": bank_result.get("status"),
+                   "question": question},
+        "requires_user_confirmation": status != "approved",
+        "auto_reusable": status == "approved",
+        "confirmed_for_job": status == "approved",
+        "confirmed_at": _now(),
+    })
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {"ok": True, "job_key": key, "question": question, "status": status,
+            "answer": answer_text, "answer_bank_status": bank_result.get("status"),
+            "requires_user_confirmation": status != "approved",
+            "record": copy.deepcopy(record)}
+
+
+def approve_question_answer(root=None, key=None, question="", approve=True) -> dict:
+    question = str(question or "").strip()
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    result = (banks.approve_answer(question, root=root) if approve
+              else banks.revoke_approval(question, root=root))
+    if not result.get("ok"):
+        return result
+    status = result.get("status", "approved" if approve else "needs_review")
+    record = _upsert_question(entry, question, {
+        "status": status,
+        "requires_user_confirmation": status != "approved",
+        "auto_reusable": status == "approved",
+        "confirmed_for_job": status == "approved",
+    })
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {"ok": True, "job_key": key, "question": question, "status": status,
+            "answer_bank": result, "record": copy.deepcopy(record)}
+
+
+def edit_question_answer(root=None, key=None, question="", answer="") -> dict:
+    question = str(question or "").strip()
+    answer = str(answer or "").strip()
+    if not question or not answer:
+        return {"ok": False, "error": "question and answer must not be empty"}
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    result = banks.update_answer(question, answer, root=root)
+    if not result.get("ok"):
+        return result
+    status = result.get("status", "needs_review")
+    record = _upsert_question(entry, question, {
+        "status": status,
+        "proposed_answer": answer,
+        "source": {"type": "user", "status": status, "question": question},
+        "requires_user_confirmation": True,
+        "auto_reusable": False,
+        "confirmed_for_job": False,
+    })
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {"ok": True, "job_key": key, "question": question, "answer": answer,
+            "status": status, "answer_bank": result, "record": copy.deepcopy(record)}
+
+
+def mark_questions_reviewed(root=None, key=None, confirm=False) -> dict:
+    if not confirm:
+        return {"ok": False, "error": "explicit confirmation required to mark questions reviewed"}
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blockers = []
+    for record in entry.get("questions", []):
+        if record.get("requires_user_confirmation") and not record.get("confirmed_for_job") \
+                and record.get("status") != "approved":
+            blockers.append(record.get("question", ""))
+    if blockers:
+        return {"ok": False, "error": "unresolved questions require explicit confirmation",
+                "blockers": blockers, "questions": copy.deepcopy(entry["questions"])}
+    entry["questions_reviewed"] = True
+    entry["questions_reviewed_at"] = _now()
+    if entry.get("resume", {}).get("reviewed"):
+        _transition(entry, STAGE_QUESTIONS_REVIEWED, "application questions reviewed")
+    else:
+        entry["updated_at"] = _now()
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {"ok": True, "workflow_key": key, "workflow_state": entry["state"],
+            "questions_reviewed": True,
+            "resume_reviewed": bool(entry.get("resume", {}).get("reviewed")),
+            "next_steps": [] if entry.get("resume", {}).get("reviewed")
+            else ["review/approve the generated resume before submission review"]}
+
+
+def confirm_legal_constraint(root=None, key=None, category="", approve=False, note="") -> dict:
+    if not approve:
+        return {"ok": False, "error": "explicit user confirmation required for legal/eligibility "
+                                      "constraint"}
+    category = str(category or "").strip()
+    if not category:
+        return {"ok": False, "error": "constraint category is required"}
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    entry.setdefault("legal_confirmations", {})[category] = {
+        "confirmed": True, "at": _now(), "note": str(note or ""),
+    }
+    entry["updated_at"] = _now()
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {"ok": True, "workflow_key": key, "category": category,
+            "confirmed": True, "state": entry["state"]}
+
+
+def _submission_blockers(entry: dict, root=None) -> list[str]:
+    blockers = []
+    match = entry.get("match") or {}
+    if match.get("analysis_completeness") == "missing":
+        blockers.append("full job description unavailable; analysis incomplete")
+    elif match.get("tier") is None:
+        blockers.append("job match analysis is incomplete; finish profile/JD evaluation")
+        if match.get("hard_constraint"):
+            blockers.append("hard constraint or explicit exclusion applies")
+    if match.get("hard_constraint"):
+        if "hard constraint or explicit exclusion applies" not in blockers:
+            blockers.append("hard constraint or explicit exclusion applies")
+    resume = entry.get("resume") or {}
+    if not resume.get("prepared"):
+        blockers.append("resume has not been prepared")
+    elif not resume.get("reviewed"):
+        blockers.append("resume has not been reviewed and explicitly approved by the user")
+    if not entry.get("questions_reviewed"):
+        blockers.append("application questions have not been marked reviewed")
+    for record in entry.get("questions", []):
+        if record.get("requires_user_confirmation") and not record.get("confirmed_for_job") \
+                and record.get("status") != "approved":
+            blockers.append(f"question requires explicit confirmation: {record.get('question')}")
+    confirmed = entry.get("legal_confirmations") or {}
+    for item in match.get("constraint_evaluations", []):
+        if item.get("status") == "needs_confirmation" and item.get("category") not in confirmed:
+            blockers.append("legal/eligibility confirmation required: " +
+                            str(item.get("requirement", item.get("category"))))
+    if match.get("items_requiring_confirmation"):
+        # Non-legal items requiring confirmation must be acknowledged through explicit legal/
+        # question confirmation or resolved before submission; list them clearly.
+        for item in match.get("items_requiring_confirmation", []):
+            if item not in blockers and not any(
+                    record.get("question") == item and record.get("requires_user_confirmation")
+                    for record in entry.get("questions", [])):
+                # Only block on explicit legal constraints above; other items are advisory in
+                # the summary unless they are legal constraints.
+                pass
+    try:
+        duplicate = _duplicate_info(entry.get("job", {}), root,
+                                    ignore_folder=entry.get("folder"))
+        if duplicate.get("duplicate"):
+            blockers.append(f"already recorded as applied ({duplicate.get('source')})")
+    except Exception:
+        pass
+    return blockers
+
+
+def submission_review(root=None, key=None) -> dict:
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blockers = _submission_blockers(entry, root)
+    ready = not blockers
+    if ready and entry.get("state") not in (STAGE_SUBMITTED, STAGE_FOLLOW_UP):
+        if entry.get("state") != STAGE_READY_SUBMISSION:
+            _transition(entry, STAGE_READY_SUBMISSION, "submission review passed")
+            state["opportunities"][key] = entry
+            save_workflow_state(state, root)
+    submission = entry.get("submission", {})
+    return {
+        "ok": True,
+        "workflow_key": key,
+        "workflow_state": entry.get("state"),
+        "ready_for_submission": ready,
+        "blockers": blockers,
+        "requires_human_approval": True,
+        "human_approved": bool(submission.get("approved")),
+        "approved_at": submission.get("approved_at", ""),
+        "automatic_submission": False,
+        "presubmit_required": True,
+        "submit_allowed": bool(ready and submission.get("approved")),
+        "job": copy.deepcopy(entry.get("job", {})),
+        "folder": entry.get("folder", ""),
+        "resume": copy.deepcopy(entry.get("resume", {})),
+        "questions": copy.deepcopy(entry.get("questions", [])),
+        "legal_confirmations": copy.deepcopy(entry.get("legal_confirmations", {})),
+        "submission": copy.deepcopy(submission),
+        "summary": {
+            "title": entry.get("job", {}).get("title", ""),
+            "company": entry.get("job", {}).get("company", ""),
+            "location": entry.get("job", {}).get("location", ""),
+            "url": entry.get("job", {}).get("url", ""),
+            "tier": entry.get("match", {}).get("tier"),
+            "score": entry.get("match", {}).get("match_score"),
+            "generated_files": list(entry.get("resume", {}).get("generated_files", [])),
+        },
+        "next_steps": (["show this summary to the user and obtain explicit approval with "
+                        "approve-submission --approve"] if ready and not submission.get("approved")
+                       else ["resolve blockers before requesting approval"] if not ready
+                       else ["user submits in the visible browser only after existing presubmit "
+                             "guards pass, then record-submission --confirm"]),
+    }
+
+
+def approve_submission(root=None, key=None, approve=False, note="") -> dict:
+    if not approve:
+        return {"ok": False, "error": "explicit human approval required before submission"}
+    review = submission_review(root, key)
+    if not review.get("ok"):
+        return review
+    if not review.get("ready_for_submission"):
+        return {"ok": False, "error": "submission is not ready; resolve blockers first",
+                "workflow_key": key, "blockers": review.get("blockers", []),
+                "requires_human_approval": True}
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    submission = entry.setdefault("submission", {})
+    submission.update({
+        "approved": True,
+        "approved_at": _now(),
+        "approval_note": str(note or ""),
+    })
+    entry["updated_at"] = _now()
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {
+        "ok": True,
+        "workflow_key": key,
+        "workflow_state": entry.get("state"),
+        "human_approved": True,
+        "approved_at": submission["approved_at"],
+        "automatic_submission": False,
+        "next_steps": ["user completes submission manually in the visible browser after "
+                       "existing presubmit/guard checks pass; then record-submission --confirm"],
+    }
+
+
+def _sync_tracker_for_submission(entry: dict, root=None, note="") -> dict:
+    submission = entry.setdefault("submission", {})
+    if submission.get("tracker_recorded"):
+        return {"ok": True, "status": "already_recorded", "tracker_recorded": True}
+    job = entry.get("job", {})
+    try:
+        existing = tracker_service.has_applied(
+            job.get("company", ""), job_id=job.get("job_id"), url=job.get("url"),
+            title=job.get("title"), root=root,
+        )
+        if existing.get("applied"):
+            submission["tracker_recorded"] = True
+            submission["tracker_error"] = ""
+            return {"ok": True, "status": "duplicate", "applied": True,
+                    "duplicate": True, "existing": existing}
+        if existing.get("tracker_missing"):
+            error = "tracker workbook is missing; workflow state preserved"
+            submission["tracker_error"] = error
+            return {"ok": False, "status": "Missing", "error": error}
+        added = tracker_service.add_application(
+            job.get("company", ""), job.get("title", ""), root=root,
+            job_id=job.get("job_id") or None, url=job.get("url") or None,
+            location=job.get("location") or None,
+            posted=job.get("posted") or None, status="Applied",
+            match=entry.get("match", {}).get("match_score"),
+            notes=str(note or "") or None,
+        )
+        if added.get("ok"):
+            submission["tracker_recorded"] = True
+            submission["tracker_error"] = ""
+            return added
+        submission["tracker_error"] = str(added.get("error", "tracker update failed"))
+        return added
+    except Exception as error:
+        submission["tracker_error"] = str(error)
+        return {"ok": False, "status": "error", "error": str(error)}
+
+
+def record_submission(root=None, key=None, confirm=False, confirmation_file=None,
+                      note="") -> dict:
+    if not confirm:
+        return {"ok": False, "error": "explicit confirmation required to record submission"}
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    submission = entry.setdefault("submission", {})
+    if not submission.get("approved"):
+        return {"ok": False,
+                "error": "human approval is required before submission can be recorded",
+                "requires_human_approval": True, "workflow_state": entry.get("state")}
+    if entry.get("state") in (STAGE_SUBMITTED, STAGE_FOLLOW_UP):
+        tracker_result = _sync_tracker_for_submission(entry, root, note)
+        state["opportunities"][key] = entry
+        save_workflow_state(state, root)
+        return {"ok": True, "workflow_key": key, "workflow_state": entry.get("state"),
+                "already_recorded": True, "tracker": tracker_result,
+                "tracker_recorded": bool(submission.get("tracker_recorded")),
+                "tracker_warning": submission.get("tracker_error", ""),
+                "message": "submission was already recorded; no duplicate tracker entry created"}
+    if confirmation_file is not None:
+        path = Path(confirmation_file)
+        if not path.is_file():
+            return {"ok": False, "error": f"confirmation file not found: {confirmation_file}",
+                    "workflow_state": entry.get("state")}
+        submission["confirmation_file"] = str(path)
+    tracker_result = _sync_tracker_for_submission(entry, root, note)
+    submission.update({
+        "submitted": True,
+        "submitted_at": _now(),
+        "note": str(note or ""),
+    })
+    _transition(entry, STAGE_SUBMITTED, "user recorded submission")
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {
+        "ok": True,
+        "workflow_key": key,
+        "workflow_state": entry["state"],
+        "submitted_by_user": True,
+        "tracker": tracker_result,
+        "tracker_recorded": bool(submission.get("tracker_recorded")),
+        "tracker_warning": submission.get("tracker_error", ""),
+        "recovery": ("Start the tracker with onboarding tracker-init or tracker.py init, then "
+                     "record-submission again to sync; workflow state is preserved."
+                     if not submission.get("tracker_recorded") else ""),
+    }
+
+
+def follow_up(root=None, key=None, note="") -> dict:
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    entry["follow_up_note"] = str(note or "")
+    _transition(entry, STAGE_FOLLOW_UP, "follow-up/completed")
+    entry["updated_at"] = _now()
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {"ok": True, "workflow_key": key, "workflow_state": entry["state"],
+            "note": str(note or "")}
+
+
+def workflow_status(root=None) -> dict:
+    state = load_workflow_state(root)
+    items = []
+    for key in state["order"]:
+        entry = state["opportunities"].get(key, {})
+        items.append({
+            "workflow_key": key,
+            "title": entry.get("job", {}).get("title", ""),
+            "company": entry.get("job", {}).get("company", ""),
+            "url": entry.get("job", {}).get("url", ""),
+            "tier": entry.get("match", {}).get("tier"),
+            "state": entry.get("state"),
+            "selected": bool(entry.get("selected")),
+            "resume_prepared": bool(entry.get("resume", {}).get("prepared")),
+            "resume_reviewed": bool(entry.get("resume", {}).get("reviewed")),
+            "questions_reviewed": bool(entry.get("questions_reviewed")),
+            "human_approved": bool(entry.get("submission", {}).get("approved")),
+            "submitted": bool(entry.get("submission", {}).get("submitted")),
+        })
+    return {"ok": True, "profile_root": str(profile_paths.profile_root(root)),
+            "active_job": state.get("active_job"), "opportunities": items}

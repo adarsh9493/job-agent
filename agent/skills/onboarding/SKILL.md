@@ -49,10 +49,10 @@ future UI/API reuse.
    `python scripts/runtime/onboarding.py tracker-init` or
    `python scripts/runtime/tracker.py init`; never overwrite or auto-create it from unrelated
    operations.
-6. **Readiness check:** run `python scripts/runtime/onboarding.py status` (structured JSON) or
-   `--text`. Operations (profile, resume tailoring, job scanning, answer reuse, application fill,
-   preferences, tracker) are rated independently as Ready/Missing/Optional/Needs review/Invalid.
-   Reports never include profile values, answer text, or credentials.
+6. **Readiness check:** run `onboarding.py status` (JSON) or `--text` before job search, tailoring,
+   or application fill; resolve Missing/Invalid/Needs review items. Operations are rated
+   independently (Ready/Missing/Optional/Needs review/Invalid) and reports never expose profile
+   values, answer text, or credentials.
 
 ## Ask in small batches (only missing details)
 

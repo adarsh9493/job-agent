@@ -146,6 +146,40 @@ def update_preferences(patch: dict, root=None) -> dict:
     return save_preferences(merged, root)
 
 
+def approved_companies(root=None) -> list[str]:
+    """Return approved company names in list order from companies.json or companies.md."""
+    md = profile_paths.companies_md(root)
+    js = profile_paths.companies_json(root)
+    names: list[str] = []
+    if js.is_file():
+        data = storage.read_json(js, default=None)
+        if isinstance(data, dict) and isinstance(data.get("companies"), list):
+            for row in data["companies"]:
+                if isinstance(row, dict) and row.get("name"):
+                    names.append(str(row["name"]).strip())
+    if not names and md.is_file():
+        try:
+            with open(md, encoding="utf-8-sig") as handle:
+                for line in handle:
+                    stripped = line.strip()
+                    if not stripped.startswith("|"):
+                        continue
+                    cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+                    if (len(cells) >= 2 and re.fullmatch(r"\d+", cells[0]) and cells[1]
+                            and set(cells[1]) != {"-"}):
+                        names.append(cells[1])
+        except OSError:
+            return []
+    out = []
+    seen = set()
+    for name in names:
+        key = re.sub(r"[^a-z0-9]", "", name.lower())
+        if key and key not in seen:
+            seen.add(key)
+            out.append(name)
+    return out
+
+
 def companies_status(root=None) -> dict:
     """Inspect the approved-company preference list without exposing personal data."""
     md = profile_paths.companies_md(root)

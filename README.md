@@ -147,6 +147,58 @@ python scripts/runtime/match_job.py rank --job-folder folderA --job-folder folde
   approved-company filtering, source adapters, dedupe/tracker/guard gates, and user exclusions.
   Approved Answer Bank/service and confirmed-profile rules from onboarding remain unchanged.
 
+## End-to-end workflow
+
+`scripts/services/workflow_service.py` coordinates the existing services; `scripts/runtime/workflow.py`
+is the thin terminal adapter. State is saved atomically in `my_profile/runtime/workflow.json`, with
+job artifacts in the existing job folder and generated files in the existing generated folders.
+Stages are `Discovered` → `Analyzed` → `Ready for review` → `Resume prepared` →
+`Application questions reviewed` → `Ready for submission` → `Submitted by user` →
+`Follow-up / completed`. Failures keep completed work and return recovery guidance; resuming never
+duplicates tracker entries.
+
+```powershell
+python scripts/runtime/workflow.py discover --postings postings.json --include-adjacent
+python scripts/runtime/workflow.py attach-jd <key> --jd path\to\job-description.md
+python scripts/runtime/workflow.py review --text
+python scripts/runtime/workflow.py inspect <key>
+python scripts/runtime/workflow.py select <key>
+python scripts/runtime/workflow.py prepare-resume <key>
+python scripts/runtime/workflow.py review-resume <key> --approve
+python scripts/runtime/workflow.py review-question <key> "Do you require sponsorship?"
+python scripts/runtime/workflow.py answer-question <key> "<q>" "<a>"
+python scripts/runtime/workflow.py confirm-question <key> "<q>" --approve
+python scripts/runtime/workflow.py questions-reviewed <key> --confirm
+python scripts/runtime/workflow.py submission-review <key>
+python scripts/runtime/workflow.py approve-submission <key> --approve
+python scripts/runtime/workflow.py record-submission <key> --confirm
+python scripts/runtime/workflow.py follow-up <key> --note "Recruiter screen booked"
+```
+
+- **Discovery to ranking:** approved-company/exclusion/freshness/title/duplicate filters →
+  complete JD retrieval (`jd_text`/`jd_path`/fetcher or `attach-jd`) → full-JD analysis → candidate
+  evidence → Tier A/B/C/Incomplete evaluation → ranking with explanations. Listing metadata alone
+  is incomplete, not a completed JD evaluation; original URL/source are preserved.
+- **Review:** `review --text`/JSON shows title, company, location/work mode, URL, tier/score,
+  completeness, strong/transferable/mandatory/preferred gaps, confirmation items and ranking
+  explanation; B/C/incomplete are never hidden by default; filters/omitted are explicit. `inspect`
+  shows the full analysis.
+- **Resume tailoring:** `prepare-resume` writes a tailoring brief containing only verified evidence
+  and gaps, rejects `tailoring.json` terms absent from verified evidence, keeps the master resume
+  unchanged, and delegates generation to existing `build_all.py` (writing job-folder and generated
+  resume/cover-letter locations). `review-resume --approve` records explicit user review; the match
+  score cannot be inflated by inserting unsupported keywords.
+- **Application questions:** `review-question` searches for similar questions, proposes only
+  relevant approved answers with source, and requires user confirmation for unapproved/low-relevance
+  keyword overlaps or restricted/legal questions. New answers start `needs_review`; explicit
+  approve/edit/revoke is supported; restricted legal questions require per-use confirmation and are
+  never auto-answered.
+- **Human approval and tracking:** `submission-review` lists blockers and application details;
+  `approve-submission --approve` records explicit human approval; `record-submission --confirm`
+  records the user's submission and idempotently writes the existing 12-column tracker row. The
+  workflow never clicks Submit or bypasses `guard.py`/`presubmit.py`/CAPTCHA handoff.
+  Missing/invalid tracker preserves workflow state with guidance and can be synced on retry.
+
 ## Operating constraints
 
 - Background job discovery uses `scripts/scan/fresh_scan.py` only. The visible browser is opened only
