@@ -34,13 +34,13 @@ const STEP_INDEX = {
 };
 
 const MAIN_NAV = [
-  { key: "dashboard", label: "Dashboard" },
-  { key: "find-jobs", label: "Find Jobs" },
-  { key: "applications", label: "My Applications" },
-  { key: "resume", label: "My Resume" },
-  { key: "answers", label: "Answer Bank" },
-  { key: "preferences", label: "Job Preferences" },
-  { key: "profile", label: "Profile Settings" },
+  { key: "dashboard", label: "Dashboard", icon: "dashboard", group: "Workspace" },
+  { key: "find-jobs", label: "Find Jobs", icon: "briefcase", group: "Workspace" },
+  { key: "applications", label: "My Applications", icon: "clipboard", group: "Workspace" },
+  { key: "resume", label: "My Resume", icon: "file", group: "Documents" },
+  { key: "answers", label: "Answer Bank", icon: "message", group: "Documents" },
+  { key: "preferences", label: "Job Preferences", icon: "sliders", group: "Settings" },
+  { key: "profile", label: "Profile Settings", icon: "user", group: "Settings" },
 ];
 
 const OPERATION_LABELS = {
@@ -51,6 +51,16 @@ const OPERATION_LABELS = {
   application_fill: "Application filling",
   preferences: "Preferences",
   tracker: "Excel tracker",
+};
+
+const OPERATION_ICONS = {
+  profile: "user",
+  resume_tailoring: "file",
+  job_scanning: "search",
+  answer_bank_reuse: "message",
+  application_fill: "clipboard",
+  preferences: "sliders",
+  tracker: "grid",
 };
 
 const STATUS_CLASSES = {
@@ -81,6 +91,171 @@ const TIER_CLASSES = {
   C: "tier-c",
   Incomplete: "tier-incomplete",
 };
+
+const WORKFLOW_STAGE_ORDER = [
+  "Discovered",
+  "Analyzed",
+  "Ready for review",
+  "Resume prepared",
+  "Application questions reviewed",
+  "Ready for submission",
+  "Submitted by user",
+  "Follow-up / completed",
+];
+
+const ICONS = {
+  dashboard: [
+    ["rect", { x: 3, y: 3, width: 7, height: 7, rx: 1.6 }],
+    ["rect", { x: 14, y: 3, width: 7, height: 7, rx: 1.6 }],
+    ["rect", { x: 3, y: 14, width: 7, height: 7, rx: 1.6 }],
+    ["rect", { x: 14, y: 14, width: 7, height: 7, rx: 1.6 }],
+  ],
+  briefcase: [
+    ["rect", { x: 3, y: 7, width: 18, height: 13, rx: 2 }],
+    ["path", { d: "M8.5 7V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5V7" }],
+    ["path", { d: "M3 12.5h18" }],
+  ],
+  clipboard: [
+    ["rect", { x: 5, y: 4, width: 14, height: 17, rx: 2 }],
+    ["path", { d: "M9 4.5V3.8A.8.8 0 0 1 9.8 3h4.4a.8.8 0 0 1 .8.8v.7" }],
+    ["path", { d: "M9 10h6M9 14h6M9 18h4" }],
+  ],
+  file: [
+    ["path", { d: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" }],
+    ["path", { d: "M14 3v5h5" }],
+    ["path", { d: "M9 13h6M9 17h4" }],
+  ],
+  message: [
+    ["path", { d: "M21 12a8 8 0 0 1-8 8H5l-2 2V12a9 9 0 0 1 9-9h1a8 8 0 0 1 8 8z" }],
+    ["path", { d: "M8.5 11h7M8.5 15h4" }],
+  ],
+  sliders: [
+    ["path", { d: "M4 7h10M18 7h2M4 17h2M10 17h10" }],
+    ["circle", { cx: 16, cy: 7, r: 2 }],
+    ["circle", { cx: 8, cy: 17, r: 2 }],
+  ],
+  user: [
+    ["circle", { cx: 12, cy: 8, r: 4 }],
+    ["path", { d: "M4.5 20a7.5 7.5 0 0 1 15 0" }],
+  ],
+  refresh: [
+    ["path", { d: "M20 11a8 8 0 0 0-14.8-3.5L4 9" }],
+    ["path", { d: "M4 4v5h5" }],
+    ["path", { d: "M4 13a8 8 0 0 0 14.8 3.5L20 15" }],
+    ["path", { d: "M20 20v-5h-5" }],
+  ],
+  search: [
+    ["circle", { cx: 11, cy: 11, r: 6.5 }],
+    ["path", { d: "M20 20l-4.2-4.2" }],
+  ],
+  external: [
+    ["path", { d: "M14 4h6v6" }],
+    ["path", { d: "M20 4l-9 9" }],
+    ["path", { d: "M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" }],
+  ],
+  download: [
+    ["path", { d: "M12 4v11" }],
+    ["path", { d: "M7.5 11L12 15.5 16.5 11" }],
+    ["path", { d: "M5 20h14" }],
+  ],
+  eye: [
+    ["path", { d: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" }],
+    ["circle", { cx: 12, cy: 12, r: 2.8 }],
+  ],
+  plus: [["path", { d: "M12 5v14M5 12h14" }]],
+  check: [["path", { d: "M5 12.5l4.2 4.2L19 7" }]],
+  alert: [
+    ["path", { d: "M12 4l9 15H3z" }],
+    ["path", { d: "M12 10v4M12 17h.01" }],
+  ],
+  "alert-circle": [
+    ["circle", { cx: 12, cy: 12, r: 9 }],
+    ["path", { d: "M12 8v5M12 16h.01" }],
+  ],
+  info: [
+    ["circle", { cx: 12, cy: 12, r: 9 }],
+    ["path", { d: "M12 11v5M12 8h.01" }],
+  ],
+  x: [["path", { d: "M6 6l12 12M18 6L6 18" }]],
+  trash: [
+    ["path", { d: "M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" }],
+    ["path", { d: "M10 11v5M14 11v5" }],
+  ],
+  edit: [
+    ["path", { d: "M4 20h4l11-11a2.4 2.4 0 0 0-3.4-3.4L4.6 16.6z" }],
+    ["path", { d: "M13.5 6.5l3.4 3.4" }],
+  ],
+  lock: [
+    ["rect", { x: 5, y: 11, width: 14, height: 9, rx: 2 }],
+    ["path", { d: "M8 11V8a4 4 0 0 1 8 0v3" }],
+  ],
+  shield: [
+    ["path", { d: "M12 3l8 3v6c0 4.5-3.2 7.6-8 9-4.8-1.4-8-4.5-8-9V6z" }],
+    ["path", { d: "M8.8 12.2l2.2 2.2 4.3-4.5" }],
+  ],
+  upload: [
+    ["path", { d: "M12 16V5" }],
+    ["path", { d: "M7.5 9.5L12 5l4.5 4.5" }],
+    ["path", { d: "M5 20h14" }],
+  ],
+  calendar: [
+    ["rect", { x: 4, y: 5, width: 16, height: 16, rx: 2 }],
+    ["path", { d: "M4 10h16M8 3v4M16 3v4" }],
+  ],
+  building: [
+    ["path", { d: "M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16" }],
+    ["path", { d: "M15 9h4a1 1 0 0 1 1 1v11" }],
+    ["path", { d: "M8 8h3M8 12h3M8 16h3M3 21h18" }],
+  ],
+  clock: [
+    ["circle", { cx: 12, cy: 12, r: 9 }],
+    ["path", { d: "M12 7v5l3.2 2" }],
+  ],
+  "arrow-left": [
+    ["path", { d: "M19 12H5" }],
+    ["path", { d: "M11 6l-6 6 6 6" }],
+  ],
+  "arrow-right": [
+    ["path", { d: "M5 12h14" }],
+    ["path", { d: "M13 6l6 6-6 6" }],
+  ],
+  grid: [
+    ["rect", { x: 4, y: 4, width: 16, height: 16, rx: 2 }],
+    ["path", { d: "M4 10h16M10 4v16" }],
+  ],
+  robot: [
+    ["rect", { x: 4, y: 8, width: 16, height: 11, rx: 2 }],
+    ["path", { d: "M12 4v4M8.5 13h.01M15.5 13h.01M9 16.5h6" }],
+  ],
+  map: [
+    ["path", { d: "M12 21s7-5.2 7-11a7 7 0 1 0-14 0c0 5.8 7 11 7 11z" }],
+    ["circle", { cx: 12, cy: 10, r: 2.5 }],
+  ],
+  send: [
+    ["path", { d: "M21 3L10 14" }],
+    ["path", { d: "M21 3l-7 18-4-7-7-4z" }],
+  ],
+};
+
+function icon(name, size = 18) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.8");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("icon");
+  for (const [tag, attrs] of ICONS[name] || ICONS.info) {
+    const child = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(attrs)) child.setAttribute(key, String(value));
+    svg.appendChild(child);
+  }
+  return svg;
+}
 
 function el(tag, props, children) {
   const node = document.createElement(tag);
@@ -124,13 +299,16 @@ function el(tag, props, children) {
 }
 
 function button(label, className, onClick, options = {}) {
-  return el("button", {
+  const node = el("button", {
     class: className || "button",
     text: label,
     attrs: { type: "button" },
     disabled: Boolean(options.disabled),
     on: onClick ? { click: onClick } : {},
   });
+  if (options.icon) node.insertBefore(icon(options.icon, options.iconSize || 16), node.firstChild);
+  if (options.title) node.title = options.title;
+  return node;
 }
 
 function clear(node) {
@@ -141,16 +319,89 @@ function clear(node) {
 function showToast(message, kind = "") {
   if (!toastEl) return;
   clearTimeout(state.toastTimer);
-  toastEl.textContent = message;
+  clear(toastEl);
+  const iconName = kind === "success" ? "check" : kind === "error" ? "alert-circle" : "info";
+  toastEl.appendChild(icon(iconName, 16));
+  toastEl.appendChild(el("span", { text: message }));
   toastEl.className = "toast" + (kind ? ` toast-${kind}` : "");
   toastEl.hidden = false;
-  state.toastTimer = setTimeout(() => { toastEl.hidden = true; }, 4200);
+  state.toastTimer = setTimeout(() => { toastEl.hidden = true; }, 4800);
 }
 
 function setPill(text, className) {
   if (!statusPill) return;
   statusPill.textContent = text;
   statusPill.className = `pill ${className || "pill-neutral"}`;
+}
+
+function pageHeader(title, description, actions, options = {}) {
+  const heading = el("div", { class: "page-heading" });
+  if (options.eyebrow) heading.appendChild(el("span", { class: "eyebrow", text: options.eyebrow }));
+  heading.appendChild(el("h1", { text: title }));
+  if (description) heading.appendChild(el("p", { class: "page-description", text: description }));
+  const actionRow = el("div", { class: "page-actions" });
+  if (Array.isArray(actions)) actions.forEach((action) => action && actionRow.appendChild(action));
+  else if (actions) actionRow.appendChild(actions);
+  return el("header", { class: "page-header" }, [heading, actionRow.childNodes.length ? actionRow : null]);
+}
+
+function emptyState(iconName, title, message, actions) {
+  const wrap = el("div", { class: "empty-state" }, [
+    el("span", { class: "empty-state-icon", attrs: { "aria-hidden": "true" } }, icon(iconName || "info", 22)),
+    el("h3", { text: title }),
+  ]);
+  if (message) wrap.appendChild(el("p", { text: message }));
+  if (actions) {
+    const row = el("div", { class: "empty-state-actions" });
+    if (Array.isArray(actions)) actions.forEach((action) => action && row.appendChild(action));
+    else row.appendChild(actions);
+    wrap.appendChild(row);
+  }
+  return wrap;
+}
+
+function confirmAction(options) {
+  const settings = options || {};
+  return new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "modal confirm-dialog";
+    const titleId = `confirm-title-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    dialog.setAttribute("aria-labelledby", titleId);
+    const iconWrap = el("div", { class: "confirm-icon " + (settings.tone === "danger" ? "confirm-icon-danger" : "") });
+    iconWrap.appendChild(icon(settings.tone === "danger" ? "alert" : "shield", 20));
+    const body = el("div", { class: "confirm-body" }, [
+      el("h2", { text: settings.title || "Confirm action", attrs: { id: titleId } }),
+      el("p", { class: "confirm-message", text: settings.message || "Are you sure you want to continue?" }),
+    ]);
+    const cancelButton = button(settings.cancelLabel || "Cancel", "button button-secondary", () => finish(false));
+    const confirmButton = button(
+      settings.confirmLabel || "Confirm",
+      "button" + (settings.tone === "danger" ? " button-danger" : ""),
+      () => finish(true)
+    );
+    confirmButton.classList.add("confirm-primary");
+    const footer = el("div", { class: "confirm-actions" }, [cancelButton, confirmButton]);
+    const panel = el("div", { class: "modal-panel" }, [
+      el("div", { class: "confirm-content" }, [iconWrap, body]),
+      footer,
+    ]);
+    dialog.appendChild(panel);
+    function finish(value) {
+      dialog.close();
+      dialog.remove();
+      resolve(value);
+    }
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      finish(false);
+    });
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) finish(false);
+    });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    cancelButton.focus();
+  });
 }
 
 async function api(method, path, body) {
@@ -203,7 +454,7 @@ function formatTimestamp(value) {
 
 function listBlock(items, emptyText = "None identified.") {
   if (!Array.isArray(items) || !items.length) {
-    return el("p", { class: "small muted", text: emptyText });
+    return el("p", { class: "small muted evidence-empty", text: emptyText });
   }
   return el("ul", { class: "evidence-list" }, items.map((item) => el("li", { text: String(item) })));
 }
@@ -221,7 +472,10 @@ function linkButton(label, href, options = {}) {
     attrs.rel = "noopener";
   }
   if (options.download) attrs.download = options.download === true ? "" : options.download;
-  return el("a", { attrs, text: label });
+  const node = el("a", { attrs });
+  if (options.icon) node.appendChild(icon(options.icon, 15));
+  node.appendChild(el("span", { text: label }));
+  return node;
 }
 
 function showLoadingMessage(mount, text) {
@@ -237,11 +491,16 @@ function statusBadge(status) {
 }
 
 function inlineAlert(message, kind = "error") {
-  return el("div", { class: `alert alert-${kind}`, text: message, attrs: { role: "alert" } });
+  const iconName = kind === "success" ? "check" : kind === "warning" ? "alert" : kind === "info" ? "info" : "alert-circle";
+  return el("div", { class: `alert alert-${kind}`, attrs: { role: kind === "error" ? "alert" : "status" } }, [
+    el("span", { class: "alert-icon", attrs: { "aria-hidden": "true" } }, icon(iconName, 16)),
+    el("span", { class: "alert-text", text: message }),
+  ]);
 }
 
 function loadingBlock(text = "Loading…") {
-  return el("div", { class: "card loading-card" }, [
+  return el("div", { class: "card loading-card", attrs: { role: "status" } }, [
+    el("span", { class: "spinner", attrs: { "aria-hidden": "true" } }),
     el("h2", { text: text }),
     el("p", { class: "muted", text: "Please wait." }),
   ]);
@@ -330,6 +589,7 @@ async function boot() {
       renderOnboarding();
     }
   } catch (error) {
+    view.classList.remove("shell-view");
     clear(view);
     view.appendChild(el("section", { class: "card" }, [
       el("h1", { text: "Could not start Job Agent" }),
@@ -342,6 +602,7 @@ async function boot() {
 function renderRecovery(startup) {
   state.screen = "recovery";
   setPill("Profile invalid", "pill-invalid");
+  view.classList.remove("shell-view");
   clear(view);
   const card = el("section", { class: "card" }, [
     el("h1", { text: "Profile needs attention" }),
@@ -368,19 +629,28 @@ function renderOnboarding() {
   state.screen = "onboarding";
   const step = state.onboardingStep || "welcome";
   setPill("Onboarding", "pill-primary");
+  view.classList.remove("shell-view");
   clear(view);
-  const shell = el("div", { class: "onboarding-shell" });
+  window.scrollTo({ top: 0, left: 0 });
+  const shell = el("div", { class: "onboarding-shell" + (step === "welcome" ? " welcome-shell" : "") });
   if (step !== "welcome") {
     const current = STEP_INDEX[step] === undefined ? 0 : STEP_INDEX[step];
     const steps = el("ol", { class: "steps", attrs: { "aria-label": "Onboarding progress" } },
       ONBOARDING_STEPS.map((item, index) => {
-        const cls = index < current ? "step step-done" : index === current ? "step step-current" : "step";
+        const done = index < current;
+        const cls = done ? "step step-done" : index === current ? "step step-current" : "step";
+        const number = el("span", { class: "step-number" });
+        if (done) number.appendChild(icon("check", 13));
+        else number.textContent = String(index + 1);
         return el("li", { class: cls, attrs: index === current ? { "aria-current": "step" } : {} }, [
-          el("span", { class: "step-number", text: String(index + 1) }),
-          el("span", { text: item.label }),
+          number,
+          el("span", { class: "step-label", text: item.label }),
         ]);
       }));
-    shell.appendChild(steps);
+    shell.appendChild(el("div", { class: "onboarding-progress" }, [
+      el("span", { class: "eyebrow", text: `Step ${current + 1} of ${ONBOARDING_STEPS.length}` }),
+      steps,
+    ]));
   }
   view.appendChild(shell);
   const stepRenderers = {
@@ -415,18 +685,25 @@ function renderWelcomeStep(container) {
       continueButton.textContent = "Create local profile & continue";
     }
   });
-  container.appendChild(el("section", { class: "card hero" }, [
-    el("h1", { text: "Welcome to Job Agent" }),
-    el("p", { text: "Job Agent helps you organize your profile, reuse approved application answers, evaluate complete job descriptions, and prepare tailored applications from your real experience." }),
-    el("ul", { class: "hero-list" }, [
-      el("li", { text: "Everything stays local on this computer in your private profile folder." }),
-      el("li", { text: "Your resume is never sent to an external service, and nothing is uploaded without your action." }),
-      el("li", { text: "You review and confirm extracted profile information before it is saved as verified." }),
-      el("li", { text: "Application submission always requires your explicit approval." }),
+  const features = [
+    { icon: "lock", title: "Local by default", text: "Everything stays local on this computer in your private profile folder." },
+    { icon: "shield", title: "Private resume processing", text: "Your resume is never sent to an external service, and nothing is uploaded without your action." },
+    { icon: "check", title: "You confirm what is verified", text: "You review and confirm extracted profile information before it is saved as verified." },
+    { icon: "send", title: "Human approval required", text: "Application submission always requires your explicit approval." },
+  ];
+  container.appendChild(el("section", { class: "hero-card" }, [
+    el("div", { class: "hero-copy" }, [
+      el("span", { class: "eyebrow" }, [icon("shield", 14), el("span", { text: "Local-first career workspace" })]),
+      el("h1", { text: "Welcome to Job Agent" }),
+      el("p", { class: "hero-lead", text: "Organize your profile, reuse approved application answers, evaluate complete job descriptions, and prepare tailored applications from your real experience." }),
+      el("p", { class: "muted small", text: "This first step creates the local profile folders, an empty profile skeleton, and an empty Answer Bank only if they do not already exist." }),
+      errorMount,
+      el("div", { class: "row hero-actions" }, [continueButton]),
     ]),
-    el("p", { class: "muted small", text: "This first step creates the local profile folders, an empty profile skeleton, and an empty Answer Bank only if they do not already exist." }),
-    errorMount,
-    el("div", { class: "row" }, [continueButton]),
+    el("div", { class: "feature-grid" }, features.map((item) => el("article", { class: "feature-item" }, [
+      el("span", { class: "feature-icon", attrs: { "aria-hidden": "true" } }, icon(item.icon, 18)),
+      el("div", {}, [el("h3", { text: item.title }), el("p", { text: item.text })]),
+    ]))),
   ]));
   container.appendChild(el("p", {
     class: "footer-note",
@@ -437,12 +714,17 @@ function renderWelcomeStep(container) {
 /* ---------------------------------------------------------------- resume upload */
 
 function renderResumeStep(container) {
-  const card = el("section", { class: "card" });
-  card.appendChild(el("h1", { text: "Add your master resume" }));
-  card.appendChild(el("p", { text: "Upload your current master resume. Job Agent extracts the available information into a review draft—nothing is saved to your confirmed profile until you review and confirm it." }));
+  const card = el("section", { class: "card upload-card" });
+  card.appendChild(pageHeader(
+    "Add your master resume",
+    "Upload your current master resume. Job Agent extracts the available information into a review draft—nothing is saved to your confirmed profile until you review and confirm it.",
+  ));
   card.appendChild(el("div", { class: "alert alert-info" }, [
-    el("strong", { text: "Local processing only. " }),
-    document.createTextNode("Accepted formats: PDF, DOCX, TXT, MD. Maximum size 10 MB. Your original resume is preserved as the master resume and is never overwritten."),
+    el("span", { class: "alert-icon", attrs: { "aria-hidden": "true" } }, icon("info", 16)),
+    el("span", {}, [
+      el("strong", { text: "Local processing only. " }),
+      document.createTextNode("Accepted formats: PDF, DOCX, TXT, MD. Maximum size 10 MB. Your original resume is preserved as the master resume and is never overwritten."),
+    ]),
   ]));
   const resumeInfo = state.startup && state.startup.resume_status ? state.startup.resume_status : {};
   if (Array.isArray(resumeInfo.master_resume_names) && resumeInfo.master_resume_names.length) {
@@ -521,15 +803,20 @@ function renderResumeStep(container) {
       uploadButton.textContent = "Upload resume";
     }
   });
-  card.appendChild(el("div", { class: "field" }, [
-    el("label", { text: "Resume file" }),
+  fileInput.setAttribute("id", "resume-file");
+  card.appendChild(el("div", { class: "upload-zone" }, [
+    el("span", { class: "upload-zone-icon", attrs: { "aria-hidden": "true" } }, icon("upload", 22)),
+    el("div", { class: "upload-zone-copy" }, [
+      el("label", { attrs: { for: "resume-file" }, text: "Resume file" }),
+      el("span", { class: "hint", text: "PDF, DOCX, TXT, or MD · maximum 10 MB · original preserved" }),
+    ]),
     fileInput,
     fileInfo,
   ]));
   card.appendChild(progress);
   card.appendChild(progressText);
   card.appendChild(errorMount);
-  card.appendChild(el("div", { class: "row" }, [uploadButton]));
+  card.appendChild(el("div", { class: "form-actions" }, [uploadButton]));
   container.appendChild(card);
   container.appendChild(el("p", {
     class: "footer-note",
@@ -617,10 +904,15 @@ function buildReviewForm(container, artifact, extracted) {
     el("strong", { text: "Unconfirmed extraction. " }),
     document.createTextNode("These details were extracted from your resume and are not verified yet. Edit or remove anything incorrect, then confirm explicitly."),
   ]));
-  container.appendChild(el("h1", { text: "Review extracted information" }));
-  container.appendChild(el("p", { class: "muted", text: "Fields are editable. Blank fields stay blank; nothing is invented or inferred. Work authorization, sponsorship, salary, and legal eligibility are never inferred from your resume." }));
+  container.appendChild(pageHeader(
+    "Review extracted information",
+    "Fields are editable. Blank fields stay blank; nothing is invented or inferred. Work authorization, sponsorship, salary, and legal eligibility are never inferred from your resume.",
+  ));
   if (Array.isArray(extracted.missing_sections) && extracted.missing_sections.length) {
-    container.appendChild(el("p", { class: "small muted", text: "Sections not found in the resume: " + extracted.missing_sections.join(", ") }));
+    container.appendChild(el("div", { class: "notice-inline" }, [
+      icon("info", 15),
+      el("span", { class: "small muted", text: "Sections not found in the resume: " + extracted.missing_sections.join(", ") }),
+    ]));
   }
 
   const contactSection = el("section", { class: "card card-tight" }, [el("h2", { text: "Contact information" })]);
@@ -634,9 +926,9 @@ function buildReviewForm(container, artifact, extracted) {
     ["portfolio", "Portfolio/website (optional)", true],
   ];
   for (const [key, label, optional] of contactFields) {
-    const input = el("input", { type: key === "email" ? "email" : "text", value: extracted.identity[key] || "" });
-    input.addEventListener("input", () => { extracted.identity[key] = input.value; });
     const optionalLabel = optional && !label.toLowerCase().includes("optional") ? " (optional)" : "";
+    const input = el("input", { type: key === "email" ? "email" : "text", value: extracted.identity[key] || "", attrs: { "aria-label": label + optionalLabel } });
+    input.addEventListener("input", () => { extracted.identity[key] = input.value; });
     grid.appendChild(el("div", { class: "field" }, [
       el("label", { text: label + optionalLabel }),
       input,
@@ -653,13 +945,13 @@ function buildReviewForm(container, artifact, extracted) {
       expMount.appendChild(el("p", { class: "small muted", text: "No experience entries extracted. Add only real roles you want on your profile." }));
     }
     extracted.experience.forEach((entry, index) => {
-      const title = el("input", { type: "text", value: entry.title || "" });
+      const title = el("input", { type: "text", value: entry.title || "", attrs: { "aria-label": `Role ${index + 1} job title` } });
       title.addEventListener("input", () => { entry.title = title.value; });
-      const employer = el("input", { type: "text", value: entry.employer || "" });
+      const employer = el("input", { type: "text", value: entry.employer || "", attrs: { "aria-label": `Role ${index + 1} employer` } });
       employer.addEventListener("input", () => { entry.employer = employer.value; });
-      const dates = el("input", { type: "text", value: entry.dates || "" });
+      const dates = el("input", { type: "text", value: entry.dates || "", attrs: { "aria-label": `Role ${index + 1} employment dates` } });
       dates.addEventListener("input", () => { entry.dates = dates.value; });
-      const details = el("textarea", { value: (entry.details || []).join("\n") });
+      const details = el("textarea", { value: (entry.details || []).join("\n"), attrs: { "aria-label": `Role ${index + 1} responsibilities or highlights` } });
       details.addEventListener("input", () => {
         entry.details = details.value.split("\n").map((line) => line.trim()).filter(Boolean);
       });
@@ -818,11 +1110,13 @@ async function renderProfileForm(container, options) {
   draft.identity = draft.identity && typeof draft.identity === "object" ? draft.identity : {};
   draft.work_authorization = draft.work_authorization && typeof draft.work_authorization === "object" ? draft.work_authorization : {};
 
-  container.appendChild(el("h1", { text: onboarding ? "Complete your profile" : "Profile Settings" }));
-  container.appendChild(el("p", { class: "muted", text: onboarding ? "Some required details are missing. Fill them in below; work authorization is never inferred from your resume." : "Update your confirmed profile information. Changes are validated before saving." }));
+  container.appendChild(pageHeader(
+    onboarding ? "Complete your profile" : "Profile Settings",
+    onboarding ? "Some required details are missing. Fill them in below; work authorization is never inferred from your resume." : "Update your confirmed profile information. Changes are validated before saving.",
+  ));
 
   const errorMount = el("div");
-  const formCard = el("section", { class: "card" });
+  const formCard = el("section", { class: "card form-card" });
 
   formCard.appendChild(el("h2", { text: "Contact information" }));
   const idGrid = el("div", { class: "grid grid-2" });
@@ -835,9 +1129,9 @@ async function renderProfileForm(container, options) {
     ["portfolio", "Portfolio/website (optional)", "text", true],
   ];
   for (const [key, label, type, optional] of idFields) {
-    const input = el("input", { type, value: draft.identity[key] || "" });
-    input.addEventListener("input", () => { draft.identity[key] = input.value; });
     const optionalLabel = optional && !label.toLowerCase().includes("optional") ? " (optional)" : "";
+    const input = el("input", { type, value: draft.identity[key] || "", attrs: { "aria-label": label + optionalLabel } });
+    input.addEventListener("input", () => { draft.identity[key] = input.value; });
     idGrid.appendChild(el("div", { class: "field" }, [
       el("label", { text: label + optionalLabel }),
       input,
@@ -848,18 +1142,18 @@ async function renderProfileForm(container, options) {
   formCard.appendChild(el("h2", { text: "Work authorization" }));
   formCard.appendChild(el("p", { class: "small muted", text: "Enter this explicitly yourself. It is never inferred, and you can leave sensitive details blank until you need them." }));
   const authGrid = el("div", { class: "grid grid-2" });
-  const statusField = el("input", { type: "text", value: draft.work_authorization.status || "", attrs: { placeholder: "e.g., US citizen / green card / visa type" } });
+  const statusField = el("input", { type: "text", value: draft.work_authorization.status || "", attrs: { placeholder: "e.g., US citizen / green card / visa type", "aria-label": "Work authorization status" } });
   statusField.addEventListener("input", () => { draft.work_authorization.status = statusField.value; });
   authGrid.appendChild(el("div", { class: "field" }, [el("label", { text: "Work authorization status" }), statusField]));
-  const visaField = el("input", { type: "text", value: draft.work_authorization.visa_type || "", attrs: { placeholder: "Optional" } });
+  const visaField = el("input", { type: "text", value: draft.work_authorization.visa_type || "", attrs: { placeholder: "Optional", "aria-label": "Visa type (optional)" } });
   visaField.addEventListener("input", () => { draft.work_authorization.visa_type = visaField.value; });
   authGrid.appendChild(el("div", { class: "field" }, [el("label", { text: "Visa type (optional)" }), visaField]));
-  const expiryField = el("input", { type: "text", value: draft.work_authorization.expiry || "", attrs: { placeholder: "Optional" } });
+  const expiryField = el("input", { type: "text", value: draft.work_authorization.expiry || "", attrs: { placeholder: "Optional", "aria-label": "Expiry (optional)" } });
   expiryField.addEventListener("input", () => { draft.work_authorization.expiry = expiryField.value; });
   authGrid.appendChild(el("div", { class: "field" }, [el("label", { text: "Expiry (optional)" }), expiryField]));
   const boolSelect = (key, label) => {
     const current = draft.work_authorization[key];
-    const select = el("select", {}, [
+    const select = el("select", { attrs: { "aria-label": label } }, [
       el("option", { value: "", text: "Not specified", selected: current === undefined || current === null || current === "" }),
       el("option", { value: "true", text: "Yes", selected: current === true || current === "true" }),
       el("option", { value: "false", text: "No", selected: current === false || current === "false" }),
@@ -876,43 +1170,86 @@ async function renderProfileForm(container, options) {
   formCard.appendChild(authGrid);
 
   formCard.appendChild(el("h2", { text: "Skills and background" }));
-  const skillsArea = el("textarea", { value: (Array.isArray(draft.skills) ? draft.skills : []).join("\n"), attrs: { placeholder: "One skill per line" } });
+  const skillsArea = el("textarea", { value: (Array.isArray(draft.skills) ? draft.skills : []).join("\n"), attrs: { placeholder: "One skill per line", "aria-label": "Technical skills (one per line, optional)" } });
   formCard.appendChild(el("div", { class: "field" }, [
     el("label", { text: "Technical skills (one per line, optional)" }),
     skillsArea,
   ]));
-  const educationArea = el("textarea", { value: (Array.isArray(draft.education) ? draft.education : []).join("\n"), attrs: { placeholder: "One education entry per line" } });
+  const educationArea = el("textarea", { value: (Array.isArray(draft.education) ? draft.education : []).join("\n"), attrs: { placeholder: "One education entry per line", "aria-label": "Education (one per line, optional)" } });
   formCard.appendChild(el("div", { class: "field" }, [
     el("label", { text: "Education (one per line, optional)" }),
     educationArea,
   ]));
-  const projectsArea = el("textarea", { value: (Array.isArray(draft.projects) ? draft.projects : []).join("\n"), attrs: { placeholder: "One project per line" } });
+  const projectsArea = el("textarea", { value: (Array.isArray(draft.projects) ? draft.projects : []).join("\n"), attrs: { placeholder: "One project per line", "aria-label": "Projects (one per line, optional)" } });
   formCard.appendChild(el("div", { class: "field" }, [
     el("label", { text: "Projects (one per line, optional)" }),
     projectsArea,
   ]));
-  const certArea = el("textarea", { value: (Array.isArray(draft.certifications) ? draft.certifications : []).join("\n"), attrs: { placeholder: "One certification per line" } });
+  const certArea = el("textarea", { value: (Array.isArray(draft.certifications) ? draft.certifications : []).join("\n"), attrs: { placeholder: "One certification per line", "aria-label": "Certifications (one per line, optional)" } });
   formCard.appendChild(el("div", { class: "field" }, [
     el("label", { text: "Certifications (one per line, optional)" }),
     certArea,
   ]));
-  const experienceArea = el("textarea", { value: JSON.stringify(Array.isArray(draft.experience) ? draft.experience : [], null, 2), attrs: { rows: 8, spellcheck: "false" } });
+  const experienceEntries = (Array.isArray(draft.experience) ? draft.experience : []).map((entry) => {
+    if (typeof entry === "string") return { title: entry, employer: "", dates: "", details: [] };
+    const item = entry && typeof entry === "object" ? entry : {};
+    return {
+      title: typeof item.title === "string" ? item.title : "",
+      employer: typeof item.employer === "string" ? item.employer : "",
+      dates: typeof item.dates === "string" ? item.dates : "",
+      details: Array.isArray(item.details) ? item.details.map(String) : [],
+    };
+  });
+  const experienceMount = el("div");
+  function renderExperienceEditor() {
+    clear(experienceMount);
+    if (!experienceEntries.length) {
+      experienceMount.appendChild(el("p", { class: "small muted", text: "No experience entries yet. Add only roles that are genuinely yours." }));
+    }
+    experienceEntries.forEach((entry, index) => {
+      const titleInput = el("input", { type: "text", value: entry.title, attrs: { "aria-label": `Role ${index + 1} job title` } });
+      titleInput.addEventListener("input", () => { entry.title = titleInput.value; });
+      const employerInput = el("input", { type: "text", value: entry.employer, attrs: { "aria-label": `Role ${index + 1} employer` } });
+      employerInput.addEventListener("input", () => { entry.employer = employerInput.value; });
+      const datesInput = el("input", { type: "text", value: entry.dates, attrs: { "aria-label": `Role ${index + 1} dates` } });
+      datesInput.addEventListener("input", () => { entry.dates = datesInput.value; });
+      const detailsInput = el("textarea", { value: entry.details.join("\n"), attrs: { "aria-label": `Role ${index + 1} responsibilities` } });
+      detailsInput.addEventListener("input", () => {
+        entry.details = detailsInput.value.split("\n").map((line) => line.trim()).filter(Boolean);
+      });
+      const remove = button("Remove role", "button button-danger button-small", () => {
+        experienceEntries.splice(index, 1);
+        renderExperienceEditor();
+      });
+      experienceMount.appendChild(el("div", { class: "entry-card" }, [
+        el("div", { class: "row-between" }, [el("h3", { text: `Role ${index + 1}` }), remove]),
+        el("div", { class: "grid grid-2" }, [
+          el("div", { class: "field" }, [el("label", { text: "Job title" }), titleInput]),
+          el("div", { class: "field" }, [el("label", { text: "Employer" }), employerInput]),
+          el("div", { class: "field" }, [el("label", { text: "Dates" }), datesInput]),
+        ]),
+        el("div", { class: "field" }, [
+          el("label", { text: "Responsibilities / highlights (one per line)" }),
+          detailsInput,
+        ]),
+      ]));
+    });
+    experienceMount.appendChild(el("div", { class: "row" }, [
+      button("Add role", "button button-secondary button-small", () => {
+        experienceEntries.push({ title: "", employer: "", dates: "", details: [] });
+        renderExperienceEditor();
+      }, { icon: "plus", iconSize: 14 }),
+    ]));
+  }
+  renderExperienceEditor();
   formCard.appendChild(el("div", { class: "field" }, [
-    el("label", { text: "Experience entries (JSON array, optional)" }),
-    el("span", { class: "hint", text: "Each entry supports title, employer, dates, and details (list of strings). Edit from your confirmed master resume only." }),
-    experienceArea,
+    el("span", { class: "field-label", text: "Experience entries (optional)" }),
+    el("span", { class: "hint", text: "Each entry supports title, employer, dates, and responsibilities. Edit from your confirmed profile only." }),
+    experienceMount,
   ]));
 
   const saveButton = button("Save profile", "button", async () => {
     clear(errorMount);
-    let experience;
-    try {
-      experience = JSON.parse(experienceArea.value || "[]");
-      if (!Array.isArray(experience)) throw new Error("Experience must be a JSON array.");
-    } catch (error) {
-      errorMount.appendChild(inlineAlert("Experience JSON is invalid: " + error.message, "error"));
-      return;
-    }
     const payload = JSON.parse(JSON.stringify(draft));
     payload.identity = Object.fromEntries(Object.entries(payload.identity).map(([k, v]) => [k, String(v || "").trim()]));
     payload.work_authorization = Object.fromEntries(Object.entries(payload.work_authorization).map(([k, v]) => [k, typeof v === "string" ? v.trim() : v]));
@@ -920,7 +1257,12 @@ async function renderProfileForm(container, options) {
     payload.education = educationArea.value.split("\n").map((line) => line.trim()).filter(Boolean);
     payload.projects = projectsArea.value.split("\n").map((line) => line.trim()).filter(Boolean);
     payload.certifications = certArea.value.split("\n").map((line) => line.trim()).filter(Boolean);
-    payload.experience = experience;
+    payload.experience = experienceEntries.map((entry) => ({
+      title: entry.title.trim(),
+      employer: entry.employer.trim(),
+      dates: entry.dates.trim(),
+      details: entry.details.map((line) => String(line).trim()).filter(Boolean),
+    })).filter((entry) => entry.title || entry.employer || entry.dates || entry.details.length);
     saveButton.disabled = true;
     saveButton.textContent = "Saving…";
     try {
@@ -944,7 +1286,11 @@ async function renderProfileForm(container, options) {
     }
   });
   formCard.appendChild(errorMount);
-  formCard.appendChild(el("div", { class: "row" }, [saveButton]));
+  const profileActions = [saveButton];
+  if (!onboarding) {
+    profileActions.push(button("Discard changes", "button button-secondary", () => renderProfileForm(container, options)));
+  }
+  formCard.appendChild(el("div", { class: "form-actions" }, profileActions));
   container.appendChild(formCard);
 }
 
@@ -968,9 +1314,10 @@ function renderAnswerBankManager(container, options = {}) {
     loading: true,
     error: "",
   };
-  const summaryMount = el("div", { class: "row" });
+  const summaryMount = el("div", { class: "answer-summary row" });
   const messageMount = el("div");
   const searchInput = el("input", { type: "search", attrs: { placeholder: "Search questions or answers…", "aria-label": "Search answer bank" } });
+  const searchWrap = el("div", { class: "search-field" }, [icon("search", 16), searchInput]);
   const filterButtons = [
     ["all", "All"],
     ["needs_review", "Needs review"],
@@ -988,11 +1335,11 @@ function renderAnswerBankManager(container, options = {}) {
   function updateFilterButtons() {
     filterButtons.forEach((btn) => {
       btn.className = btn.dataset.filter === local.filter
-        ? "button button-small" : "button button-secondary button-small";
+        ? "button button-small active" : "button button-secondary button-small";
     });
   }
-  const questionInput = el("input", { type: "text", attrs: { placeholder: "e.g., Will you require sponsorship?" } });
-  const answerInput = el("textarea", { attrs: { placeholder: "Your answer" } });
+  const questionInput = el("input", { type: "text", attrs: { placeholder: "e.g., Will you require sponsorship?", "aria-label": "Question" } });
+  const answerInput = el("textarea", { attrs: { placeholder: "Your answer", "aria-label": "Answer" } });
   const addButton = button("Add answer", "button", async () => {
     clear(messageMount);
     const question = questionInput.value.trim();
@@ -1016,8 +1363,12 @@ function renderAnswerBankManager(container, options = {}) {
       addButton.disabled = false;
     }
   });
-  const listMount = el("div");
-  const filterMount = el("div", { class: "row" }, [searchInput, ...filterButtons]);
+  const listMount = el("div", { class: "answer-list" });
+  const filterMount = el("div", { class: "answer-toolbar" }, [
+    searchWrap,
+    el("div", { class: "filter-tabs", attrs: { role: "group", "aria-label": "Filter answers by status" } }, filterButtons),
+    summaryMount,
+  ]);
   searchInput.addEventListener("input", () => {
     local.search = searchInput.value.trim().toLowerCase();
     renderList();
@@ -1064,7 +1415,13 @@ function renderAnswerBankManager(container, options = {}) {
   }
 
   async function deleteAnswer(question) {
-    if (!window.confirm("Delete this saved answer? This cannot be undone.")) return;
+    const confirmed = await confirmAction({
+      title: "Delete saved answer",
+      message: "Delete this saved answer? This cannot be undone.",
+      confirmLabel: "Delete answer",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     clear(messageMount);
     try {
       await api("DELETE", "/api/answers", { question });
@@ -1087,9 +1444,11 @@ function renderAnswerBankManager(container, options = {}) {
     }
     const visible = visibleAnswers();
     if (!visible.length) {
-      listMount.appendChild(el("div", { class: "placeholder-box" }, [
-        el("p", { text: local.answers.length ? "No answers match this search or filter." : "Your Answer Bank is empty. Add a common application question and answer above. You can skip this step and add answers later." }),
-      ]));
+      listMount.appendChild(emptyState(
+        "message",
+        local.answers.length ? "No answers match this search or filter" : "Your Answer Bank is empty",
+        local.answers.length ? "Try a different search or status filter." : "Add a common application question and answer above. You can skip this step and add answers later.",
+      ));
       return;
     }
     for (const item of visible) {
@@ -1098,9 +1457,9 @@ function renderAnswerBankManager(container, options = {}) {
       const meta = el("div", { class: "meta-row" }, [badge]);
       if (item.created_at) meta.appendChild(el("span", { text: `Created ${formatDate(item.created_at)}` }));
       if (item.updated_at) meta.appendChild(el("span", { text: `Updated ${formatDate(item.updated_at)}` }));
-      const actions = el("div", { class: "row" });
+      const actions = el("div", { class: "row answer-actions" });
       if (status === "needs_review") {
-        actions.appendChild(button("Approve", "button button-small", () => approveAnswer(item.question)));
+        actions.appendChild(button("Approve", "button button-small", () => approveAnswer(item.question), { icon: "check", iconSize: 14 }));
       }
       if (status === "approved") {
         actions.appendChild(button("Revoke approval", "button button-secondary button-small", () => revokeAnswer(item.question)));
@@ -1109,16 +1468,21 @@ function renderAnswerBankManager(container, options = {}) {
         const disabled = button("Approve", "button button-secondary button-small", () => {}, { disabled: true });
         disabled.title = "Restricted questions require explicit per-use confirmation and cannot be approved for automatic reuse.";
         actions.appendChild(disabled);
-        actions.appendChild(el("span", { class: "small", text: "Restricted — requires explicit per-use confirmation" }));
       }
       actions.appendChild(button("Edit", "button button-secondary button-small", () => {
         local.editingQuestion = item.question;
         local.editingValue = item.answer;
         renderList();
-      }));
-      actions.appendChild(button("Delete", "button button-danger button-small", () => deleteAnswer(item.question)));
-      const card = el("article", { class: "answer-card" });
-      card.appendChild(el("div", { class: "answer-question", text: item.question }));
+      }, { icon: "edit", iconSize: 14 }));
+      actions.appendChild(button("Delete", "button button-danger button-small", () => deleteAnswer(item.question), { icon: "trash", iconSize: 14 }));
+      const card = el("article", { class: `answer-card answer-item answer-status-${status}` });
+      const head = el("div", { class: "answer-item-head" });
+      const titleBlock = el("div", { class: "answer-item-title" }, [
+        el("div", { class: "answer-question", text: item.question }),
+      ]);
+      head.appendChild(titleBlock);
+      head.appendChild(badge);
+      card.appendChild(head);
       if (local.editingQuestion === item.question) {
         const editor = el("textarea", { value: local.editingValue, attrs: { "aria-label": "Edit answer" } });
         editor.addEventListener("input", () => { local.editingValue = editor.value; });
@@ -1144,15 +1508,18 @@ function renderAnswerBankManager(container, options = {}) {
           local.editingValue = "";
           renderList();
         });
-        card.appendChild(el("div", { class: "row" }, [saveEdit, cancelEdit]));
+        card.appendChild(el("div", { class: "row answer-edit-actions" }, [saveEdit, cancelEdit]));
       } else {
         card.appendChild(el("div", { class: "answer-value", text: item.answer }));
       }
       if (status === "restricted") {
-        card.appendChild(el("p", { class: "small", text: item.reason || "Legal/sensitive question requires explicit per-use confirmation." }));
+        card.appendChild(el("p", { class: "answer-restricted-note" }, [
+          icon("shield", 14),
+          el("span", { text: `${item.reason || "Legal/sensitive question requires explicit per-use confirmation."} — Restricted answers require explicit per-use confirmation and cannot be approved for automatic reuse.` }),
+        ]));
       }
-      card.appendChild(meta);
-      card.appendChild(actions);
+      const foot = el("div", { class: "answer-item-foot" }, [meta, actions]);
+      card.appendChild(foot);
       listMount.appendChild(card);
     }
   }
@@ -1173,11 +1540,15 @@ function renderAnswerBankManager(container, options = {}) {
     }
   }
 
-  if (options.title) container.appendChild(el("h1", { text: options.title }));
-  if (options.intro) container.appendChild(el("p", { class: "muted", text: options.intro }));
-  container.appendChild(el("section", { class: "card card-tight" }, [
-    el("div", { class: "row-between" }, [el("h2", { text: "Answer Bank" }), summaryMount]),
-    el("p", { class: "small muted", text: "Approved answers may be reused when sufficiently relevant. New or edited answers start as needs review. Restricted legal/immigration/sensitive questions require explicit per-use confirmation and cannot be approved for automatic reuse." }),
+  if (options.title) container.appendChild(pageHeader(options.title, options.intro || ""));
+  container.appendChild(el("section", { class: "card answer-add-card" }, [
+    el("div", { class: "card-heading card-heading-sm" }, [
+      el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("plus", 16)),
+      el("div", {}, [
+        el("h2", { text: "Add a saved answer" }),
+        el("p", { class: "card-subtitle", text: "Approved answers may be reused when sufficiently relevant. New or edited answers start as needs review. Restricted legal/immigration/sensitive questions require explicit per-use confirmation and cannot be approved for automatic reuse." }),
+      ]),
+    ]),
     messageMount,
     el("div", { class: "grid grid-2" }, [
       el("div", { class: "field" }, [el("label", { text: "Question" }), questionInput]),
@@ -1185,11 +1556,11 @@ function renderAnswerBankManager(container, options = {}) {
     ]),
     el("div", { class: "row" }, [addButton]),
   ]));
-  container.appendChild(el("div", { class: "row" }, [filterMount]));
+  container.appendChild(el("div", { class: "answer-toolbar-wrap" }, [filterMount]));
   container.appendChild(listMount);
   if (options.onContinue) {
-    container.appendChild(el("div", { class: "row" }, [
-      button(options.continueLabel || "Continue", "button", options.onContinue),
+    container.appendChild(el("div", { class: "row step-actions" }, [
+      button(options.continueLabel || "Continue", "button", options.onContinue, { icon: "arrow-right" }),
     ]));
   }
   updateFilterButtons();
@@ -1223,18 +1594,29 @@ async function renderPreferencesForm(container, options = {}) {
   }
   clear(container);
   const draft = JSON.parse(JSON.stringify(data.preferences || {}));
-  if (onboarding) container.appendChild(el("h1", { text: "Step 4 — Job preferences" }));
-  else container.appendChild(el("h1", { text: "Job Preferences" }));
-  container.appendChild(el("p", { class: "muted", text: "All fields are optional. No defaults are invented; leave anything blank that you have not configured. Invalid values are rejected before saving." }));
+  const prefDescription = "All fields are optional. No defaults are invented; leave anything blank that you have not configured. Invalid values are rejected before saving.";
+  container.appendChild(pageHeader(onboarding ? "Step 4 — Job preferences" : "Job Preferences", prefDescription));
   const errorMount = el("div");
   const messageMount = el("div");
-  const formCard = el("section", { class: "card" });
+  const formCard = el("section", { class: "card form-card" });
+  const rolesSection = el("div", { class: "form-section" }, [
+    el("h2", { text: "Roles and locations" }),
+    el("p", { class: "section-hint", text: "Describe the roles and places you want discovery and ranking to favor." }),
+  ]);
+  const compSection = el("div", { class: "form-section" }, [
+    el("h2", { text: "Exclusions and compensation" }),
+    el("p", { class: "section-hint", text: "Optional constraints; exclusions reduce ranking while hard exclusions require explicit preference entries." }),
+  ]);
+  const logisticsSection = el("div", { class: "form-section" }, [
+    el("h2", { text: "Logistics and cover letter" }),
+    el("p", { class: "section-hint", text: "Helpful context for applications and follow-up; these do not affect matching scores." }),
+  ]);
 
   const listField = (key, label, placeholder, lines = false) => {
     const value = Array.isArray(draft[key]) ? draft[key].join(lines ? "\n" : ", ") : "";
     const input = lines
-      ? el("textarea", { value, attrs: { placeholder } })
-      : el("input", { type: "text", value, attrs: { placeholder } });
+      ? el("textarea", { value, attrs: { placeholder, "aria-label": `${label} (optional)` } })
+      : el("input", { type: "text", value, attrs: { placeholder, "aria-label": `${label} (optional)` } });
     input.dataset.prefKey = key;
     input.dataset.prefKind = "list";
     input.dataset.prefLines = lines ? "1" : "0";
@@ -1243,32 +1625,35 @@ async function renderPreferencesForm(container, options = {}) {
       input,
     ]);
   };
-  formCard.appendChild(listField("target_titles", "Target job titles", "e.g., ADAS Validation Engineer", true));
-  formCard.appendChild(listField("locations", "Preferred locations", "e.g., Detroit, MI", true));
-  formCard.appendChild(listField("work_modes", "Work modes", "e.g., remote, hybrid, onsite"));
-  formCard.appendChild(listField("employment_types", "Employment types", "e.g., full-time, contract"));
-  formCard.appendChild(listField("exclusions", "Exclusions", "e.g., manager roles, security clearance", true));
+  rolesSection.appendChild(listField("target_titles", "Target job titles", "e.g., ADAS Validation Engineer", true));
+  rolesSection.appendChild(listField("locations", "Preferred locations", "e.g., Detroit, MI", true));
+  rolesSection.appendChild(el("div", { class: "grid grid-2" }, [
+    listField("work_modes", "Work modes", "e.g., remote, hybrid, onsite"),
+    listField("employment_types", "Employment types", "e.g., full-time, contract"),
+  ]));
+  compSection.appendChild(listField("exclusions", "Exclusions", "e.g., manager roles, security clearance", true));
 
-  const relocationSelect = el("select", {}, [
+  const relocationSelect = el("select", { attrs: { "aria-label": "Relocation preference (optional)" } }, [
     el("option", { value: "", text: "Not specified" }),
     el("option", { value: "true", text: "Open to relocation" }),
     el("option", { value: "false", text: "Not open to relocation" }),
   ]);
   if (draft.relocation === true) relocationSelect.value = "true";
   else if (draft.relocation === false) relocationSelect.value = "false";
-  formCard.appendChild(el("div", { class: "field" }, [
-    el("label", { text: "Relocation preference (optional)" }),
-    relocationSelect,
-  ]));
-
   const salaryInput = el("input", {
     type: "text",
     value: draft.salary_floor === undefined || draft.salary_floor === null ? "" : String(draft.salary_floor),
-    attrs: { placeholder: "Optional number or note" },
+    attrs: { placeholder: "Optional number or note", "aria-label": "Salary floor (optional)" },
   });
-  formCard.appendChild(el("div", { class: "field" }, [
-    el("label", { text: "Salary floor (optional)" }),
-    salaryInput,
+  compSection.appendChild(el("div", { class: "grid grid-2" }, [
+    el("div", { class: "field" }, [
+      el("label", { text: "Relocation preference (optional)" }),
+      relocationSelect,
+    ]),
+    el("div", { class: "field" }, [
+      el("label", { text: "Salary floor (optional)" }),
+      salaryInput,
+    ]),
   ]));
   const simpleFields = [
     ["notice_period", "Notice period", "Optional, e.g., 2 weeks"],
@@ -1280,10 +1665,10 @@ async function renderPreferencesForm(container, options = {}) {
     const input = el("input", {
       type: "text",
       value: typeof draft[key] === "string" ? draft[key] : "",
-      attrs: { placeholder },
+      attrs: { placeholder, "aria-label": `${label} (optional)` },
     });
     simpleInputs[key] = input;
-    formCard.appendChild(el("div", { class: "field" }, [
+    logisticsSection.appendChild(el("div", { class: "field" }, [
       el("label", { text: `${label} (optional)` }),
       input,
     ]));
@@ -1325,16 +1710,27 @@ async function renderPreferencesForm(container, options = {}) {
       saveButton.textContent = "Save preferences";
     }
   });
+  const logisticsFields = logisticsSection.querySelectorAll(".field");
+  if (logisticsFields.length >= 3) {
+    const logisticsGrid = el("div", { class: "grid grid-3" });
+    logisticsFields.forEach((field) => logisticsGrid.appendChild(field));
+    logisticsSection.appendChild(logisticsGrid);
+  }
+  formCard.append(rolesSection, compSection, logisticsSection);
   formCard.appendChild(errorMount);
   formCard.appendChild(messageMount);
-  formCard.appendChild(el("div", { class: "row" }, [saveButton]));
+  const prefActions = [saveButton];
+  if (!onboarding) {
+    prefActions.push(button("Discard changes", "button button-secondary", () => renderPreferencesForm(container, options)));
+  }
+  formCard.appendChild(el("div", { class: "form-actions" }, prefActions));
   container.appendChild(formCard);
   if (onboarding) {
-    container.appendChild(el("div", { class: "row" }, [
+    container.appendChild(el("div", { class: "row step-actions" }, [
       button("Continue to readiness", "button", onContinue || (() => {
         state.onboardingStep = "readiness";
         renderOnboarding();
-      })),
+      }), { icon: "arrow-right" }),
     ]));
   }
 }
@@ -1360,14 +1756,16 @@ function renderReadinessPanel(container, report, options = {}) {
   for (const [key, label] of Object.entries(OPERATION_LABELS)) {
     const op = report.operations[key];
     if (!op) continue;
-    const card = el("article", { class: "readiness-card" }, [
-      el("div", { class: "card-head" }, [
+    const statusClass = String(op.status || "").toLowerCase().replace(/[^a-z]+/g, "-");
+    const card = el("article", { class: `readiness-card readiness-status-${statusClass}` }, [
+      el("div", { class: "readiness-card-top" }, [
+        el("span", { class: "readiness-icon", attrs: { "aria-hidden": "true" } }, icon(OPERATION_ICONS[key] || "check", 17)),
         el("h3", { text: label }),
         statusBadge(op.status),
       ]),
-      el("p", { text: op.message || "" }),
+      el("p", { class: "readiness-message", text: op.message || "" }),
     ]);
-    if (op.next_step) card.appendChild(el("p", { class: "small muted", text: "Next: " + op.next_step }));
+    if (op.next_step) card.appendChild(el("p", { class: "small muted readiness-next", text: "Next: " + op.next_step }));
     if (key === "tracker" && op.status === "Missing" && options.onTrackerInit) {
       card.appendChild(el("div", { class: "row" }, [
         button("Create empty tracker", "button button-secondary button-small", options.onTrackerInit),
@@ -1377,10 +1775,11 @@ function renderReadinessPanel(container, report, options = {}) {
   }
   container.appendChild(grid);
   if (Array.isArray(report.next_steps) && report.next_steps.length) {
-    container.appendChild(el("div", { class: "card card-tight" }, [
-      el("h2", { text: "Suggested next steps" }),
-      el("ol", { class: "hero-list" }, report.next_steps.map((step) => el("li", { text: step }))),
-    ]));
+    const nextCard = el("div", { class: "next-steps-card" }, [
+      el("h3", { text: "Suggested next steps" }),
+      el("ol", { class: "next-steps-list" }, report.next_steps.map((step) => el("li", { text: step }))),
+    ]);
+    container.appendChild(nextCard);
   }
 }
 
@@ -1456,22 +1855,43 @@ function renderMain(page = "dashboard") {
   state.screen = "main";
   state.mainPage = page;
   setPill("Profile ready", "pill-ready");
+  view.classList.add("shell-view");
   clear(view);
+  window.scrollTo({ top: 0, left: 0 });
   const layout = el("div", { class: "shell-layout" });
-  const sidebar = el("aside", { class: "sidebar", attrs: { "aria-label": "Main navigation" } });
-  const nav = el("nav", { class: "sidebar-nav" });
+  const sidebar = el("aside", { class: "sidebar" });
+  const nav = el("nav", { class: "sidebar-nav", attrs: { "aria-label": "Main navigation" } });
+  const groups = [];
   for (const item of MAIN_NAV) {
-    const btn = button(item.label, "nav-button" + (item.key === page ? " active" : ""), () => {
-      if (item.key === "find-jobs") state.opportunityKey = null;
-      renderMain(item.key);
-    });
-    if (item.key === page) btn.setAttribute("aria-current", "page");
-    nav.appendChild(btn);
+    if (!groups.includes(item.group)) groups.push(item.group);
+  }
+  for (const groupName of groups) {
+    const group = el("div", { class: "nav-group" }, [
+      el("span", { class: "nav-group-label", text: groupName }),
+    ]);
+    for (const item of MAIN_NAV.filter((entry) => entry.group === groupName)) {
+      const btn = button(item.label, "nav-button" + (item.key === page ? " active" : ""), () => {
+        if (item.key === "find-jobs") state.opportunityKey = null;
+        renderMain(item.key);
+      }, { icon: item.icon, iconSize: 18 });
+      if (item.key === page) btn.setAttribute("aria-current", "page");
+      group.appendChild(btn);
+    }
+    nav.appendChild(group);
   }
   sidebar.appendChild(nav);
+  sidebar.appendChild(el("div", { class: "sidebar-footer" }, [
+    el("span", { class: "sidebar-footer-icon", attrs: { "aria-hidden": "true" } }, icon("shield", 18)),
+    el("div", {}, [
+      el("strong", { text: "Local-only workspace" }),
+      el("span", { text: "Your profile stays on this computer." }),
+    ]),
+  ]));
+  const mainColumn = el("div", { class: "main-column" });
   const content = el("section", { class: "content-area" });
+  mainColumn.appendChild(content);
   layout.appendChild(sidebar);
-  layout.appendChild(content);
+  layout.appendChild(mainColumn);
   view.appendChild(layout);
 
   if (page === "dashboard") renderDashboardPage(content);
@@ -1482,7 +1902,10 @@ function renderMain(page = "dashboard") {
   else if (page === "applications") renderApplicationsPage(content);
   else if (page === "resume") renderMyResumePage(content);
   else if (page === "answers") {
-    content.appendChild(el("h1", { text: "Answer Bank" }));
+    content.appendChild(pageHeader(
+      "Answer Bank",
+      "Manage reusable answers for common application questions. Approved answers can be reused when relevant; restricted answers always require per-use confirmation.",
+    ));
     const mount = el("div");
     content.appendChild(mount);
     renderAnswerBankManager(mount, {});
@@ -1495,10 +1918,11 @@ function renderMain(page = "dashboard") {
 
 async function renderDashboardPage(content) {
   clear(content);
-  content.appendChild(el("div", { class: "row-between" }, [
-    el("h1", { text: "Dashboard" }),
-    button("Refresh", "button button-secondary", () => renderDashboardPage(content)),
-  ]));
+  content.appendChild(pageHeader(
+    "Dashboard",
+    "Your job search at a glance — readiness, discovery, and active applications.",
+    [button("Refresh", "button button-secondary", () => renderDashboardPage(content), { icon: "refresh" })],
+  ));
   const mount = el("div");
   content.appendChild(mount);
   showLoadingMessage(mount, "Loading dashboard…");
@@ -1515,53 +1939,102 @@ async function renderDashboardPage(content) {
   const opp = data.opportunities || {};
   const byTier = opp.by_tier || {};
   mount.appendChild(el("div", { class: "stat-grid" }, [
-    statCard("Discovered opportunities", String(opp.total || 0)),
-    statCard("Tier A", String(byTier.A || 0), "tier-a"),
-    statCard("Tier B", String(byTier.B || 0), "tier-b"),
-    statCard("Tier C", String(byTier.C || 0), "tier-c"),
-    statCard("Incomplete JD", String(byTier.Incomplete || 0), "tier-incomplete"),
+    statCard("Discovered opportunities", String(opp.total || 0), "stat-neutral", "briefcase"),
+    statCard("Tier A — Strong", String(byTier.A || 0), "tier-a", "check"),
+    statCard("Tier B — Potential", String(byTier.B || 0), "tier-b", "search"),
+    statCard("Tier C — Weak", String(byTier.C || 0), "tier-c", "alert"),
+    statCard("Incomplete JD", String(byTier.Incomplete || 0), "tier-incomplete", "file"),
   ]));
+  const columns = el("div", { class: "dashboard-columns" });
+  const mainColumn = el("div", { class: "dashboard-main" });
+  const sideColumn = el("div", { class: "dashboard-side" });
+  columns.appendChild(mainColumn);
+  columns.appendChild(sideColumn);
+  mount.appendChild(columns);
+
   const workflowStates = (data.applications && data.applications.workflow) || {};
   const workflowCount = Object.values(workflowStates).reduce((total, count) => total + Number(count || 0), 0);
   const tracker = data.applications && data.applications.tracker;
   const appsCard = el("section", { class: "card" }, [
-    el("h2", { text: "Applications" }),
-    el("p", { class: "small muted", text: "Counts come only from saved workflow state and the Excel tracker. No metrics are fabricated." }),
+    el("div", { class: "card-heading" }, [
+      el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("clipboard", 18)),
+      el("div", {}, [
+        el("h2", { text: "Applications" }),
+        el("p", { class: "card-subtitle", text: "From saved workflow state and the Excel tracker. No metrics are fabricated." }),
+      ]),
+    ]),
   ]);
   if (!workflowCount && (!tracker || !tracker.total)) {
-    appsCard.appendChild(el("div", { class: "placeholder-box" }, [
-      el("p", { text: "No applications yet. Discover opportunities in Find Jobs, then prepare and track applications here." }),
-      el("div", { class: "row" }, [button("Go to Find Jobs", "button", () => { state.opportunityKey = null; renderMain("find-jobs"); })]),
+    appsCard.appendChild(emptyState("clipboard", "No applications yet", "Discover opportunities in Find Jobs, then prepare and track applications here.", [
+      button("Go to Find Jobs", "button", () => { state.opportunityKey = null; renderMain("find-jobs"); }, { icon: "briefcase" }),
     ]));
   } else {
-    const rows = [];
+    const chips = el("div", { class: "summary-chips" });
     for (const [stateName, count] of Object.entries(workflowStates)) {
-      rows.push(el("li", { text: `${stateName || "Unknown"}: ${count}` }));
+      chips.appendChild(el("div", { class: "summary-chip" }, [
+        el("span", { class: "summary-chip-value", text: String(count) }),
+        el("span", { class: "summary-chip-label", text: stateName || "Unknown" }),
+      ]));
     }
     if (tracker && tracker.by_status) {
       for (const [status, count] of Object.entries(tracker.by_status)) {
-        rows.push(el("li", { text: `Tracker ${status || "blank"}: ${count}` }));
+        chips.appendChild(el("div", { class: "summary-chip summary-chip-muted" }, [
+          el("span", { class: "summary-chip-value", text: String(count) }),
+          el("span", { class: "summary-chip-label", text: `Tracker · ${status || "blank"}` }),
+        ]));
       }
     }
-    appsCard.appendChild(el("ul", { class: "evidence-list" }, rows));
+    appsCard.appendChild(chips);
   }
   appsCard.appendChild(el("p", {
-    class: "small muted",
+    class: "summary-note",
     text: tracker
       ? `Excel tracker: ${tracker.total || 0} row(s) recorded.`
       : `Excel tracker: ${(data.applications && data.applications.tracker_status) || "Missing"}. Create an empty tracker from readiness or My Applications when ready.`,
   }));
-  mount.appendChild(appsCard);
+  mainColumn.appendChild(appsCard);
+
   const discoveryCard = el("section", { class: "card" });
   renderLastDiscoverySummary(discoveryCard, data.last_discovery || {}, { onGoToFindJobs: () => renderMain("find-jobs") });
-  mount.appendChild(discoveryCard);
-  const reviewCard = el("section", { class: "card" }, [el("h2", { text: "Items requiring your review" })]);
+  mainColumn.appendChild(discoveryCard);
+
+  const activityCard = el("section", { class: "card" }, [
+    el("div", { class: "card-heading" }, [
+      el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("clock", 18)),
+      el("div", {}, [
+        el("h2", { text: "Recent workflow activity" }),
+        el("p", { class: "card-subtitle", text: "Latest recorded transitions across your opportunities." }),
+      ]),
+    ]),
+  ]);
+  if (!data.recent_activity || !data.recent_activity.length) {
+    activityCard.appendChild(el("p", { class: "small muted", text: "No workflow activity yet." }));
+  } else {
+    activityCard.appendChild(renderActivityList(data.recent_activity));
+  }
+  mainColumn.appendChild(activityCard);
+
+  const reviewCard = el("section", { class: "card" }, [
+    el("div", { class: "card-heading" }, [
+      el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("check", 18)),
+      el("div", {}, [
+        el("h2", { text: "Items requiring your review" }),
+        el("p", { class: "card-subtitle", text: "Explicit actions still waiting on you." }),
+      ]),
+    ]),
+  ]);
   const items = data.review_items || [];
   if (!items.length) {
     reviewCard.appendChild(el("p", { class: "small muted", text: "Nothing requires review right now." }));
   } else {
     for (const item of items) {
-      const row = el("div", { class: "review-item" }, [el("span", { text: item.label || item.kind || "Review item" })]);
+      const row = el("div", { class: "review-item" }, [
+        el("span", { class: "review-item-icon", attrs: { "aria-hidden": "true" } }, icon(
+          item.kind === "resume_review" || item.kind === "resume_confirmation" ? "file" : item.kind === "record_submission" ? "send" : "message",
+          16
+        )),
+        el("span", { class: "review-item-label", text: item.label || item.kind || "Review item" }),
+      ]);
       if (item.page) {
         row.appendChild(button(item.workflow_key ? "Open opportunity" : "Open", "button button-secondary button-small", () => {
           if (item.workflow_key) {
@@ -1575,21 +2048,24 @@ async function renderDashboardPage(content) {
       reviewCard.appendChild(row);
     }
   }
-  mount.appendChild(reviewCard);
-  const followUpCard = el("section", { class: "card" }, [el("h2", { text: "Follow-ups due" })]);
+  sideColumn.appendChild(reviewCard);
+
+  const followUpCard = el("section", { class: "card" }, [
+    el("div", { class: "card-heading" }, [
+      el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("calendar", 18)),
+      el("div", {}, [
+        el("h2", { text: "Follow-ups due" }),
+        el("p", { class: "card-subtitle", text: "Applied tracker rows older than 7 days." }),
+      ]),
+    ]),
+  ]);
   if (!data.follow_ups || !data.follow_ups.length) {
-    followUpCard.appendChild(el("p", { class: "small muted", text: "No follow-ups are due based on tracker dates (Applied rows older than 7 days)." }));
+    followUpCard.appendChild(el("p", { class: "small muted", text: "No follow-ups are due based on tracker dates." }));
   } else {
     followUpCard.appendChild(el("ul", { class: "evidence-list" }, data.follow_ups.map((item) => el("li", { text: `${item.company || "Unknown"} — applied ${item.applied || "date unknown"}` }))));
   }
-  mount.appendChild(followUpCard);
-  const activityCard = el("section", { class: "card" }, [el("h2", { text: "Recent workflow activity" })]);
-  if (!data.recent_activity || !data.recent_activity.length) {
-    activityCard.appendChild(el("p", { class: "small muted", text: "No workflow activity yet." }));
-  } else {
-    activityCard.appendChild(renderActivityList(data.recent_activity));
-  }
-  mount.appendChild(activityCard);
+  sideColumn.appendChild(followUpCard);
+
   const readinessMount = el("div");
   const readinessOptions = {
     onTrackerInit: async () => {
@@ -1604,7 +2080,13 @@ async function renderDashboardPage(content) {
   };
   const readinessCard = el("section", { class: "card" }, [
     el("div", { class: "row-between" }, [
-      el("h2", { text: "Profile readiness" }),
+      el("div", { class: "card-heading" }, [
+        el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("shield", 18)),
+        el("div", {}, [
+          el("h2", { text: "Profile readiness" }),
+          el("p", { class: "card-subtitle", text: "Operations are evaluated independently." }),
+        ]),
+      ]),
       button("Refresh readiness", "button button-secondary button-small", async () => {
         try {
           const report = await api("GET", "/api/readiness");
@@ -1613,7 +2095,7 @@ async function renderDashboardPage(content) {
           clear(readinessMount);
           readinessMount.appendChild(inlineAlert(errorMessage(error), "error"));
         }
-      }),
+      }, { icon: "refresh" }),
     ]),
   ]);
   readinessCard.appendChild(readinessMount);
@@ -1623,7 +2105,11 @@ async function renderDashboardPage(content) {
 
 async function renderFindJobsPage(content) {
   clear(content);
-  content.appendChild(el("h1", { text: "Find Jobs" }));
+  content.appendChild(pageHeader(
+    "Find Jobs",
+    "Scan approved companies, review matched opportunities, and choose where to apply.",
+    [button("Refresh", "button button-secondary", () => renderFindJobsPage(content), { icon: "refresh" })],
+  ));
   const messageMount = el("div");
   const configMount = el("div");
   const listMount = el("div");
@@ -1644,20 +2130,24 @@ async function renderFindJobsPage(content) {
     if (!local.config) return;
     const config = local.config;
     const card = el("section", { class: "card" });
-    card.appendChild(el("h2", { text: "Discovery" }));
-    const companiesMount = el("div", { class: "sub-section" });
+    card.appendChild(el("div", { class: "card-heading" }, [
+      el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("search", 18)),
+      el("div", {}, [
+        el("h2", { text: "Discovery" }),
+        el("p", { class: "card-subtitle", text: "Scan approved company career boards using the existing scanner adapters and matching rules." }),
+      ]),
+    ]));
+    const layoutGrid = el("div", { class: "discovery-layout" });
+    const companiesMount = el("div", { class: "sub-section discovery-companies" });
     renderApprovedCompanies(companiesMount, config, async () => { await refreshAll(); });
-    card.appendChild(companiesMount);
-    const prefs = config.preferences || {};
-    const prefCard = el("div", { class: "sub-section" }, [
-      el("h3", { text: "Preferences and exclusions applied" }),
-      renderPreferenceSummary(prefs),
-    ]);
-    card.appendChild(prefCard);
+    layoutGrid.appendChild(companiesMount);
+    const controls = el("div", { class: "sub-section discovery-controls" });
+    controls.appendChild(el("h3", { text: "Preferences and exclusions applied" }));
+    controls.appendChild(renderPreferenceSummary(config.preferences || {}));
     const resultMount = el("div", { class: "discovery-result" });
     const adjacent = el("input", { type: "checkbox", checked: local.discoveryOptions.include_adjacent, attrs: { id: "discover-adjacent" } });
     adjacent.addEventListener("change", () => { local.discoveryOptions.include_adjacent = adjacent.checked; });
-    const maxDays = el("input", { type: "number", value: String(local.discoveryOptions.max_days), attrs: { min: "1", max: "30", "aria-label": "Maximum posting age in days" } });
+    const maxDays = el("input", { type: "number", value: String(local.discoveryOptions.max_days), attrs: { id: "discover-max-days", min: "1", max: "30", "aria-label": "Maximum posting age in days" } });
     maxDays.addEventListener("input", () => { const n = Number(maxDays.value); if (Number.isInteger(n) && n >= 1 && n <= 30) local.discoveryOptions.max_days = n; });
     const runButton = button("Run job discovery", "button", async () => {
       clear(resultMount);
@@ -1688,17 +2178,22 @@ async function renderFindJobsPage(content) {
         runButton.textContent = "Run job discovery";
       }
     });
-    card.appendChild(el("div", { class: "field" }, [
-      el("label", { class: "checkbox-item", attrs: { for: "discover-adjacent" } }, [adjacent, " Include adjacent-title roles for full-JD review (strict tester titles remain the default)"]),
+    controls.appendChild(el("div", { class: "discovery-options" }, [
+      el("div", { class: "field" }, [
+        el("span", { class: "field-label", text: "Title policy" }),
+        el("label", { class: "checkbox-item", attrs: { for: "discover-adjacent" } }, [adjacent, " Include adjacent-title roles for full-JD review (strict tester titles remain the default)"]),
+      ]),
+      el("div", { class: "field field-inline" }, [
+        el("label", { for: "discover-max-days", text: "Maximum posting age (days)" }),
+        maxDays,
+      ]),
     ]));
-    card.appendChild(el("div", { class: "field field-inline" }, [
-      el("label", { text: "Maximum posting age (days)" }),
-      maxDays,
-    ]));
-    card.appendChild(el("p", { class: "small muted", text: "Discovery scans only approved companies using the existing board adapters, applies configured exclusions, freshness and duplicate checks, requires a complete job description before a tier is assigned, and never invents postings." }));
-    card.appendChild(el("div", { class: "row" }, [runButton]));
-    card.appendChild(resultMount);
-    const lastCard = el("div", { class: "sub-section" });
+    controls.appendChild(el("p", { class: "small muted", text: "Discovery scans only approved companies using the existing board adapters, applies configured exclusions, freshness and duplicate checks, requires a complete job description before a tier is assigned, and never invents postings." }));
+    controls.appendChild(el("div", { class: "row" }, [runButton]));
+    controls.appendChild(resultMount);
+    layoutGrid.appendChild(controls);
+    card.appendChild(layoutGrid);
+    const lastCard = el("div", { class: "sub-section discovery-last-scan" });
     renderLastDiscoverySummary(lastCard, config.last_discovery || {});
     card.appendChild(lastCard);
     configMount.appendChild(card);
@@ -1721,13 +2216,23 @@ async function renderFindJobsPage(content) {
     }
     const report = local.report;
     const ranked = Array.isArray(report.ranked) ? report.ranked : [];
-    const card = el("section", { class: "card" });
-    card.appendChild(el("div", { class: "row-between" }, [
-      el("h2", { text: "Opportunities" }),
-      el("span", { class: "small muted", text: `${ranked.length} evaluated · ${(report.filtered || []).length} filtered during discovery` }),
-    ]));
+    const listCard = el("div", { class: "opportunities-section" });
+    const headerRow = el("div", { class: "section-header-row" }, [
+      el("div", {}, [
+        el("h2", { text: "Opportunities" }),
+        el("p", { class: "section-subtitle", text: `${ranked.length} evaluated · ${(report.filtered || []).length} filtered during discovery` }),
+      ]),
+    ]);
     const last = report.last_discovery || {};
-    card.appendChild(el("p", { class: "small muted", text: last.generated_at ? `Last scan ${formatTimestamp(last.generated_at)} · ${last.reviewed ?? ranked.length} reviewed` : "No discovery scan yet. Run discovery above once approved companies are configured." }));
+    headerRow.appendChild(el("span", { class: "last-scan-chip" }, [
+      icon("clock", 14),
+      el("span", { text: last.generated_at ? `Last scan ${formatTimestamp(last.generated_at)}` : "No discovery scan yet" }),
+    ]));
+    listCard.appendChild(headerRow);
+    if (!last.generated_at) {
+      listCard.appendChild(el("p", { class: "small muted", text: "Run discovery above once approved companies are configured. Opportunities with no job description stay Incomplete rather than being guessed." }));
+    }
+    const filterCard = el("div", { class: "filter-bar" });
     const companies = Array.from(new Set(ranked.map((item) => (item.company || "").trim()).filter(Boolean))).sort();
     const tierSelect = el("select", { attrs: { "aria-label": "Filter by tier" } }, [
       el("option", { value: "all", text: "All tiers" }),
@@ -1746,6 +2251,7 @@ async function renderFindJobsPage(content) {
     companySelect.addEventListener("change", () => { local.filters.company = companySelect.value; renderOpportunityCards(listMountCards); });
     const searchInput = el("input", { type: "search", value: local.filters.search, attrs: { placeholder: "Search job title or company…", "aria-label": "Search opportunities" } });
     searchInput.addEventListener("input", () => { local.filters.search = searchInput.value; renderOpportunityCards(listMountCards); });
+    const searchWrap = el("div", { class: "search-field" }, [icon("search", 16), searchInput]);
     const incompleteCheck = el("input", { type: "checkbox", checked: local.filters.includeIncomplete, attrs: { id: "show-incomplete" } });
     incompleteCheck.addEventListener("change", () => { local.filters.includeIncomplete = incompleteCheck.checked; renderOpportunityCards(listMountCards); });
     const sortSelect = el("select", { attrs: { "aria-label": "Sort opportunities" } }, [
@@ -1756,13 +2262,14 @@ async function renderFindJobsPage(content) {
     ]);
     sortSelect.value = local.filters.sort;
     sortSelect.addEventListener("change", () => { local.filters.sort = sortSelect.value; renderOpportunityCards(listMountCards); });
-    card.appendChild(el("div", { class: "filters" }, [
-      searchInput, tierSelect, companySelect, sortSelect,
+    filterCard.appendChild(el("div", { class: "filters" }, [
+      searchWrap, tierSelect, companySelect, sortSelect,
       el("label", { class: "checkbox-item", attrs: { for: "show-incomplete" } }, [incompleteCheck, " Show incomplete"]),
     ]));
-    const listMountCards = el("div");
-    card.appendChild(listMountCards);
-    listMount.appendChild(card);
+    listCard.appendChild(filterCard);
+    const listMountCards = el("div", { class: "opportunity-list" });
+    listCard.appendChild(listMountCards);
+    listMount.appendChild(listCard);
     renderOpportunityCards(listMountCards);
     function renderOpportunityCards(target) {
       clear(target);
@@ -1784,9 +2291,13 @@ async function renderFindJobsPage(content) {
         visible.sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
       }
       if (!visible.length) {
-        target.appendChild(el("div", { class: "placeholder-box" }, [
-          el("p", { text: ranked.length ? "No opportunities match these filters." : "No discovered opportunities yet. Add approved companies and run discovery above. Opportunities with no job description are kept as Incomplete rather than guessed." }),
-        ]));
+        target.appendChild(emptyState(
+          "briefcase",
+          ranked.length ? "No opportunities match these filters" : "No discovered opportunities yet",
+          ranked.length
+            ? "Try clearing the search or selecting a different tier or company."
+            : "Add approved companies and run discovery above. Opportunities with no job description are kept as Incomplete rather than guessed.",
+        ));
       } else {
         visible.forEach((item) => target.appendChild(renderOpportunityCard(item)));
       }
@@ -1828,10 +2339,11 @@ async function renderFindJobsPage(content) {
 
 async function renderApplicationsPage(content) {
   clear(content);
-  content.appendChild(el("div", { class: "row-between" }, [
-    el("h1", { text: "My Applications" }),
-    button("Refresh", "button button-secondary", () => renderApplicationsPage(content)),
-  ]));
+  content.appendChild(pageHeader(
+    "My Applications",
+    "Track every active application across workflow state and the Excel tracker.",
+    [button("Refresh", "button button-secondary", () => renderApplicationsPage(content), { icon: "refresh" })],
+  ));
   const mount = el("div");
   content.appendChild(mount);
   showLoadingMessage(mount, "Loading applications…");
@@ -1851,15 +2363,21 @@ async function renderApplicationsPage(content) {
     : ["Applied", "Interview", "Offer", "Rejected", "Failed", "Skipped", "Manual Application Submission Needed"];
   const trackerStatus = (data.tracker && data.tracker.status) || "Missing";
   const trackerExists = Boolean(data.tracker && data.tracker.exists);
-  const trackerCard = el("section", { class: "card card-tight" });
+  const trackerCard = el("section", { class: "card card-tight tracker-status-card" });
   trackerCard.appendChild(el("div", { class: "row-between" }, [
-    el("h2", { text: "Excel tracker" }),
+    el("div", { class: "card-heading card-heading-sm" }, [
+      el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("grid", 16)),
+      el("div", {}, [
+        el("h2", { text: "Excel tracker" }),
+        el("p", { class: "card-subtitle", text: trackerExists ? "Local workbook in the fixed 12-column schema." : "Create an empty tracker to record manual applications." }),
+      ]),
+    ]),
     statusBadge(trackerStatus === "Ready" ? "Ready" : trackerStatus),
   ]));
   if (trackerExists && data.tracker.summary) {
     const summary = data.tracker.summary;
     const counts = Object.entries(summary.by_status || {}).map(([key, value]) => `${key || "blank"}: ${value}`).join(" · ");
-    trackerCard.appendChild(el("p", { class: "small", text: `${summary.total || 0} tracker row(s) recorded${counts ? " — " + counts : ""}.` }));
+    trackerCard.appendChild(el("p", { class: "small tracker-summary-line", text: `${summary.total || 0} tracker row(s) recorded${counts ? " — " + counts : ""}.` }));
   } else {
     trackerCard.appendChild(el("p", { class: "small muted", text: (data.tracker && data.tracker.message) || "The tracker workbook is missing or unavailable. No tracker data is shown." }));
     trackerCard.appendChild(el("div", { class: "row" }, [
@@ -1876,11 +2394,12 @@ async function renderApplicationsPage(content) {
   }
   mount.appendChild(trackerCard);
   if (!records.length) {
-    mount.appendChild(el("div", { class: "placeholder-box" }, [
-      el("h2", { text: "No applications recorded yet" }),
-      el("p", { text: "Applications appear here from saved workflow state and the Excel tracker after you prepare an application and record your manual submission. Nothing is fabricated." }),
-      el("div", { class: "row" }, [button("Go to Find Jobs", "button", () => { state.opportunityKey = null; renderMain("find-jobs"); })]),
-    ]));
+    mount.appendChild(emptyState(
+      "clipboard",
+      "No applications recorded yet",
+      "Applications appear here from saved workflow state and the Excel tracker after you prepare an application and record your manual submission. Nothing is fabricated.",
+      [button("Go to Find Jobs", "button", () => { state.opportunityKey = null; renderMain("find-jobs"); }, { icon: "briefcase" })],
+    ));
     return;
   }
   const local = { search: "", company: "all", tier: "all", status: "all", sort: "updated" };
@@ -1891,6 +2410,7 @@ async function renderApplicationsPage(content) {
     if (item.tracker && item.tracker.status) statusValues.set(`tracker:${item.tracker.status}`, `Tracker: ${item.tracker.status}`);
   }
   const searchInput = el("input", { type: "search", value: local.search, attrs: { placeholder: "Search title or company…", "aria-label": "Search applications" } });
+  const searchWrap = el("div", { class: "search-field" }, [icon("search", 16), searchInput]);
   const companySelect = el("select", { attrs: { "aria-label": "Filter applications by company" } }, [
     el("option", { value: "all", text: "All companies" }),
     ...companies.map((name) => el("option", { value: name, text: name })),
@@ -1933,9 +2453,17 @@ async function renderApplicationsPage(content) {
   function renderList() {
     clear(listMount);
     const visible = visibleRecords();
-    listMount.appendChild(el("p", { class: "small muted", text: `${visible.length} of ${records.length} application record(s) shown.` }));
+    listMount.appendChild(el("div", { class: "app-table-head", attrs: { "aria-hidden": "true" } }, [
+      el("span", { text: "Role" }),
+      el("span", { text: "Match" }),
+      el("span", { text: "Stage" }),
+      el("span", { text: "Details" }),
+      el("span", { text: "Updated" }),
+      el("span", { text: "Actions" }),
+    ]));
+    listMount.appendChild(el("p", { class: "list-count", text: `${visible.length} of ${records.length} application record(s) shown.` }));
     if (!visible.length) {
-      listMount.appendChild(el("div", { class: "placeholder-box" }, [el("p", { text: "No applications match these filters." })]));
+      listMount.appendChild(emptyState("clipboard", "No applications match these filters", "Try clearing the search or choosing another filter."));
       return;
     }
     for (const record of visible) listMount.appendChild(renderApplicationRecord(record, statuses, () => renderApplicationsPage(content)));
@@ -1945,17 +2473,20 @@ async function renderApplicationsPage(content) {
   tierSelect.addEventListener("change", () => { local.tier = tierSelect.value; renderList(); });
   statusSelect.addEventListener("change", () => { local.status = statusSelect.value; renderList(); });
   sortSelect.addEventListener("change", () => { local.sort = sortSelect.value; renderList(); });
-  mount.appendChild(el("div", { class: "filters" }, [searchInput, companySelect, tierSelect, statusSelect, sortSelect]));
-  mount.appendChild(listMount);
+  mount.appendChild(el("div", { class: "filter-bar" }, [
+    el("div", { class: "filters" }, [searchWrap, companySelect, tierSelect, statusSelect, sortSelect]),
+  ]));
+  mount.appendChild(el("div", { class: "applications-table" }, [listMount]));
   renderList();
 }
 
 async function renderMyResumePage(content) {
   clear(content);
-  content.appendChild(el("div", { class: "row-between" }, [
-    el("h1", { text: "My Resume" }),
-    button("Refresh", "button button-secondary", () => renderMyResumePage(content)),
-  ]));
+  content.appendChild(pageHeader(
+    "My Resume",
+    "Your preserved master resume and the tailored versions generated for specific opportunities.",
+    [button("Refresh", "button button-secondary", () => renderMyResumePage(content), { icon: "refresh" })],
+  ));
   const mount = el("div");
   content.appendChild(mount);
   showLoadingMessage(mount, "Loading resume information…");
@@ -1971,74 +2502,95 @@ async function renderMyResumePage(content) {
   clear(mount);
   const master = data.master || {};
   const review = data.review || {};
-  const masterCard = el("section", { class: "card" }, [
-    el("div", { class: "row-between" }, [
-      el("h2", { text: "Master resume" }),
-      el("span", { class: "pill pill-primary", text: "Master — never overwritten" }),
-    ]),
-    el("p", { class: "small muted", text: "Your original master resume is preserved byte-for-byte. Tailored resumes are generated separately and never replace it." }),
-  ]);
+  const masterCard = el("section", { class: "card master-resume-card" });
   masterCard.appendChild(el("div", { class: "row-between" }, [
-    el("p", { text: (master.files || []).length ? "Preserved file(s): " + master.files.join(", ") : "No master resume file is present." }),
-    statusBadge(master.status || "Unknown"),
+    el("div", { class: "card-heading" }, [
+      el("span", { class: "card-heading-icon card-heading-icon-lg", attrs: { "aria-hidden": "true" } }, icon("file", 20)),
+      el("div", {}, [
+        el("h2", { text: "Master resume" }),
+        el("p", { class: "card-subtitle", text: "Your original master resume is preserved byte-for-byte. Tailored resumes are generated separately and never replace it." }),
+      ]),
+    ]),
+    el("span", { class: "pill pill-primary", text: "Master — never overwritten" }),
   ]));
-  masterCard.appendChild(el("h3", { text: "Profile extraction review" }));
-  if (!review.present) {
-    masterCard.appendChild(el("p", { class: "small muted", text: "No resume review artifact is present." }));
+  const filesGrid = el("div", { class: "master-file-row" });
+  const files = master.files || [];
+  if (files.length) {
+    files.forEach((name) => filesGrid.appendChild(el("span", { class: "file-chip" }, [icon("file", 15), el("span", { text: name })])));
   } else {
-    masterCard.appendChild(el("p", { text: review.confirmed ? `Confirmed${review.confirmed_at ? " on " + formatTimestamp(review.confirmed_at) : ""}. Extracted details were reviewed before saving to your profile.` : "A resume extraction is waiting for your explicit confirmation; it is not used for matching until confirmed." }));
-    masterCard.appendChild(el("div", { class: "row" }, [
+    filesGrid.appendChild(el("span", { class: "small muted", text: "No master resume file is present." }));
+  }
+  filesGrid.appendChild(statusBadge(master.status || "Unknown"));
+  masterCard.appendChild(filesGrid);
+  const reviewPanel = el("div", { class: "resume-review-panel" }, [
+    el("h3", { text: "Profile extraction review" }),
+  ]);
+  if (!review.present) {
+    reviewPanel.appendChild(el("p", { class: "small muted", text: "No resume review artifact is present." }));
+  } else {
+    reviewPanel.appendChild(el("p", { class: "small", text: review.confirmed ? `Confirmed${review.confirmed_at ? " on " + formatTimestamp(review.confirmed_at) : ""}. Extracted details were reviewed before saving to your profile.` : "A resume extraction is waiting for your explicit confirmation; it is not used for matching until confirmed." }));
+    reviewPanel.appendChild(el("div", { class: "row" }, [
       statusBadge(review.confirmed ? "Ready" : "Needs review"),
       review.source_filename ? el("span", { class: "small muted", text: `Source: ${review.source_filename}` }) : null,
     ]));
     if (!review.confirmed) {
-      masterCard.appendChild(button("Continue review in onboarding", "button button-secondary", () => {
+      reviewPanel.appendChild(button("Continue review in onboarding", "button button-secondary", () => {
         state.onboardingStep = "review";
         renderOnboarding();
       }));
     }
   }
+  masterCard.appendChild(reviewPanel);
   masterCard.appendChild(el("div", { class: "row" }, [
-    button("Profile Settings", "button button-secondary", () => renderMain("profile")),
-    button("Profile readiness", "button button-secondary", () => renderMain("dashboard")),
+    button("Profile Settings", "button button-secondary", () => renderMain("profile"), { icon: "user" }),
+    button("Profile readiness", "button button-secondary", () => renderMain("dashboard"), { icon: "shield" }),
   ]));
   mount.appendChild(masterCard);
 
-  const generatedCard = el("section", { class: "card" }, [el("h2", { text: "Tailored resumes" })]);
-  generatedCard.appendChild(el("p", { class: "small muted", text: "Generated documents are stored in your profile's generated-resume folders. Approval is an explicit per-application action and never happens automatically." }));
+  const generatedCard = el("section", { class: "card" });
+  generatedCard.appendChild(el("div", { class: "card-heading" }, [
+    el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("clipboard", 18)),
+    el("div", {}, [
+      el("h2", { text: "Tailored resumes" }),
+      el("p", { class: "card-subtitle", text: "Stored in your profile's generated-resume folders. Approval is an explicit per-application action and never happens automatically." }),
+    ]),
+  ]));
   const generated = data.generated || [];
   if (!generated.length) {
-    generatedCard.appendChild(el("div", { class: "placeholder-box" }, [
-      el("p", { text: "No tailored resumes have been generated yet. Open an opportunity in Find Jobs to create a tailoring brief and generate documents." }),
-      el("div", { class: "row" }, [button("Go to Find Jobs", "button", () => { state.opportunityKey = null; renderMain("find-jobs"); })]),
-    ]));
+    generatedCard.appendChild(emptyState(
+      "file",
+      "No tailored resumes yet",
+      "Open an opportunity in Find Jobs to create a tailoring brief and generate documents.",
+      [button("Go to Find Jobs", "button", () => { state.opportunityKey = null; renderMain("find-jobs"); }, { icon: "briefcase" })],
+    ));
   }
   for (const job of generated) {
-    const card = el("article", { class: "answer-card" });
+    const card = el("article", { class: "tailored-job-card" });
     const resumeInfo = job.resume || {};
-    card.appendChild(el("div", { class: "row-between" }, [
+    card.appendChild(el("div", { class: "row-between tailored-job-head" }, [
       el("div", {}, [
         el("h3", { text: `${job.title || "Role"} — ${job.company || "Company"}` }),
         el("p", { class: "small muted", text: `Application stage: ${job.workflow_state || "Unknown"}` }),
       ]),
       statusBadge(resumeInfo.reviewed ? "approved" : "needs_review"),
     ]));
-    card.appendChild(el("p", { class: "small", text: resumeInfo.reviewed ? `Approved for this application${resumeInfo.reviewed_at ? " on " + formatTimestamp(resumeInfo.reviewed_at) : ""}.` : resumeInfo.prepared ? "Generated — waiting for your explicit review and approval." : resumeInfo.rejected_at ? "Generated version was rejected; edit the tailoring configuration and regenerate." : "No generated resume is recorded for this opportunity." }));
-    if (resumeInfo.prepared_at) card.appendChild(el("p", { class: "small", text: `Generated ${formatTimestamp(resumeInfo.prepared_at)}.` }));
-    if (resumeInfo.rejected_at) card.appendChild(el("p", { class: "small", text: `Last rejected/returned to editing: ${formatTimestamp(resumeInfo.rejected_at)}` }));
+    card.appendChild(el("p", { class: "small tailored-status", text: resumeInfo.reviewed ? `Approved for this application${resumeInfo.reviewed_at ? " on " + formatTimestamp(resumeInfo.reviewed_at) : ""}.` : resumeInfo.prepared ? "Generated — waiting for your explicit review and approval." : resumeInfo.rejected_at ? "Generated version was rejected; edit the tailoring configuration and regenerate." : "No generated resume is recorded for this opportunity." }));
+    if (resumeInfo.prepared_at) card.appendChild(el("p", { class: "small muted", text: `Generated ${formatTimestamp(resumeInfo.prepared_at)}.` }));
+    if (resumeInfo.rejected_at) card.appendChild(el("p", { class: "small muted", text: `Last rejected/returned to editing: ${formatTimestamp(resumeInfo.rejected_at)}` }));
     if (resumeInfo.last_error) card.appendChild(inlineAlert(resumeInfo.last_error, "error"));
     const docs = job.documents || [];
     if (!docs.length) {
       card.appendChild(el("p", { class: "small muted", text: "No generated PDF files are available on disk." }));
     } else {
-      card.appendChild(el("ul", { class: "doc-list" }, docs.map((doc) => el("li", { class: "doc-row" }, [
-        el("span", {}, [
+      card.appendChild(el("ul", { class: "doc-list" }, docs.map((doc) => el("li", { class: "doc-row doc-card" }, [
+        el("span", { class: "doc-icon", attrs: { "aria-hidden": "true" } }, icon(doc.kind === "Cover letter" ? "message" : "file", 18)),
+        el("span", { class: "doc-copy" }, [
           el("strong", { text: doc.name }),
-          ` (${doc.kind}${doc.size_bytes ? ", " + Math.max(1, Math.round(doc.size_bytes / 1024)) + " KB" : ""}${doc.updated_at ? ", " + formatTimestamp(doc.updated_at) : ""})`,
+          el("span", { class: "small muted", text: `${doc.kind}${doc.size_bytes ? " · " + Math.max(1, Math.round(doc.size_bytes / 1024)) + " KB" : ""}${doc.updated_at ? " · " + formatTimestamp(doc.updated_at) : ""}` }),
         ]),
-        el("span", { class: "row" }, [
-          linkButton("Preview", doc.preview_url, { newTab: true }),
-          linkButton("Download", doc.download_url, { download: doc.name }),
+        el("span", { class: "row doc-actions" }, [
+          linkButton("Preview", doc.preview_url, { newTab: true, icon: "eye" }),
+          linkButton("Download", doc.download_url, { download: doc.name, icon: "download" }),
         ]),
       ]))));
     }
@@ -2046,8 +2598,8 @@ async function renderMyResumePage(content) {
       button("Open opportunity workspace", "button button-secondary button-small", () => {
         state.opportunityKey = job.workflow_key;
         renderMain("find-jobs");
-      }),
-      job.documents && job.documents[0] ? linkButton("Preview resume", job.documents[0].preview_url, { newTab: true }) : null,
+      }, { icon: "arrow-right" }),
+      job.documents && job.documents[0] ? linkButton("Preview resume", job.documents[0].preview_url, { newTab: true, icon: "eye" }) : null,
     ]));
     generatedCard.appendChild(card);
   }
@@ -2056,25 +2608,45 @@ async function renderMyResumePage(content) {
 
 /* ---------------------------------------------------------------- dashboard/find-jobs helpers */
 
-function statCard(label, value, className) {
+function statCard(label, value, className, iconName) {
   return el("article", { class: `stat-card ${className || ""}` }, [
+    el("div", { class: "stat-card-head" }, [
+      el("span", { class: "stat-label", text: label }),
+      el("span", { class: "stat-icon", attrs: { "aria-hidden": "true" } }, icon(iconName || "grid", 16)),
+    ]),
     el("div", { class: "stat-value", text: value }),
-    el("div", { class: "stat-label", text: label }),
   ]);
 }
 
 function renderLastDiscoverySummary(container, last, options = {}) {
   clear(container);
-  const header = el("div", { class: "row-between" }, [el("h2", { text: "Last discovery scan" })]);
-  if (options.onGoToFindJobs) header.appendChild(button("Go to Find Jobs", "button button-secondary button-small", () => { state.opportunityKey = null; options.onGoToFindJobs(); }));
+  const header = el("div", { class: "row-between" }, [
+    el("div", { class: "card-heading" }, [
+      el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("clock", 18)),
+      el("div", {}, [
+        el("h2", { text: "Last discovery scan" }),
+        el("p", { class: "card-subtitle", text: "Latest scanner run and filters applied." }),
+      ]),
+    ]),
+  ]);
+  if (options.onGoToFindJobs) {
+    header.appendChild(button("Go to Find Jobs", "button button-secondary button-small", () => {
+      state.opportunityKey = null;
+      options.onGoToFindJobs();
+    }, { icon: "briefcase" }));
+  }
   container.appendChild(header);
   if (!last || !last.generated_at) {
-    container.appendChild(el("p", { class: "small muted", text: "No discovery scan has been recorded yet." }));
+    container.appendChild(el("p", { class: "small muted", text: "No discovery scan has been recorded yet. Run discovery in Find Jobs to populate opportunities." }));
     return;
   }
   const filters = last.filters || {};
-  container.appendChild(el("p", { text: `Last scan: ${formatTimestamp(last.generated_at)} — reviewed ${last.reviewed ?? 0}, filtered ${last.filtered ?? 0}, omitted ${last.omitted ?? 0}.` }));
-  container.appendChild(el("p", { class: "small muted", text: `Options: ${filters.include_adjacent ? "adjacent titles included" : "strict tester titles only"}, max age ${filters.max_days ?? "?"} days.` }));
+  container.appendChild(el("p", { class: "small muted scan-meta", text: `Scanned ${formatTimestamp(last.generated_at)} · ${filters.include_adjacent ? "adjacent titles included" : "strict tester titles only"} · max age ${filters.max_days ?? "?"} days` }));
+  container.appendChild(el("div", { class: "summary-chips" }, [
+    el("div", { class: "summary-chip" }, [el("span", { class: "summary-chip-value", text: String(last.reviewed ?? 0) }), el("span", { class: "summary-chip-label", text: "Reviewed" })]),
+    el("div", { class: "summary-chip" }, [el("span", { class: "summary-chip-value", text: String(last.filtered ?? 0) }), el("span", { class: "summary-chip-label", text: "Filtered" })]),
+    el("div", { class: "summary-chip" }, [el("span", { class: "summary-chip-value", text: String(last.omitted ?? 0) }), el("span", { class: "summary-chip-label", text: "Omitted" })]),
+  ]));
   const scan = last.scan_report;
   if (scan) {
     container.appendChild(el("p", { class: "small", text: `Company scan: ${scan.scanned_count ?? 0} scanned, ${scan.unscanned_count ?? 0} unscanned, ${scan.failed_count ?? 0} failed, ${scan.posting_count ?? 0} posting(s) fetched.` }));
@@ -2089,16 +2661,23 @@ function renderLastDiscoverySummary(container, last, options = {}) {
   }
   if (Array.isArray(last.warnings) && last.warnings.length) {
     container.appendChild(el("div", { class: "alert alert-warning" }, [
-      el("strong", { text: "Scan warnings" }),
-      el("ul", { class: "evidence-list" }, last.warnings.map((warning) => el("li", { text: String(warning) }))),
+      el("span", { class: "alert-icon", attrs: { "aria-hidden": "true" } }, icon("alert", 16)),
+      el("div", {}, [
+        el("strong", { text: "Scan warnings" }),
+        el("ul", { class: "evidence-list" }, last.warnings.map((warning) => el("li", { text: String(warning) }))),
+      ]),
     ]));
   }
 }
 
 function renderActivityList(items) {
-  return el("ul", { class: "history-list" }, items.map((item) => el("li", {
-    text: `${formatTimestamp(item.at)} — ${item.title || "Role"} @ ${item.company || "Company"}: ${item.stage || ""}${item.note ? " (" + item.note + ")" : ""}`,
-  })));
+  return el("ol", { class: "timeline" }, items.map((item) => el("li", { class: "timeline-item" }, [
+    el("span", { class: "timeline-dot", attrs: { "aria-hidden": "true" } }),
+    el("div", { class: "timeline-body" }, [
+      el("p", { class: "timeline-title", text: `${item.title || "Role"} · ${item.company || "Company"}` }),
+      el("p", { class: "timeline-meta", text: `${item.stage || ""}${item.note ? " — " + item.note : ""} · ${formatTimestamp(item.at)}` }),
+    ]),
+  ])));
 }
 
 function renderDiscoveryResult(result) {
@@ -2124,23 +2703,30 @@ function renderDiscoveryResult(result) {
 function renderApprovedCompanies(container, config, onChange) {
   clear(container);
   const companies = config.approved_companies || [];
-  container.appendChild(el("h3", { text: "Approved companies" }));
-  container.appendChild(el("p", {
-    class: "small muted",
-    text: companies.length
-      ? "Only these approved companies are scanned. Companies without an automated scanner adapter are reported as unsearched rather than silently skipped."
-      : "No approved companies yet. Add companies you are authorized to target; only approved companies are scanned.",
-  }));
+  container.appendChild(el("div", { class: "card-heading card-heading-sm" }, [
+    el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("building", 16)),
+    el("div", {}, [
+      el("h3", { text: "Approved companies" }),
+      el("p", { class: "card-subtitle", text: companies.length ? "Only approved companies are scanned; adapters are used where available." : "Add companies you are authorized to target." }),
+    ]),
+  ]));
   const list = el("div", { class: "company-list" });
   for (const item of companies) {
     const row = el("div", { class: "company-item" }, [
-      el("div", {}, [
+      el("span", { class: "company-avatar", attrs: { "aria-hidden": "true" }, text: String(item.company || "?").trim().slice(0, 1).toUpperCase() }),
+      el("div", { class: "company-copy" }, [
         el("strong", { text: item.company }),
-        el("div", { class: "small muted", text: item.supported ? `Scanner adapter: ${item.adapter}` : "No automated scanner adapter — search the official careers portal manually" }),
+        el("span", { class: item.supported ? "company-adapter" : "company-adapter company-adapter-manual", text: item.supported ? `Scanner ready · ${item.adapter}` : "Manual portal search only" }),
       ]),
     ]);
-    row.appendChild(button("Remove", "button button-secondary button-small", async () => {
-      if (!window.confirm(`Remove ${item.company} from the approved company list?`)) return;
+    row.appendChild(button("Remove", "button button-quiet button-small", async () => {
+      const confirmed = await confirmAction({
+        title: "Remove approved company",
+        message: `Remove ${item.company} from the approved company list?`,
+        confirmLabel: "Remove company",
+        tone: "danger",
+      });
+      if (!confirmed) return;
       try {
         await api("DELETE", "/api/companies", { name: item.company });
         showToast("Company removed from approved list.", "success");
@@ -2148,12 +2734,14 @@ function renderApprovedCompanies(container, config, onChange) {
       } catch (error) {
         showToast(errorMessage(error), "error");
       }
-    }));
+    }, { icon: "trash", iconSize: 14 }));
     list.appendChild(row);
   }
-  if (!companies.length) list.appendChild(el("p", { class: "small muted", text: "No approved companies configured." }));
+  if (!companies.length) {
+    list.appendChild(el("p", { class: "small muted", text: "No approved companies configured." }));
+  }
   container.appendChild(list);
-  const input = el("input", { type: "text", attrs: { placeholder: "Company name", "aria-label": "New approved company name" } });
+  const input = el("input", { type: "text", attrs: { placeholder: "Add a company name", "aria-label": "New approved company name" } });
   const addButton = button("Add approved company", "button button-secondary button-small", async () => {
     const name = input.value.trim();
     if (!name) { showToast("Enter a company name first.", "error"); return; }
@@ -2169,7 +2757,7 @@ function renderApprovedCompanies(container, config, onChange) {
       addButton.disabled = false;
     }
   });
-  container.appendChild(el("div", { class: "row" }, [input, addButton]));
+  container.appendChild(el("div", { class: "company-add-row" }, [input, addButton]));
 }
 
 function renderPreferenceSummary(prefs) {
@@ -2177,9 +2765,9 @@ function renderPreferenceSummary(prefs) {
   const add = (label, value) => {
     if (!value) return;
     if (Array.isArray(value)) {
-      if (value.length) rows.push(el("li", { text: `${label}: ${value.join(", ")}` }));
+      if (value.length) rows.push([label, value.join(", ")]);
     } else {
-      rows.push(el("li", { text: `${label}: ${value}` }));
+      rows.push([label, String(value)]);
     }
   };
   add("Target titles", prefs.target_titles);
@@ -2191,14 +2779,21 @@ function renderPreferenceSummary(prefs) {
   if (!rows.length) {
     return el("p", { class: "small muted", text: "No job preferences configured yet. Preferences are optional; edit them in Job Preferences. Discovery still applies approved companies, freshness rules, duplicates, and the strict title policy." });
   }
-  return el("ul", { class: "evidence-list" }, rows);
+  const list = el("dl", { class: "preference-list" });
+  rows.forEach(([label, value]) => {
+    list.appendChild(el("div", { class: "preference-item" }, [
+      el("dt", { text: label }),
+      el("dd", { text: value }),
+    ]));
+  });
+  return list;
 }
 
 function renderOmittedAndFiltered(target, report) {
   const omitted = report.omitted || [];
   const filtered = report.filtered || [];
   if (omitted.length) {
-    const details = el("details", { class: "details-block" }, [
+    const details = el("details", { class: "details-block disclosure-card" }, [
       el("summary", { text: `Omitted by active backend filters (${omitted.length})` }),
     ]);
     details.appendChild(el("ul", { class: "evidence-list" }, omitted.map((item) => el("li", {
@@ -2207,7 +2802,7 @@ function renderOmittedAndFiltered(target, report) {
     target.appendChild(details);
   }
   if (filtered.length) {
-    const details = el("details", { class: "details-block" }, [
+    const details = el("details", { class: "details-block disclosure-card" }, [
       el("summary", { text: `Filtered during discovery (${filtered.length})` }),
     ]);
     details.appendChild(el("ul", { class: "evidence-list" }, filtered.map((item) => {
@@ -2220,49 +2815,62 @@ function renderOmittedAndFiltered(target, report) {
 
 function renderOpportunityCard(item) {
   const key = item.workflow_key;
-  const card = el("article", { class: "opportunity-card" });
-  card.appendChild(el("div", { class: "row-between" }, [
-    el("div", {}, [
-      el("h3", { text: item.title || "Untitled role" }),
-      el("p", { class: "opp-company", text: `${item.company || "Unknown company"}${item.location ? " · " + item.location : ""}${item.work_mode && item.work_mode !== "unknown" ? " · " + item.work_mode : ""}` }),
+  const tierKey = item.tier || "Incomplete";
+  const card = el("article", { class: `opportunity-card opp-tier-${String(tierKey).toLowerCase()}` });
+  const score = item.match_score;
+  const scoreWidth = typeof score === "number" ? Math.max(4, Math.min(100, score)) : 0;
+  card.appendChild(el("div", { class: "opp-header" }, [
+    el("div", { class: "opp-title-block" }, [
+      el("div", { class: "opp-title-line" }, [
+        el("h3", { text: item.title || "Untitled role" }),
+        tierBadge(item.tier, null),
+      ]),
+      el("p", { class: "opp-company" }, [
+        icon("building", 14),
+        el("span", { text: `${item.company || "Unknown company"}${item.location ? " · " + item.location : ""}${item.work_mode && item.work_mode !== "unknown" ? " · " + item.work_mode : ""}` }),
+      ]),
     ]),
-    el("div", { class: "row" }, [
-      tierBadge(item.tier, null),
-      item.match_score !== null && item.match_score !== undefined ? el("span", { class: "pill pill-primary", text: `Score ${item.match_score}` }) : null,
+    el("div", { class: "opp-score-block" }, [
+      el("div", { class: "opp-score-value", text: score !== null && score !== undefined ? String(score) : "—" }),
+      el("div", { class: "opp-score-label", text: "Match score" }),
+      el("progress", { class: `score-progress score-progress-${String(tierKey).toLowerCase()}`, attrs: { max: "100", value: String(scoreWidth), "aria-label": "Match score" } }),
     ]),
   ]));
-  card.appendChild(el("div", { class: "meta-row" }, [
-    item.posted ? el("span", { text: `Posted ${item.posted}` }) : el("span", { text: "Posting date unknown" }),
-    el("span", { text: `JD: ${item.analysis_completeness || "missing"}` }),
+  card.appendChild(el("div", { class: "opp-meta-line" }, [
+    el("span", { class: "meta-item" }, [icon("calendar", 14), el("span", { text: item.posted ? `Posted ${item.posted}` : "Posting date unknown" })]),
+    el("span", { class: "meta-item" }, [icon("file", 14), el("span", { text: `JD: ${item.analysis_completeness || "missing"}` })]),
     statusBadge(item.status || "Unknown"),
     el("span", { class: "pill pill-neutral", text: item.workflow_state || "Discovered" }),
   ]));
-  if (item.ranking_reason) card.appendChild(el("p", { class: "small muted", text: item.ranking_reason }));
+  if (item.ranking_reason) card.appendChild(el("p", { class: "small muted opp-ranking-note", text: item.ranking_reason }));
   if (item.hard_constraint) card.appendChild(inlineAlert("A hard constraint or explicit exclusion applies to this role.", "warning"));
-  card.appendChild(el("div", { class: "evidence-grid" }, [
-    el("div", { class: "evidence-block" }, [el("h4", { text: "Strong matching evidence" }), listBlock((item.strong_matching_qualifications || []).slice(0, 4))]),
+  card.appendChild(el("div", { class: "evidence-grid opp-evidence-grid" }, [
+    el("div", { class: "evidence-block evidence-positive" }, [el("h4", { text: "Strong matching evidence" }), listBlock((item.strong_matching_qualifications || []).slice(0, 4))]),
     el("div", { class: "evidence-block" }, [el("h4", { text: "Transferable evidence" }), listBlock((item.transferable_experience || []).slice(0, 3))]),
-    el("div", { class: "evidence-block" }, [el("h4", { text: "Mandatory gaps" }), listBlock((item.mandatory_requirement_gaps || []).slice(0, 4))]),
+    el("div", { class: "evidence-block evidence-warning" }, [el("h4", { text: "Mandatory gaps" }), listBlock((item.mandatory_requirement_gaps || []).slice(0, 4))]),
     el("div", { class: "evidence-block" }, [el("h4", { text: "Needs confirmation" }), listBlock((item.items_requiring_confirmation || []).slice(0, 3))]),
   ]));
   if (item.analysis_completeness === "missing") {
-    card.appendChild(el("p", { class: "small", text: "No job description was retrieved for this posting. Attach or paste the complete JD to evaluate it; it stays Incomplete rather than being treated as Tier C." }));
+    card.appendChild(el("p", { class: "small opp-incomplete-note", text: "No job description was retrieved for this posting. Attach or paste the complete JD to evaluate it; it stays Incomplete rather than being treated as Tier C." }));
   }
-  const actions = el("div", { class: "row" }, [
+  const actions = el("div", { class: "opp-actions" }, [
     button("Open opportunity", "button", () => {
       state.opportunityKey = key;
       renderMain("find-jobs");
-    }),
+    }, { icon: "arrow-right" }),
   ]);
-  if (item.url) actions.appendChild(linkButton("Original posting", item.url, { newTab: true }));
+  if (item.url) actions.appendChild(linkButton("Original posting", item.url, { newTab: true, icon: "external" }));
   card.appendChild(actions);
   return card;
 }
 
 function renderTrackerUpdateForm(record, statuses, onDone) {
   const row = record.tracker;
-  const wrapper = el("div", { class: "sub-section tracker-edit" });
-  wrapper.appendChild(el("h4", { text: "Update Excel tracker" }));
+  const wrapper = el("div", { class: "tracker-edit" });
+  wrapper.appendChild(el("div", { class: "tracker-edit-header" }, [
+    el("h4", { text: "Update Excel tracker" }),
+    el("span", { class: "small muted", text: "Existing row is matched by job ID, URL, or title." }),
+  ]));
   const statusSelect = el("select", { attrs: { "aria-label": "Tracker status" } }, statuses.map((status) => el("option", { value: status, text: status })));
   if (row.status && statuses.includes(row.status)) statusSelect.value = row.status;
   const noteInput = el("input", { type: "text", attrs: { placeholder: "Add a tracker note (optional)", "aria-label": "Tracker note" } });
@@ -2283,59 +2891,72 @@ function renderTrackerUpdateForm(record, statuses, onDone) {
       showToast(errorMessage(error), "error");
       save.disabled = false;
     }
-  });
-  wrapper.appendChild(el("div", { class: "row" }, [
-    el("label", { class: "small", text: "Status" }),
-    statusSelect,
-    noteInput,
+  }, { icon: "check", iconSize: 14 });
+  wrapper.appendChild(el("div", { class: "tracker-edit-controls" }, [
+    el("div", { class: "field field-compact" }, [el("label", { text: "Status" }), statusSelect]),
+    el("div", { class: "field field-compact tracker-note-field" }, [el("label", { text: "Note (optional)" }), noteInput]),
     save,
   ]));
   return wrapper;
 }
 
 function renderApplicationRecord(record, statuses, onRefresh) {
-  const card = el("article", { class: "answer-card application-card" });
-  card.appendChild(el("div", { class: "row-between" }, [
-    el("div", {}, [
-      el("h3", { text: record.title || "Untitled role" }),
-      el("p", { class: "opp-company", text: `${record.company || "Unknown company"}${record.location ? " · " + record.location : ""}` }),
-    ]),
-    el("div", { class: "row" }, [
-      record.tier ? tierBadge(record.tier, null) : null,
-      record.match_score !== null && record.match_score !== undefined ? el("span", { class: "pill pill-primary", text: `Score ${record.match_score}` }) : null,
-    ]),
-  ]));
-  const meta = [];
-  if (record.workflow_state) meta.push(el("span", { class: "pill pill-primary", text: `Stage: ${record.workflow_state}` }));
-  if (record.tracker && record.tracker.status) meta.push(el("span", { class: "pill pill-neutral", text: `Tracker: ${record.tracker.status}` }));
-  if (record.submission && record.submission.submitted) meta.push(el("span", { class: "pill pill-approved", text: `Submitted ${formatTimestamp(record.submitted_at)}` }));
-  if (record.follow_up_at) meta.push(el("span", { text: `Follow-up ${formatTimestamp(record.follow_up_at)}` }));
-  if (record.updated_at) meta.push(el("span", { text: `Updated ${formatTimestamp(record.updated_at)}` }));
-  if (record.source === "tracker") meta.push(el("span", { class: "small", text: "Tracker record only" }));
-  card.appendChild(el("div", { class: "meta-row" }, meta));
+  const card = el("article", { class: "application-card" });
+  const mainRow = el("div", { class: "app-row" });
+  const primary = el("div", { class: "app-cell app-primary" }, [
+    el("h3", { text: record.title || "Untitled role" }),
+    el("p", { class: "opp-company", text: `${record.company || "Unknown company"}${record.location ? " · " + record.location : ""}` }),
+    record.source === "tracker"
+      ? el("span", { class: "small muted", text: "Tracker record only" })
+      : record.source === "workflow+tracker"
+        ? el("span", { class: "small muted", text: "Workflow + tracker" })
+        : el("span", { class: "small muted", text: "Workflow record" }),
+  ]);
+  const matchCell = el("div", { class: "app-cell app-match" }, [
+    record.tier ? tierBadge(record.tier, null) : el("span", { class: "small muted", text: "No match tier" }),
+    record.match_score !== null && record.match_score !== undefined
+      ? el("span", { class: "score-inline", text: `Score ${record.match_score}` })
+      : null,
+  ]);
+  const stageCell = el("div", { class: "app-cell app-stage" }, [
+    record.workflow_state ? el("span", { class: "pill pill-primary", text: `Stage: ${record.workflow_state}` }) : null,
+    record.tracker && record.tracker.status ? el("span", { class: "pill pill-neutral", text: `Tracker: ${record.tracker.status}` }) : null,
+    !record.workflow_state && !(record.tracker && record.tracker.status) ? el("span", { class: "small muted", text: "No stage recorded" }) : null,
+  ]);
+  const detailsCell = el("div", { class: "app-cell app-details" });
   if (record.resume) {
-    card.appendChild(el("p", { class: "small", text: `Resume: ${record.resume.reviewed ? "approved" : record.resume.prepared ? "generated, awaiting approval" : "not prepared"}` }));
+    detailsCell.appendChild(el("p", { class: "small", text: `Resume: ${record.resume.reviewed ? "approved" : record.resume.prepared ? "generated, awaiting approval" : "not prepared"}` }));
   }
   if (record.questions) {
-    card.appendChild(el("p", { class: "small", text: `Questions: ${record.questions.count} tracked${record.questions.unresolved ? `, ${record.questions.unresolved} need explicit confirmation` : ""}${record.questions.reviewed ? " · marked reviewed" : ""}` }));
+    detailsCell.appendChild(el("p", { class: "small", text: `Questions: ${record.questions.count} tracked${record.questions.unresolved ? `, ${record.questions.unresolved} need explicit confirmation` : ""}${record.questions.reviewed ? " · marked reviewed" : ""}` }));
   }
-  if (record.follow_up_note) card.appendChild(el("p", { class: "small", text: `Follow-up note: ${record.follow_up_note}` }));
-  if (record.tracker) card.appendChild(renderTrackerUpdateForm(record, statuses, onRefresh));
+  if (record.submission && record.submission.submitted) {
+    detailsCell.appendChild(el("p", { class: "small approval-note", text: `Submitted ${formatTimestamp(record.submitted_at)}` }));
+  }
+  if (record.follow_up_note) detailsCell.appendChild(el("p", { class: "small muted", text: `Follow-up note: ${record.follow_up_note}` }));
+  const updatedCell = el("div", { class: "app-cell app-updated" }, [
+    el("p", { class: "small", text: record.updated_at ? `Updated ${formatTimestamp(record.updated_at)}` : "Updated date unknown" }),
+    record.follow_up_at ? el("p", { class: "small muted", text: `Follow-up ${formatTimestamp(record.follow_up_at)}` }) : null,
+  ]);
+  const actionsCell = el("div", { class: "app-cell app-actions" });
+  if (record.workflow_key) {
+    actionsCell.appendChild(button("Open application workspace", "button button-secondary button-small", () => {
+      state.opportunityKey = record.workflow_key;
+      renderMain("find-jobs");
+    }, { icon: "arrow-right", iconSize: 14 }));
+  }
+  mainRow.append(primary, matchCell, stageCell, detailsCell, updatedCell, actionsCell);
+  card.appendChild(mainRow);
+  const detailPanel = el("div", { class: "app-detail-panel" });
+  if (record.tracker) detailPanel.appendChild(renderTrackerUpdateForm(record, statuses, onRefresh));
   if (record.history && record.history.length) {
-    const details = el("details", { class: "details-block" }, [el("summary", { text: `Workflow history (${record.history.length})` })]);
+    const details = el("details", { class: "details-block app-history" }, [el("summary", { text: `Workflow history (${record.history.length})` })]);
     details.appendChild(el("ul", { class: "history-list" }, record.history.map((event) => el("li", {
       text: `${formatTimestamp(event.at)} — ${event.stage}${event.note ? " (" + event.note + ")" : ""}`,
     }))));
-    card.appendChild(details);
+    detailPanel.appendChild(details);
   }
-  if (record.workflow_key) {
-    card.appendChild(el("div", { class: "row" }, [
-      button("Open application workspace", "button button-secondary button-small", () => {
-        state.opportunityKey = record.workflow_key;
-        renderMain("find-jobs");
-      }),
-    ]));
-  }
+  if (detailPanel.childNodes.length) card.appendChild(detailPanel);
   return card;
 }
 
@@ -2343,13 +2964,14 @@ function renderApplicationRecord(record, statuses, onRefresh) {
 
 async function renderOpportunityWorkspacePage(content, key) {
   clear(content);
-  content.appendChild(el("div", { class: "row-between" }, [
-    el("h1", { text: "Opportunity workspace" }),
-    button("Back to opportunities", "button button-secondary", () => {
+  content.appendChild(pageHeader(
+    "Opportunity workspace",
+    "Review match evidence, tailor your resume, resolve questions, and prepare a manual submission.",
+    [button("Back to opportunities", "button button-secondary", () => {
       state.opportunityKey = null;
       renderMain("find-jobs");
-    }),
-  ]));
+    }, { icon: "arrow-left" })],
+  ));
   const mount = el("div");
   content.appendChild(mount);
   showLoadingMessage(mount, "Loading opportunity…");
@@ -2391,34 +3013,64 @@ function workspaceNextHints(detail) {
   return hints;
 }
 
+function renderStageRibbon(detail) {
+  const reached = new Set((detail.history || []).map((event) => event.stage).filter(Boolean));
+  const current = detail.workflow_state || "Discovered";
+  reached.add(current);
+  return el("ol", { class: "stage-ribbon", attrs: { "aria-label": "Application workflow stages" } },
+    WORKFLOW_STAGE_ORDER.map((stage, index) => {
+      const isCurrent = stage === current;
+      const isDone = reached.has(stage) && !isCurrent;
+      const cls = isCurrent ? "stage-step stage-current" : isDone ? "stage-step stage-done" : "stage-step";
+      return el("li", { class: cls, attrs: isCurrent ? { "aria-current": "step" } : {} }, [
+        el("span", { class: "stage-dot", text: isDone ? "✓" : String(index + 1) }),
+        el("span", { class: "stage-label", text: stage }),
+      ]);
+    }));
+}
+
 function renderWorkspaceDetail(mount, detail, reload) {
   const base = `/api/opportunities/${encodeURIComponent(detail.workflow_key)}`;
   const job = detail.job || {};
   const match = detail.match || {};
   const resume = detail.resume || {};
   const submission = detail.submission || {};
+  const score = match.match_score;
+  const tierKey = String(match.tier || "Incomplete").toLowerCase();
 
-  const headerCard = el("section", { class: "card" });
-  headerCard.appendChild(el("div", { class: "row-between" }, [
-    el("div", {}, [
+  const headerCard = el("section", { class: "card workspace-header-card" });
+  const headerTop = el("div", { class: "workspace-header-top" });
+  const headerLeft = el("div", { class: "workspace-title-block" }, [
+    el("div", { class: "workspace-title-line" }, [
       el("h2", { text: job.title || "Untitled role" }),
-      el("p", { class: "opp-company", text: `${job.company || "Unknown company"}${job.location ? " · " + job.location : ""}${job.work_mode && job.work_mode !== "unknown" ? " · " + job.work_mode : ""}` }),
-    ]),
-    el("div", { class: "row" }, [
       tierBadge(match.tier, match.tier_label),
-      match.match_score !== null && match.match_score !== undefined ? el("span", { class: "pill pill-primary", text: `Score ${match.match_score}` }) : null,
-      statusBadge(match.status || "Unknown"),
     ]),
-  ]));
-  headerCard.appendChild(el("div", { class: "meta-row" }, [
-    el("span", { class: "pill pill-neutral", text: `Workflow: ${detail.workflow_state || "Discovered"}` }),
-    el("span", { text: `JD: ${detail.jd_completeness || "missing"}` }),
-    job.posted ? el("span", { text: `Posted ${job.posted}` }) : null,
-    job.source ? el("span", { text: `Source: ${job.source}` }) : null,
-    job.job_id ? el("span", { text: `Job ID: ${job.job_id}` }) : null,
-  ]));
-  const headerActions = el("div", { class: "row" });
-  if (detail.selected) headerActions.appendChild(el("span", { class: "small muted", text: "Saved to this job workspace." }));
+    el("p", { class: "opp-company" }, [
+      icon("building", 15),
+      el("span", { text: `${job.company || "Unknown company"}${job.location ? " · " + job.location : ""}${job.work_mode && job.work_mode !== "unknown" ? " · " + job.work_mode : ""}` }),
+    ]),
+    el("div", { class: "meta-row" }, [
+      el("span", { class: "pill pill-neutral", text: `Workflow: ${detail.workflow_state || "Discovered"}` }),
+      el("span", { class: `pill ${detail.jd_completeness === "complete" ? "pill-ready" : detail.jd_completeness === "partial" ? "pill-review" : "pill-missing"}`, text: `JD: ${detail.jd_completeness || "missing"}` }),
+      job.posted ? el("span", { class: "meta-item" }, [icon("calendar", 14), el("span", { text: `Posted ${job.posted}` })]) : null,
+      job.source ? el("span", { text: `Source: ${job.source}` }) : null,
+      job.job_id ? el("span", { text: `Job ID: ${job.job_id}` }) : null,
+    ]),
+  ]);
+  const scoreBox = el("div", { class: "workspace-score-box" }, [
+    el("div", { class: "workspace-score-row" }, [
+      el("span", { class: "workspace-score-value", text: score !== null && score !== undefined ? String(score) : "—" }),
+      el("div", {}, [
+        el("div", { class: "workspace-score-label", text: "Match score" }),
+        statusBadge(match.status || "Unknown"),
+      ]),
+    ]),
+    el("progress", { class: `score-progress score-progress-${tierKey}`, attrs: { max: "100", value: String(typeof score === "number" ? Math.max(4, Math.min(100, score)) : 0), "aria-label": "Match score" } }),
+  ]);
+  headerTop.append(headerLeft, scoreBox);
+  headerCard.appendChild(headerTop);
+  const headerActions = el("div", { class: "row workspace-actions" });
+  if (detail.selected) headerActions.appendChild(el("span", { class: "small muted saved-note" }, [icon("check", 14), el("span", { text: "Saved to this job workspace." })]));
   else {
     headerActions.appendChild(button("Save to job workspace", "button button-secondary button-small", async () => {
       try {
@@ -2428,23 +3080,27 @@ function renderWorkspaceDetail(mount, detail, reload) {
       } catch (error) {
         showToast(errorMessage(error), "error");
       }
-    }));
+    }, { icon: "plus", iconSize: 14 }));
   }
-  if (job.url) headerActions.appendChild(linkButton("Open original posting", job.url, { newTab: true }));
+  if (job.url) headerActions.appendChild(linkButton("Open original posting", job.url, { newTab: true, icon: "external" }));
   headerCard.appendChild(headerActions);
   if (match.hard_constraint) headerCard.appendChild(inlineAlert("A hard constraint or explicit exclusion applies. It is recorded honestly as Tier C and blocks submission.", "warning"));
   mount.appendChild(headerCard);
 
   const workflowCard = el("section", { class: "card" });
   workflowCard.appendChild(el("div", { class: "row-between" }, [
-    el("h2", { text: "Application workflow" }),
+    el("div", { class: "card-heading" }, [
+      el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("clipboard", 18)),
+      el("div", {}, [el("h2", { text: "Application workflow" })]),
+    ]),
     el("span", { class: "pill pill-primary", text: detail.workflow_state || "Discovered" }),
   ]));
+  workflowCard.appendChild(renderStageRibbon(detail));
   const hints = workspaceNextHints(detail);
   if (hints.length) {
-    workflowCard.appendChild(el("div", { class: "sub-section" }, [
+    workflowCard.appendChild(el("div", { class: "next-actions-panel" }, [
       el("h3", { text: "Suggested next actions" }),
-      el("ol", { class: "hero-list" }, hints.map((hint) => el("li", { text: hint }))),
+      el("ol", { class: "next-steps-list" }, hints.map((hint) => el("li", { text: hint }))),
     ]));
   }
   if (Array.isArray(detail.history) && detail.history.length) {
@@ -2455,7 +3111,7 @@ function renderWorkspaceDetail(mount, detail, reload) {
       }))),
     ]));
   }
-  workflowCard.appendChild(el("p", { class: "small muted", text: "Human approval is required before any submission recording; Job Agent never submits an application automatically." }));
+  workflowCard.appendChild(el("p", { class: "small muted approval-reminder", text: "Human approval is required before any submission recording; Job Agent never submits an application automatically." }));
   mount.appendChild(workflowCard);
 
   // Job description section
@@ -2463,7 +3119,10 @@ function renderWorkspaceDetail(mount, detail, reload) {
   const jdLabel = detail.jd_completeness === "complete" ? "Complete JD" : detail.jd_completeness === "partial" ? "Partial JD — analysis incomplete" : "JD missing — not evaluated";
   const jdPill = detail.jd_completeness === "complete" ? "pill-ready" : detail.jd_completeness === "partial" ? "pill-review" : "pill-missing";
   jdCard.appendChild(el("div", { class: "row-between" }, [
-    el("h2", { text: "Job description" }),
+    el("div", { class: "card-heading" }, [
+      el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("file", 18)),
+      el("div", {}, [el("h2", { text: "Job description" })]),
+    ]),
     el("span", { class: `pill ${jdPill}`, text: jdLabel }),
   ]));
   if (detail.jd_completeness === "missing") {
@@ -2518,26 +3177,31 @@ function renderWorkspaceDetail(mount, detail, reload) {
 
   // Match evidence section
   const matchCard = el("section", { class: "card" });
-  matchCard.appendChild(el("h2", { text: "Match analysis" }));
-  matchCard.appendChild(el("p", { class: "small muted", text: "Scores, tiers, and evidence classifications come only from the existing matching service using your confirmed profile and approved Answer Bank answers. Unconfirmed resume review data is never used. Missing evidence is not proof of lack." }));
+  matchCard.appendChild(el("div", { class: "card-heading" }, [
+    el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("check", 18)),
+    el("div", {}, [
+      el("h2", { text: "Match analysis" }),
+      el("p", { class: "card-subtitle", text: "Scores, tiers, and evidence classifications come only from the existing matching service using your confirmed profile and approved Answer Bank answers. Unconfirmed resume review data is never used. Missing evidence is not proof of lack." }),
+    ]),
+  ]));
   if (detail.profile && detail.profile.unconfirmed_resume_review) {
     matchCard.appendChild(inlineAlert("A resume extraction is waiting for confirmation; it is not included in matching evidence until you confirm it.", "warning"));
   }
-  if (match.explanation) matchCard.appendChild(el("p", { class: "explanation", text: match.explanation }));
+  if (match.explanation) matchCard.appendChild(el("p", { class: "explanation explanation-panel", text: match.explanation }));
   const breakdown = match.score_breakdown || {};
   const scoreParts = [];
   if (breakdown.required_coverage !== null && breakdown.required_coverage !== undefined) scoreParts.push(`Required coverage ${Math.round(breakdown.required_coverage * 100)}%`);
   if (breakdown.preferred_coverage !== null && breakdown.preferred_coverage !== undefined) scoreParts.push(`Preferred coverage ${Math.round(breakdown.preferred_coverage * 100)}%`);
   if (breakdown.preference_penalty) scoreParts.push(`Preference penalty −${breakdown.preference_penalty}`);
   if (breakdown.final_score !== null && breakdown.final_score !== undefined) scoreParts.push(`Final score ${breakdown.final_score}`);
-  if (scoreParts.length) matchCard.appendChild(el("p", { class: "small", text: scoreParts.join(" · ") }));
-  const evidenceBlock = (title, items, emptyText) => el("div", { class: "evidence-block" }, [el("h4", { text: title }), listBlock(items, emptyText)]);
-  matchCard.appendChild(el("div", { class: "evidence-grid" }, [
-    evidenceBlock("Strong matching qualifications (direct evidence)", match.strong_matching_qualifications),
+  if (scoreParts.length) matchCard.appendChild(el("p", { class: "score-summary", text: scoreParts.join(" · ") }));
+  const evidenceBlock = (title, items, emptyText, variant) => el("div", { class: "evidence-block" + (variant ? " " + variant : "") }, [el("h4", { text: title }), listBlock(items, emptyText)]);
+  matchCard.appendChild(el("div", { class: "evidence-grid match-evidence-grid" }, [
+    evidenceBlock("Strong matching qualifications (direct evidence)", match.strong_matching_qualifications, "None identified.", "evidence-positive"),
     evidenceBlock("Transferable experience", match.transferable_experience),
     evidenceBlock("Partially matching qualifications", match.partially_matching_qualifications),
     evidenceBlock("Missing qualifications", match.missing_qualifications),
-    evidenceBlock("Mandatory requirement gaps", match.mandatory_requirement_gaps),
+    evidenceBlock("Mandatory requirement gaps", match.mandatory_requirement_gaps, "None identified.", "evidence-warning"),
     evidenceBlock("Preferred qualification gaps", match.preferred_qualification_gaps),
     evidenceBlock("Items requiring confirmation", match.items_requiring_confirmation),
     evidenceBlock("Potential constraints", match.potential_constraints),
@@ -2556,7 +3220,7 @@ function renderWorkspaceDetail(mount, detail, reload) {
       const statusText = item.status === "hard_block" ? "Hard block" : item.status === "satisfied" ? "Satisfied by profile" : "Needs confirmation";
       const statusClass = item.status === "hard_block" ? "pill-invalid" : item.status === "satisfied" ? "pill-ready" : "pill-review";
       const row = el("div", { class: "constraint-row" }, [
-        el("div", {}, [
+        el("div", { class: "constraint-copy" }, [
           el("strong", { text: `${item.category || "constraint"} (${item.section || "required"})` }),
           el("p", { class: "small", text: item.requirement || "" }),
           el("p", { class: "small muted", text: item.reason || "" }),
@@ -2564,7 +3228,12 @@ function renderWorkspaceDetail(mount, detail, reload) {
         el("div", { class: "row" }, [
           el("span", { class: `pill ${statusClass}`, text: statusText }),
           item.status === "needs_confirmation" && !confirmed ? button("Confirm for this application", "button button-secondary button-small", async () => {
-            if (!window.confirm(`Confirm this legal/eligibility statement for this application only?\n\n${item.requirement || item.category}\n\nJob Agent records your explicit confirmation; it never infers eligibility.`)) return;
+            const allowed = await confirmAction({
+              title: "Confirm eligibility for this application",
+              message: `Confirm this legal/eligibility statement for this application only?\n\n${item.requirement || item.category}\n\nJob Agent records your explicit confirmation; it never infers eligibility.`,
+              confirmLabel: "Confirm for this application",
+            });
+            if (!allowed) return;
             try {
               await api("POST", `${base}/legal/confirm`, { category: item.category, approve: true });
               showToast("Constraint confirmation recorded for this application.", "success");
@@ -2597,10 +3266,15 @@ function buildTailoringSection(detail, base, reload) {
   const section = el("section", { class: "card" });
   const statusText = resume.reviewed ? "approved" : resume.prepared ? "needs_review" : resume.prepared === false ? "Missing" : "Missing";
   section.appendChild(el("div", { class: "row-between" }, [
-    el("h2", { text: "Resume tailoring" }),
+    el("div", { class: "card-heading" }, [
+      el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("file", 18)),
+      el("div", {}, [
+        el("h2", { text: "Resume tailoring" }),
+        el("p", { class: "card-subtitle", text: "Tailoring uses only verified evidence from your confirmed profile and approved answers. Your master resume is never overwritten; generated PDFs stay inside your profile folders." }),
+      ]),
+    ]),
     statusBadge(statusText),
   ]));
-  section.appendChild(el("p", { class: "small muted", text: "Tailoring uses only verified evidence from your confirmed profile and approved answers. Your master resume is never overwritten; generated PDFs stay inside your profile folders." }));
   if (resume.last_error) section.appendChild(inlineAlert(`Last generation error: ${resume.last_error}`, "error"));
   if (resume.rejected_at) {
     section.appendChild(el("p", { class: "small", text: `Generated version returned to editing on ${formatTimestamp(resume.rejected_at)}${resume.reject_note ? " — " + resume.reject_note : ""}.` }));
@@ -2638,7 +3312,7 @@ function buildTailoringSection(detail, base, reload) {
   if (Array.isArray(brief.rules) && brief.rules.length) {
     briefDetails.appendChild(el("ul", { class: "evidence-list" }, brief.rules.map((rule) => el("li", { text: String(rule) }))));
   }
-  briefDetails.appendChild(el("div", { class: "evidence-grid" }, [
+  briefDetails.appendChild(el("div", { class: "evidence-grid brief-evidence-grid" }, [
     el("div", { class: "evidence-block" }, [el("h4", { text: "Emphasize (verified)" }), listBlock((recommendations.emphasize || []).map((item) => `${item.item} — ${item.basis}`), "No direct matches identified.")]),
     el("div", { class: "evidence-block" }, [el("h4", { text: "Transferable (label clearly)" }), listBlock((recommendations.transferable || []).map((item) => `${item.item} — ${item.basis}`), "No transferable evidence identified.")]),
     el("div", { class: "evidence-block" }, [el("h4", { text: "Do not add (no verified evidence)" }), listBlock((recommendations.do_not_add || []).map((item) => item.item), "No unsupported gaps identified.")]),
@@ -2750,11 +3424,15 @@ function buildTailoringSection(detail, base, reload) {
   if (!docs.length) {
     docsMount.appendChild(el("p", { class: "small muted", text: resume.prepared ? "No generated PDF files are currently available on disk for this application." : "No tailored documents generated yet." }));
   } else {
-    docsMount.appendChild(el("ul", { class: "doc-list" }, docs.map((doc) => el("li", { class: "doc-row" }, [
-      el("span", {}, [el("strong", { text: doc.name }), ` (${doc.kind}${doc.size_bytes ? ", " + Math.max(1, Math.round(doc.size_bytes / 1024)) + " KB" : ""})`]),
-      el("span", { class: "row" }, [
-        linkButton("Preview", doc.preview_url, { newTab: true }),
-        linkButton("Download", doc.download_url, { download: doc.name }),
+    docsMount.appendChild(el("ul", { class: "doc-list" }, docs.map((doc) => el("li", { class: "doc-row doc-card" }, [
+      el("span", { class: "doc-icon", attrs: { "aria-hidden": "true" } }, icon(doc.kind === "Cover letter" ? "message" : "file", 18)),
+      el("span", { class: "doc-copy" }, [
+        el("strong", { text: doc.name }),
+        el("span", { class: "small muted", text: `${doc.kind}${doc.size_bytes ? " · " + Math.max(1, Math.round(doc.size_bytes / 1024)) + " KB" : ""}` }),
+      ]),
+      el("span", { class: "row doc-actions" }, [
+        linkButton("Preview", doc.preview_url, { newTab: true, icon: "eye" }),
+        linkButton("Download", doc.download_url, { download: doc.name, icon: "download" }),
       ]),
     ]))));
   }
@@ -2762,7 +3440,12 @@ function buildTailoringSection(detail, base, reload) {
     docsMount.appendChild(el("p", { class: "small", text: resume.reviewed ? `Approved for this application${resume.reviewed_at ? " on " + formatTimestamp(resume.reviewed_at) : ""}.` : "Waiting for your explicit review and approval. Approval is never automatic." }));
     const approveButton = button(resume.reviewed ? "Approved" : "Approve tailored resume", "button button-small", async () => {
       if (resume.reviewed) return;
-      if (!window.confirm(`Approve the tailored resume for ${detail.job.title || "this role"} at ${detail.job.company || "this company"}?\n\nThis marks the generated documents reviewed for this application only. It does not submit an application and never changes your master resume.`)) return;
+      const allowed = await confirmAction({
+        title: "Approve tailored resume",
+        message: `Approve the tailored resume for ${detail.job.title || "this role"} at ${detail.job.company || "this company"}?\n\nThis marks the generated documents reviewed for this application only. It does not submit an application and never changes your master resume.`,
+        confirmLabel: "Approve resume",
+      });
+      if (!allowed) return;
       try {
         await api("POST", `${base}/tailoring/approve`, { approve: true });
         showToast("Tailored resume approved for this application.", "success");
@@ -2772,7 +3455,13 @@ function buildTailoringSection(detail, base, reload) {
       }
     }, { disabled: Boolean(resume.reviewed) });
     const rejectButton = button(resume.reviewed ? "Return to editing" : "Reject generated version", "button button-secondary button-small", async () => {
-      if (!window.confirm("Reject this generated version and return to editing? Your brief and configuration are kept; generated files are not deleted automatically.")) return;
+      const allowed = await confirmAction({
+        title: "Reject generated version",
+        message: "Reject this generated version and return to editing? Your brief and configuration are kept; generated files are not deleted automatically.",
+        confirmLabel: "Reject version",
+        tone: "danger",
+      });
+      if (!allowed) return;
       try {
         await api("POST", `${base}/tailoring/reject`, {});
         showToast("Generated version rejected; returned to editing.", "success");
@@ -2781,7 +3470,7 @@ function buildTailoringSection(detail, base, reload) {
         errorMount.appendChild(inlineAlert(errorMessage(error), "error"));
       }
     });
-    docsMount.appendChild(el("div", { class: "row" }, [approveButton, rejectButton]));
+    docsMount.appendChild(el("div", { class: "row approval-actions" }, [approveButton, rejectButton]));
   }
   section.appendChild(docsMount);
   return section;
@@ -2790,10 +3479,15 @@ function buildTailoringSection(detail, base, reload) {
 function buildQuestionsSection(detail, base, reload) {
   const section = el("section", { class: "card" });
   section.appendChild(el("div", { class: "row-between" }, [
-    el("h2", { text: "Application questions & Answer Bank" }),
+    el("div", { class: "card-heading" }, [
+      el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("message", 18)),
+      el("div", {}, [
+        el("h2", { text: "Application questions & Answer Bank" }),
+        el("p", { class: "card-subtitle", text: "Only approved, sufficiently relevant Answer Bank answers may be reused automatically. New answers start as needs review (or restricted for legal/immigration questions and are never auto-approved). Restricted questions require explicit per-application confirmation." }),
+      ]),
+    ]),
     statusBadge(detail.questions_reviewed ? "Ready" : "Needs review"),
   ]));
-  section.appendChild(el("p", { class: "small muted", text: "Only approved, sufficiently relevant Answer Bank answers may be reused automatically. New answers start as needs review (or restricted for legal/immigration questions and are never auto-approved). Restricted questions require explicit per-application confirmation." }));
   const messageMount = el("div");
   section.appendChild(messageMount);
   const questions = Array.isArray(detail.questions) ? detail.questions : [];
@@ -2831,7 +3525,12 @@ function buildQuestionsSection(detail, base, reload) {
   ]));
   const reviewedButton = button(detail.questions_reviewed ? "Questions marked reviewed" : "Mark application questions reviewed", "button button-secondary button-small", async () => {
     if (detail.questions_reviewed) return;
-    if (!window.confirm("Confirm that you reviewed all application questions and resolved any needing explicit confirmation?")) return;
+    const allowed = await confirmAction({
+      title: "Mark application questions reviewed",
+      message: "Confirm that you reviewed all application questions and resolved any needing explicit confirmation?",
+      confirmLabel: "Mark reviewed",
+    });
+    if (!allowed) return;
     clear(messageMount);
     try {
       await api("POST", `${base}/questions/reviewed`, { confirm: true });
@@ -2850,8 +3549,8 @@ function renderQuestionRecord(record, detail, base, reload, messageMount) {
   const restricted = Boolean(record.sensitive || record.status === "restricted");
   const confirmed = Boolean(record.confirmed_for_job || record.status === "confirmed_for_job");
   const answerText = record.proposed_answer || record.answer || "";
-  const card = el("article", { class: "answer-card question-card" });
-  card.appendChild(el("div", { class: "row-between" }, [
+  const card = el("article", { class: `answer-card question-card question-status-${record.status || "needs_review"}` });
+  card.appendChild(el("div", { class: "row-between question-card-head" }, [
     el("div", { class: "answer-question", text: question }),
     statusBadge(record.status === "confirmed_for_job" ? "approved" : record.status || "needs_review"),
   ]));
@@ -2874,7 +3573,7 @@ function renderQuestionRecord(record, detail, base, reload, messageMount) {
   } else if (record.requires_user_confirmation && !confirmed) {
     card.appendChild(el("p", { class: "small", text: "Requires your explicit confirmation before use." }));
   }
-  if (answerText) card.appendChild(el("div", { class: "answer-value", text: answerText }));
+  if (answerText && confirmed) card.appendChild(el("div", { class: "answer-value", text: answerText }));
   if (!confirmed) {
     const textarea = el("textarea", { value: answerText, attrs: { placeholder: "Type your answer for this application…", "aria-label": `Answer for: ${question}` } });
     card.appendChild(textarea);
@@ -2896,16 +3595,26 @@ function renderQuestionRecord(record, detail, base, reload, messageMount) {
       call("answer", { question, answer: value }, restricted ? "Answer saved as restricted (requires per-use confirmation)." : "Answer saved as needs review. Approve it explicitly before reuse.");
     }));
     if (restricted) {
-      buttons.push(button("Confirm for this application only", "button button-small", () => {
+      buttons.push(button("Confirm for this application only", "button button-small", async () => {
         const value = textarea.value.trim();
         if (!value) { clear(actionMount); actionMount.appendChild(inlineAlert("Enter an answer first.", "error")); return; }
-        if (!window.confirm(`Confirm this restricted/legal answer for this application only?\n\n${question}\n\n${value}\n\nThis confirmation applies only to this application; the answer stays restricted and is never automatically reused.`)) return;
+        const allowed = await confirmAction({
+          title: "Confirm restricted answer",
+          message: `Confirm this restricted/legal answer for this application only?\n\n${question}\n\n${value}\n\nThis confirmation applies only to this application; the answer stays restricted and is never automatically reused.`,
+          confirmLabel: "Confirm for this application",
+        });
+        if (!allowed) return;
         call("confirm", { question, approve: true, answer: value }, "Answer confirmed for this application only (Answer Bank status remains restricted).");
       }));
     } else if (record.status === "needs_review") {
-      buttons.push(button("Approve for automatic reuse", "button button-small", () => {
+      buttons.push(button("Approve for automatic reuse", "button button-small", async () => {
         const value = textarea.value.trim() || answerText;
-        if (!window.confirm(`Approve this answer for automatic reuse when relevant?\n\n${question}\n\n${value}`)) return;
+        const allowed = await confirmAction({
+          title: "Approve answer for reuse",
+          message: `Approve this answer for automatic reuse when relevant?\n\n${question}\n\n${value}`,
+          confirmLabel: "Approve answer",
+        });
+        if (!allowed) return;
         call("approve", { question, approve: true }, "Answer approved for reuse when relevant.");
       }));
     } else if (record.status === "approved") {
@@ -2915,10 +3624,15 @@ function renderQuestionRecord(record, detail, base, reload, messageMount) {
         call("confirm", { question, approve: true, answer: value }, "Approved answer confirmed for this application.");
       }));
     } else {
-      buttons.push(button("Confirm this answer for this application", "button button-small", () => {
+      buttons.push(button("Confirm this answer for this application", "button button-small", async () => {
         const value = textarea.value.trim();
         if (!value) { clear(actionMount); actionMount.appendChild(inlineAlert("Enter an answer first.", "error")); return; }
-        if (!window.confirm(`Confirm this answer for this application?\n\n${question}\n\n${value}`)) return;
+        const allowed = await confirmAction({
+          title: "Confirm answer for this application",
+          message: `Confirm this answer for this application?\n\n${question}\n\n${value}`,
+          confirmLabel: "Confirm answer",
+        });
+        if (!allowed) return;
         call("confirm", { question, approve: true, answer: value }, "Answer confirmed for this application.");
       }));
     }
@@ -2937,8 +3651,13 @@ function renderQuestionRecord(record, detail, base, reload, messageMount) {
 function buildSubmissionSection(detail, base, reload) {
   const section = el("section", { class: "card" });
   const submission = detail.submission || {};
-  section.appendChild(el("h2", { text: "Submission & human approval" }));
-  section.appendChild(el("p", { class: "small muted", text: "Job Agent never submits an application automatically and never bypasses CAPTCHA or application safeguards. You submit manually in your visible browser, then record the submission here." }));
+  section.appendChild(el("div", { class: "card-heading" }, [
+    el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("send", 18)),
+    el("div", {}, [
+      el("h2", { text: "Submission & human approval" }),
+      el("p", { class: "card-subtitle", text: "Job Agent never submits an application automatically and never bypasses CAPTCHA or application safeguards. You submit manually in your visible browser, then record the submission here." }),
+    ]),
+  ]));
   const statePill = submission.submitted
     ? el("span", { class: "pill pill-approved", text: `Submitted by user${submission.submitted_at ? " on " + formatTimestamp(submission.submitted_at) : ""}` })
     : submission.approved
@@ -2950,7 +3669,12 @@ function buildSubmissionSection(detail, base, reload) {
     section.appendChild(inlineAlert(`Submission recorded, but the Excel tracker was not updated${warning}`, "warning"));
     section.appendChild(el("div", { class: "row" }, [
       button("Retry tracker sync", "button button-secondary button-small", async () => {
-        if (!window.confirm("Retry syncing this recorded submission into the Excel tracker? Duplicate rows are avoided.")) return;
+        const allowed = await confirmAction({
+          title: "Retry tracker sync",
+          message: "Retry syncing this recorded submission into the Excel tracker? Duplicate rows are avoided.",
+          confirmLabel: "Retry sync",
+        });
+        if (!allowed) return;
         try {
           await api("POST", `${base}/submission/record`, { confirm: true });
           showToast("Tracker sync retried.", "success");
@@ -2980,7 +3704,12 @@ function buildSubmissionSection(detail, base, reload) {
     if (data.ready_for_submission && !data.human_approved) {
       card.appendChild(el("div", { class: "row" }, [
         button("Approve submission (I will submit manually)", "button", async () => {
-          if (!window.confirm(`Approve submission for ${detail.job.title || "this role"} at ${detail.job.company || "this company"}?\n\nThis records your approval to proceed with manual submission only. Job Agent does not submit applications automatically.`)) return;
+          const allowed = await confirmAction({
+            title: "Approve manual submission",
+            message: `Approve submission for ${detail.job.title || "this role"} at ${detail.job.company || "this company"}?\n\nThis records your approval to proceed with manual submission only. Job Agent does not submit applications automatically.`,
+            confirmLabel: "Approve submission",
+          });
+          if (!allowed) return;
           clear(errorMount);
           try {
             await api("POST", `${base}/submission/approve`, { approve: true });
@@ -3002,7 +3731,12 @@ function buildSubmissionSection(detail, base, reload) {
         button("I submitted this application myself — record it", "button", async () => {
           const today = new Date().toISOString().slice(0, 10);
           const message = `Record that you submitted ${detail.job.title || "this role"} at ${detail.job.company || "this company"} yourself?\n\nThis will:\n- mark the workflow stage as "Submitted by user"\n- record your confirmed submission date (${today})\n- add or update one row in the Excel tracker (duplicate rows are avoided)\n\nOnly continue if you actually submitted the application in your browser.`;
-          if (!window.confirm(message)) return;
+          const allowed = await confirmAction({
+            title: "Record your submission",
+            message,
+            confirmLabel: "Record submission",
+          });
+          if (!allowed) return;
           clear(errorMount);
           try {
             const result = await api("POST", `${base}/submission/record`, { confirm: true, note: noteInput.value.trim() || undefined });

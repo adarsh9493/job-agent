@@ -174,6 +174,21 @@ def has_applied(company: str, job_id=None, url=None, title=None, path=TRACKER_PA
     return {"applied": False}
 
 
+def _save_workbook(workbook, path) -> None:
+    """Write the workbook atomically so concurrent reads never see a partial zip."""
+    path = Path(path)
+    handle, temporary = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{path.stem}.", suffix=".xlsx"
+    )
+    os.close(handle)
+    try:
+        workbook.save(temporary)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def add(company: str, title: str, path=TRACKER_PATH, **fields) -> dict:
     workbook = _workbook(path)
     sheet = workbook["Applications"]
@@ -195,7 +210,7 @@ def add(company: str, title: str, path=TRACKER_PATH, **fields) -> dict:
     for index, name in enumerate(COLUMNS, start=1):
         sheet.cell(row=row_index, column=index, value=values[name])
     _style(sheet, row_index, values["Status"])
-    workbook.save(path)
+    _save_workbook(workbook, path)
     return {"ok": True, "row": row_index, "company": company, "title": title,
             "status": values["Status"]}
 
@@ -220,7 +235,7 @@ def update(company: str, job_id=None, url=None, title=None, status=None, match=N
             existing = (cell.value or "").strip()
             cell.value = f"{existing}\n{today()} {note}".strip()
             changed.append("Notes")
-        workbook.save(path)
+        _save_workbook(workbook, path)
         return {"ok": True, "row": row["row"], "changed": changed}
     return {"ok": False, "error": "no matching row"}
 

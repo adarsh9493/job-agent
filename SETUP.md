@@ -221,7 +221,22 @@ profile. Full service interfaces are in [scripts/services/README.md](scripts/ser
 
 ## Local graphical UI
 
-Start the local graphical application (no frontend build step or extra dependency):
+**Windows launcher (double-click):**
+
+1. Open the Job Agent folder in Windows File Explorer.
+2. Double-click **`Start Job Agent.bat`** (works even when the folder path contains spaces).
+3. A command window opens. The server starts and your default browser opens the local UI
+   automatically.
+4. Use the application in the browser. Keep the command window open while it runs.
+5. Press `Ctrl+C` in the command window to stop the server.
+
+The launcher prefers `.venv\Scripts\python.exe`, then `py -3`, then `python` from PATH. If Python
+is not installed it explains what is needed instead of failing silently. If the server exits with
+an error, the window shows the exit status and waits for a key press. The launcher does not create
+profile files, does not open a second browser tab, and never changes the loopback-only server
+binding.
+
+Start the local graphical application manually (no frontend build step or extra dependency):
 
 ```powershell
 # default profile root, or set JOB_AGENT_PROFILE_DIR first for an isolated profile
@@ -233,7 +248,9 @@ Options: `--port <N>` (default 8765; `0` picks a free port), `--no-browser` (pri
 opening a browser), and `--profile-dir <path>` (server-side only; the browser cannot choose
 filesystem paths). The server binds loopback only and keeps all profile data in the resolved profile
 root. Discovery contacts the approved companies' career boards through the existing scanner
-adapters; roles without a scanner adapter are reported as unscored/unsearched.
+adapters; roles without a scanner adapter are reported as unscored/unsearched. The light-theme UI
+uses a responsive sidebar layout with local SVG icons and `Inter`/`Segoe UI` system typography
+(no external font or asset requests).
 
 First-time experience:
 

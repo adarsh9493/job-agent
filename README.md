@@ -157,12 +157,26 @@ that calls the existing services. No frontend framework, cloud database, externa
 dependency is required, and the browser never chooses filesystem paths or receives
 credentials/secrets.
 
+**Windows one-click launcher:** double-click `Start Job Agent.bat` in the repository root. A
+terminal window opens, the local server starts, and the default browser opens the UI
+automatically. Keep the terminal running while you use the app and press `Ctrl+C` there to stop
+it. The batch file resolves its own folder (including paths containing spaces), prefers the
+project `.venv`, then `py -3`, then `python`, does not open a second browser tab, and reports
+missing Python or unexpected server exit status clearly. It never creates profile files on
+startup.
+
 ```powershell
-# Start the local app (uses the default profile root or JOB_AGENT_PROFILE_DIR)
+# Manual start (uses the default profile root or JOB_AGENT_PROFILE_DIR)
 python scripts/runtime/ui_server.py
 # your default browser opens automatically at http://127.0.0.1:8765
 # use --no-browser to only print the URL, or --port N to choose another port
 ```
+
+The interface uses a light enterprise-style design system: Inter with Segoe UI/system-ui
+fallbacks (no external font requests), a neutral surface palette with an indigo primary, a grouped
+sidebar with local SVG icons, reusable cards/buttons/inputs/badges/empty states/confirm dialogs,
+and responsive layouts for desktop, tablet, and mobile widths. All screens are backed by the same
+services and human approval gates as the terminal workflow.
 
 - **First-time routing:** `GET /api/startup` uses the existing readiness service as the source of
   truth and never writes/initializes silently. No profile → welcome/onboarding; profile initialized

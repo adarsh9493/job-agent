@@ -48,6 +48,7 @@ ALLOWED_ROOT_FILES = {
     "PREREQUISITES.md",
     "README.md",
     "SETUP.md",
+    "Start Job Agent.bat",
     "opencode.jsonc",
     "requirements.txt",
 }

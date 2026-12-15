@@ -5,6 +5,44 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 8.1 - production-quality UI redesign and Windows launcher (2026-12-15)
+
+- Established a light enterprise-style design system in `scripts/ui/styles.css`: Inter typography
+  with Segoe UI/system-ui fallbacks (no external font or asset requests), neutral surface palette
+  with deep indigo primary, restrained semantic colors, consistent spacing/radii/control heights,
+  refined cards, tables/cards, badges, alerts, empty states, loading states, focus-visible rings,
+  and responsive layouts verified from 1920px down to 390px with no horizontal overflow.
+- Redesigned the application shell in `scripts/ui/index.html` + `app.js`: full-height grouped
+  sidebar (Workspace/Documents/Settings) with local inline SVG icons, active states, local-only
+  workspace footer, branded topbar, page headers with descriptions/actions, mobile horizontal nav,
+  scroll-to-top on navigation, and a polished initial loading screen.
+- Redesigned every screen using shared components: onboarding progress/welcome/upload/review/
+  readiness, Dashboard metric cards + two-column overview/activity/readiness layout, Find Jobs
+  discovery layout + compact scannable opportunity cards with score meters and tier indicators,
+  opportunity workspace header/score box/stage ribbon/evidence/tailoring/questions/submission,
+  My Applications table-style cards with tracker update controls and history, My Resume master vs
+  tailored document cards with preview/download actions, Answer Bank toolbar/cards/editing forms,
+  Job Preferences grouped form sections, and Profile Settings grouped form with a structured
+  experience editor (no raw JSON editing) and discard-changes controls.
+- Added reusable shared frontend components: icon helper, page headers, empty states, alert
+  icons, score progress, and an accessible native `<dialog>` confirmation modal replacing browser
+  `window.confirm` dialogs for approvals, deletions, and manual submission recording. Approval
+  gates and server-side validation rules are unchanged.
+- Added root-level `Start Job Agent.bat` launcher for Windows: resolves `%~dp0` safely with paths
+  containing spaces, prefers `.venv\Scripts\python.exe`, then `py -3`, then `python`, explains
+  missing Python clearly, forwards optional arguments, relies on `ui_server.py` for automatic
+  browser opening (no second tab), keeps the terminal open while running, shows unexpected exit
+  status, supports Ctrl+C, and never initializes profile files or changes loopback binding.
+- Hardened Excel tracker writes to use an atomic temp-file replace (`tracker.py`) so concurrent
+  UI reads cannot observe a partial workbook; tracker schema and business logic are unchanged.
+- Updated README, SETUP, and services README with launcher usage and UI architecture notes. Added
+  `tests/test_launcher.py` (batch semantics, missing-Python message, launcher start from a path
+  with spaces without creating profile files, browser-open once / `--no-browser` behavior) and
+  updated browser tests for the custom confirmation modal cancel/accept flow and added a browser
+  test covering Answer Bank edit/approve/revoke/delete-cancel/delete-accept, preferences save, and
+  structured profile experience editing. Full suite 241 tests / 0 failures / 1 skipped;
+  `validate_all.py` green; every screen visually inspected in Chromium on temporary fixtures.
+
 ### Phase 8 - job discovery, opportunity review, and application workflow UI (2026-12-15)
 
 - Replaced the Find Jobs, My Applications, My Resume status and Dashboard placeholders with real

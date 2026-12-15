@@ -63,10 +63,13 @@ class UIHandler(BaseHTTPRequestHandler):
     def _send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(privacy.redact_secrets(payload), ensure_ascii=False,
                           separators=(",", ":")).encode("utf-8")
-        self.send_response(status)
-        self._base_headers("application/json; charset=utf-8", len(body))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self._base_headers("application/json; charset=utf-8", len(body))
+            self.end_headers()
+            self.wfile.write(body)
+        except (ConnectionError, OSError):
+            return
 
     def _send_error_json(self, status: int, message: str, code: str = "error") -> None:
         self._send_json(status, {"ok": False, "error": message, "code": code})
@@ -142,27 +145,33 @@ class UIHandler(BaseHTTPRequestHandler):
         except OSError:
             self._send_error_json(500, "could not read static asset", "static_error")
             return
-        self.send_response(200)
-        self._base_headers(STATIC_FILES[relative], len(body))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(200)
+            self._base_headers(STATIC_FILES[relative], len(body))
+            self.end_headers()
+            self.wfile.write(body)
+        except (ConnectionError, OSError):
+            return
 
     def _send_document(self, document: dict, *, download: bool = False) -> None:
         body = document["bytes"]
         name = str(document.get("name", "document.pdf"))
         disposition = "attachment" if download else "inline"
-        self.send_response(200)
-        self.send_header("Content-Type", document.get("content_type", "application/pdf"))
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header(
-            "Content-Disposition",
-            f"{disposition}; filename=\"document.pdf\"; filename*=UTF-8''{quote(name)}",
-        )
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", document.get("content_type", "application/pdf"))
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Disposition",
+                f"{disposition}; filename=\"document.pdf\"; filename*=UTF-8''{quote(name)}",
+            )
+            self.end_headers()
+            self.wfile.write(body)
+        except (ConnectionError, OSError):
+            return
 
     def _serve_document(self, parsed) -> None:
         segments = [unquote(part) for part in parsed.path.split("/") if part]

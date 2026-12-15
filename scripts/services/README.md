@@ -235,6 +235,10 @@ application on its own.
 
 ### Local UI startup
 
+On Windows, double-click `Start Job Agent.bat` in the repository root (it resolves its own folder
+including paths with spaces, prefers `.venv`, then `py -3`, then `python`, and keeps the terminal
+open until the server stops). Or start it manually:
+
 ```powershell
 python scripts/runtime/ui_server.py
 # opens http://127.0.0.1:8765 in your default browser automatically

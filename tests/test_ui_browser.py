@@ -125,6 +125,18 @@ def _docx(path: Path) -> Path:
     return path
 
 
+def _accept_modal(page):
+    page.wait_for_selector("dialog.confirm-dialog[open]", timeout=10000)
+    page.locator("dialog.confirm-dialog button.confirm-primary").click()
+    page.wait_for_selector("dialog.confirm-dialog[open]", state="detached", timeout=10000)
+
+
+def _cancel_modal(page):
+    page.wait_for_selector("dialog.confirm-dialog[open]", timeout=10000)
+    page.locator("dialog.confirm-dialog .confirm-actions button.button-secondary").click()
+    page.wait_for_selector("dialog.confirm-dialog[open]", state="detached", timeout=10000)
+
+
 def _seeded_profile(temp_dir: str) -> tuple[Path, str]:
     root = Path(temp_dir) / "profile"
     profile_service.initialize_profile(root)
@@ -246,7 +258,6 @@ class BrowserSmokeTests(unittest.TestCase):
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.on("console", lambda message: errors.append(message.text)
                             if message.type == "error" else None)
-                    page.on("dialog", lambda dialog: dialog.accept())
                     page.set_default_timeout(20000)
                     page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
                     page.wait_for_selector("text=Discovered opportunities")
@@ -309,7 +320,12 @@ class BrowserSmokeTests(unittest.TestCase):
                     body_text = page.locator("body").inner_text()
                     self.assertNotIn("Last generation error", body_text)
                     self.assertIn("Resume.pdf", body_text)
+                    # Cancelling the custom confirmation modal preserves the approval gate.
                     page.get_by_role("button", name="Approve tailored resume").click()
+                    _cancel_modal(page)
+                    self.assertTrue(page.get_by_role("button", name="Approve tailored resume").count() == 1)
+                    page.get_by_role("button", name="Approve tailored resume").click()
+                    _accept_modal(page)
                     page.wait_for_selector("text=Approved for this application", timeout=15000)
 
                     # Restricted question requires per-application confirmation.
@@ -325,9 +341,11 @@ class BrowserSmokeTests(unittest.TestCase):
                     question_card.get_by_role(
                         "button", name="Confirm for this application only"
                     ).click()
+                    _accept_modal(page)
                     page.wait_for_selector("text=Confirmed for this application only.",
                                            timeout=15000)
                     page.get_by_role("button", name="Mark application questions reviewed").click()
+                    _accept_modal(page)
                     page.wait_for_selector("text=Questions marked reviewed", timeout=15000)
 
                     # Explicit submission approval then explicit record-submission.
@@ -337,10 +355,12 @@ class BrowserSmokeTests(unittest.TestCase):
                     page.get_by_role(
                         "button", name="Approve submission (I will submit manually)"
                     ).click()
+                    _accept_modal(page)
                     page.wait_for_selector("text=I submitted this application myself",
                                            timeout=15000)
                     page.locator("button", has_text="I submitted this application myself").click()
-                    page.wait_for_selector("text=Submitted by user", timeout=15000)
+                    _accept_modal(page)
+                    page.wait_for_selector("text=Application submitted by you", timeout=15000)
 
                     # My Applications shows merged tracker/workflow record and updates status.
                     page.get_by_role("button", name="My Applications", exact=True).click()
@@ -377,6 +397,104 @@ class BrowserSmokeTests(unittest.TestCase):
             rows = tracker_service.list_applications(root)["applications"]
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["status"], "Interview")
+
+    def test_answer_bank_preferences_and_profile_forms_in_browser(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, _key = _seeded_profile(temp_dir)
+            server = ui_server.create_server(root=root, port=0)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    try:
+                        browser = playwright.chromium.launch(headless=True)
+                    except Exception:
+                        self.skipTest("Chromium is not available for browser smoke test")
+                    page = browser.new_page()
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.on("console", lambda message: errors.append(message.text)
+                            if message.type == "error" else None)
+                    page.set_default_timeout(15000)
+                    page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
+                    page.wait_for_selector("text=Discovered opportunities")
+
+                    # Keyboard activation of navigation buttons works.
+                    page.get_by_role("button", name="Find Jobs", exact=True).focus()
+                    page.keyboard.press("Enter")
+                    page.wait_for_selector("text=Run job discovery")
+                    page.get_by_role("button", name="Dashboard", exact=True).focus()
+                    page.keyboard.press("Enter")
+                    page.wait_for_selector("text=Discovered opportunities")
+
+                    # Answer Bank: edit resets approval, approve/revoke, cancel/accept modal delete.
+                    page.get_by_role("button", name="Answer Bank", exact=True).click()
+                    page.wait_for_selector("text=Willing to relocate?")
+                    self.assertTrue(page.get_by_label("Question", exact=True).count() >= 1)
+                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
+                    card.get_by_role("button", name="Edit", exact=True).click()
+                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
+                    card.locator("textarea[aria-label='Edit answer']").fill("Yes, with relocation support")
+                    card.get_by_role("button", name="Save changes").click()
+                    page.wait_for_function(
+                        "() => document.body.innerText.includes('Yes, with relocation support')"
+                        " && document.body.innerText.includes('needs review')",
+                        timeout=10000,
+                    )
+                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
+                    card.get_by_role("button", name="Approve", exact=True).click()
+                    page.wait_for_selector(".answer-item.answer-status-approved")
+                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
+                    card.get_by_role("button", name="Revoke approval").click()
+                    page.wait_for_selector(".answer-item.answer-status-needs_review")
+                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
+                    card.get_by_role("button", name="Delete", exact=True).click()
+                    _cancel_modal(page)
+                    self.assertEqual(page.locator(".answer-item", has_text="Willing to relocate?").count(), 1)
+                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
+                    card.get_by_role("button", name="Delete", exact=True).click()
+                    _accept_modal(page)
+                    page.wait_for_function(
+                        "() => !document.body.innerText.includes('Willing to relocate?')", timeout=10000
+                    )
+
+                    # Preferences: grouped form save and discard reset.
+                    page.get_by_role("button", name="Job Preferences", exact=True).click()
+                    page.wait_for_selector("text=Target job titles")
+                    title_field = page.locator("[data-pref-key='target_titles']")
+                    title_field.fill("ADAS Validation Engineer")
+                    page.get_by_role("button", name="Save preferences").click()
+                    page.wait_for_selector("text=Preferences saved and validated.")
+                    self.assertEqual(page.locator("[data-pref-key='target_titles']").input_value(),
+                                     "ADAS Validation Engineer")
+                    self.assertTrue(page.get_by_role("button", name="Discard changes").count() == 1)
+
+                    # Profile Settings: structured experience editor (no JSON textarea) + discard.
+                    page.get_by_role("button", name="Profile Settings", exact=True).click()
+                    page.wait_for_selector("text=Work authorization")
+                    self.assertNotIn("JSON array", page.content())
+                    role_title = page.locator("input[aria-label='Role 1 job title']")
+                    self.assertTrue(role_title.count() == 1)
+                    self.assertEqual(page.get_by_label("Work authorization status").count(), 1)
+                    role_title.fill("Senior ADAS Validation Engineer")
+                    page.get_by_role("button", name="Save profile").click()
+                    page.wait_for_function(
+                        "() => { const el = document.querySelector(\"input[aria-label='Role 1 job title']\");"
+                        " return el && el.value === 'Senior ADAS Validation Engineer'; }",
+                        timeout=10000,
+                    )
+                    self.assertTrue(page.get_by_role("button", name="Discard changes").count() == 1)
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
 
 
 if __name__ == "__main__":
