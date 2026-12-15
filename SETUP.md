@@ -219,6 +219,49 @@ for full-JD review while the existing strict tester-title default and approved-c
 gates remain intact. Use `JOB_AGENT_PROFILE_DIR` to run matching against an isolated temporary
 profile. Full service interfaces are in [scripts/services/README.md](scripts/services/README.md).
 
+## Local graphical UI
+
+Start the local graphical application (no frontend build step or extra dependency):
+
+```powershell
+# default profile root, or set JOB_AGENT_PROFILE_DIR first for an isolated profile
+python scripts\runtime\ui_server.py
+# open the printed URL, usually http://127.0.0.1:8765
+```
+
+Options: `--port <N>` (default 8765; `0` picks a free port) and `--profile-dir <path>` (server-side
+only; the browser cannot choose filesystem paths). The server binds loopback only and keeps all
+profile data in the resolved profile root.
+
+First-time experience:
+
+1. **Welcome:** explains the local, privacy-first workflow. Nothing is created until you click
+   **Create local profile & continue** (explicit, idempotent, non-overwriting initialization).
+2. **Resume upload:** upload a PDF, DOCX, TXT, or MD file (max 10 MB). The original is preserved as
+   the master resume and an existing master resume is never overwritten. Data is processed locally.
+3. **Resume review:** extracted contact, education, experience/employers/titles/dates, skills,
+   projects, and certifications are shown as editable fields; remove anything incorrect and
+   confirm explicitly. Work authorization, sponsorship, salary, and legal eligibility are never
+   inferred. Nothing is saved to the confirmed profile until confirmation.
+4. **Answer Bank:** add, edit, delete, search, approve, and revoke answers. New answers start as
+   needs review; restricted legal/sensitive questions require per-use confirmation and cannot be
+   approved for automatic reuse. No JSON editing required.
+5. **Job Preferences:** optional fields for target titles, locations, work modes, employment types,
+   relocation, salary floor, exclusions, notice period, start date, and cover letter tone; inputs
+   are validated before saving.
+6. **Readiness:** independent status cards for profile, resume tailoring, job scanning, Answer Bank
+   reuse, application fill, preferences, and Excel tracker, with next steps; optional items do not
+   block unrelated operations. **Enter Job Agent** appears once the minimum profile/resume
+   requirements are ready.
+
+The main shell provides Dashboard, Find Jobs, My Applications, My Resume, Answer Bank, Job
+Preferences, and Profile Settings navigation. Dashboard/Find Jobs/My Applications are clear Phase
+8 placeholders (no fake data); Answer Bank, preferences, profile editing, resume status, and
+readiness are functional. Invalid profiles route to a recovery screen with guidance and are never
+overwritten. The local API adapter and security behavior are documented in
+[scripts/services/README.md](scripts/services/README.md) and [README.md](README.md); Phase 8 will
+add the job-search, matching review, resume-preparation, and application workflow screens.
+
 ## End-to-end workflow commands
 
 Coordinate discovery, matching, resume preparation, application questions, human approval, and

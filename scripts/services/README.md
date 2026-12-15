@@ -233,6 +233,16 @@ python scripts/runtime/workflow.py status
 `--approve`/`--confirm` flags are explicit human actions; no command clicks a browser or submits an
 application on its own.
 
+### Local UI startup
+
+```powershell
+python scripts/runtime/ui_server.py
+# open http://127.0.0.1:8765 (use --port N or --profile-dir PATH server-side if needed)
+```
+
+The UI talks only to the local `/api/*` endpoints above; it never receives the profile root path
+or credentials/secrets.
+
 ## End-to-end workflow service (Phase 6)
 
 `workflow_service.py` coordinates the existing services without duplicating matching, Answer Bank,
@@ -282,6 +292,35 @@ Workflow stages: `Discovered`, `Analyzed`, `Ready for review`, `Resume prepared`
 `Application questions reviewed`, `Ready for submission`, `Submitted by user`,
 `Follow-up / completed`. Existing `guard.py`, `presubmit.py`, `archive.py`, CAPTCHA handoff, and
 Answer Bank approval rules remain authoritative.
+
+## Local UI API adapter (Phase 7)
+
+`ui_api_service.py` is a small JSON API adapter used by `scripts/runtime/ui_server.py`; it calls
+the existing services, validates all browser inputs, keeps the active profile root server-side,
+rejects browser-supplied path fields, and strips paths/credentials from responses.
+
+- `startup_state(root=None)` — first-screen routing from existing profile/readiness services without
+  writing: `onboarding` (welcome/resume/review/profile/answers/preferences/readiness steps),
+  `main` when profile + resume tailoring readiness are Ready, or `recovery` for invalid profiles.
+- `initialize_onboarding` — explicit POST `/api/onboarding/init`; idempotent and preserves existing
+  files. Other lifecycle endpoints: `/api/startup`, `/api/profile`, `/api/readiness`,
+  `/api/resume/status`, `/api/resume/review`, `/api/resume/upload`, `/api/resume/confirm`,
+  `/api/answers` plus `/approve` and `/revoke`, `/api/preferences`, `/api/tracker/init`.
+- Resume upload accepts JSON `{filename, content}` where content is base64; validates extension
+  (PDF/DOCX/TXT/MD), non-empty content, plain filename without paths/traversal, and configurable
+  size limit (10 MB default); writes only to a temporary directory and delegates preservation/
+  extraction to `resume_service`. Editable review uses `resume_service.update_review_artifact`
+  (allowed fields only, forbidden identifiers rejected, never confirms); confirmation requires
+  explicit `{"approve": true}`.
+- Answer Bank add ignores browser-provided approval state and always saves through
+  `add_question` (needs_review/restricted); approve/revoke go through answer_bank_service and
+  restricted approval is refused. Preferences validate via `validate_preferences` and save via
+  `save_preferences`; profile saves validate via `profile_service.validate_profile`.
+- `dispatch(method, path, payload, root=None, max_upload_bytes=...)` returns `(status, JSON)` for
+  the HTTP layer. Security: loopback binding, same-origin/Sec-Fetch checks for mutations, no CORS
+  headers, strict CSP/nosniff/frame-deny/no-store headers, request body size limits, allowlisted
+  static assets with path-traversal rejection, no request-body logging, and no arbitrary filesystem
+  endpoint.
 
 ## Terminal examples
 

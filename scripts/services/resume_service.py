@@ -500,6 +500,107 @@ def load_review_artifact(root=None) -> dict | None:
     return artifact if isinstance(artifact, dict) else None
 
 
+_REVIEW_IDENTITY_FIELDS = (
+    "legal_name", "email", "phone", "location", "linkedin", "portfolio",
+)
+_REVIEW_LIST_FIELDS = ("education", "skills", "projects", "certifications")
+_REVIEW_EXTRA_LISTS = ("employers", "job_titles", "employment_dates",
+                       "professional_experience")
+_ALLOWED_REVIEW_KEYS = {
+    "identity", "experience", "missing_sections", *_REVIEW_LIST_FIELDS,
+    *_REVIEW_EXTRA_LISTS,
+}
+
+
+def update_review_artifact(extracted: dict, root=None) -> dict:
+    """Validate and update the unconfirmed resume review draft; never confirms or invents data."""
+    if not isinstance(extracted, dict):
+        return {"ok": False, "error": "extracted review data must be an object"}
+    unknown = sorted(set(extracted) - _ALLOWED_REVIEW_KEYS)
+    if unknown:
+        return {"ok": False, "error": "unexpected review fields: " + ", ".join(unknown)}
+    forbidden = privacy.find_forbidden_keys(extracted)
+    if forbidden:
+        return {"ok": False,
+                "error": "forbidden sensitive identifier fields: " + ", ".join(forbidden)}
+    artifact_path = profile_paths.resume_review_artifact(root)
+    artifact = storage.read_json(artifact_path, default=None)
+    if not isinstance(artifact, dict) or not isinstance(artifact.get("extracted"), dict):
+        return {"ok": False, "error": "no resume review artifact found"}
+    if artifact.get("confirmed") is True:
+        return {"ok": False, "error": "confirmed resume review cannot be edited"}
+    identity = extracted.get("identity", {})
+    if identity is None:
+        identity = {}
+    if not isinstance(identity, dict):
+        return {"ok": False, "error": "identity must be an object"}
+    extra_identity = sorted(set(identity) - set(_REVIEW_IDENTITY_FIELDS + (
+        "address", "website",
+    )))
+    if extra_identity:
+        return {"ok": False,
+                "error": "unexpected identity fields: " + ", ".join(extra_identity)}
+    cleaned = {"identity": {}}
+    for field in _REVIEW_IDENTITY_FIELDS:
+        value = identity.get(field, "")
+        if value is None:
+            value = ""
+        if not isinstance(value, str):
+            return {"ok": False, "error": f"identity.{field} must be a string"}
+        cleaned["identity"][field] = value.strip()
+    for section in _REVIEW_LIST_FIELDS + _REVIEW_EXTRA_LISTS:
+        value = extracted.get(section, [])
+        if value is None:
+            value = []
+        if not isinstance(value, list):
+            return {"ok": False, "error": f"{section} must be a list"}
+        if section == "experience":
+            entries = []
+            for index, item in enumerate(value):
+                if isinstance(item, str):
+                    entries.append({"title": item.strip(), "employer": "", "dates": "",
+                                    "details": []})
+                    continue
+                if not isinstance(item, dict):
+                    return {"ok": False,
+                            "error": f"experience[{index}] must be an object or string"}
+                unknown_entry = sorted(set(item) - {"title", "employer", "dates", "details"})
+                if unknown_entry:
+                    return {"ok": False, "error": "unexpected experience fields: " +
+                                                  ", ".join(unknown_entry)}
+                details = item.get("details") or []
+                if isinstance(details, str):
+                    details = [line.strip() for line in details.splitlines() if line.strip()]
+                if not isinstance(details, list) or any(
+                        not isinstance(line, str) for line in details):
+                    return {"ok": False,
+                            "error": f"experience[{index}].details must be a list"}
+                entries.append({
+                    "title": str(item.get("title") or "").strip(),
+                    "employer": str(item.get("employer") or "").strip(),
+                    "dates": str(item.get("dates") or "").strip(),
+                    "details": [line.strip() for line in details if line.strip()],
+                })
+            cleaned[section] = entries
+        else:
+            if any(not isinstance(item, str) for item in value):
+                return {"ok": False, "error": f"{section} entries must be strings"}
+            cleaned[section] = [item.strip() for item in value if item.strip()]
+    if "missing_sections" in extracted:
+        missing = extracted["missing_sections"]
+        if not isinstance(missing, list) or any(not isinstance(item, str) for item in missing):
+            return {"ok": False, "error": "missing_sections must be a list of strings"}
+        cleaned["missing_sections"] = [item.strip() for item in missing if item.strip()]
+    artifact = dict(artifact)
+    artifact["extracted"] = cleaned
+    artifact["status"] = "needs_review"
+    artifact["confirmed"] = False
+    artifact["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+    storage.write_json(artifact_path, artifact)
+    return {"ok": True, "status": "needs_review", "confirmed": False,
+            "extracted": cleaned, "updated_at": artifact["updated_at"]}
+
+
 def confirm_review(root=None, approve: bool = False, review_path=None) -> dict:
     """Persist reviewed resume fields only after explicit approval."""
     path = Path(review_path) if review_path is not None else profile_paths.resume_review_artifact(root)

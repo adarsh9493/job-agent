@@ -15,7 +15,8 @@ from . import profile_service, storage  # noqa: E402
 
 # Known preference keys and their expected shapes. Unknown keys are preserved with a warning so
 # newer UI fields do not break older services. No defaults are invented.
-LIST_KEYS = ("target_titles", "locations", "work_modes", "exclusions")
+LIST_KEYS = ("target_titles", "locations", "work_modes", "employment_types", "exclusions",
+             "hard_exclusions")
 STRING_KEYS = ("notice_period", "start_date", "cover_letter_tone")
 BOOL_OR_NULL_KEYS = ("relocation", "willing_to_relocate")
 SCALAR_OR_NULL_KEYS = ("salary_floor", "salary_expectations")

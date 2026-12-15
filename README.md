@@ -147,6 +147,51 @@ python scripts/runtime/match_job.py rank --job-folder folderA --job-folder folde
   approved-company filtering, source adapters, dedupe/tracker/guard gates, and user exclusions.
   Approved Answer Bank/service and confirmed-profile rules from onboarding remain unchanged.
 
+## Local graphical UI (Phase 7)
+
+A zero-dependency local web UI is included for profile onboarding and basic management. It uses
+vanilla HTML/CSS/JS served by Python's standard-library HTTP server and a small loopback-only API
+adapter (`scripts/runtime/ui_server.py` + `scripts/services/ui_api_service.py`) that calls the
+existing services. No frontend framework, cloud database, external AI API, or new dependency is
+required, and the browser never chooses filesystem paths or receives credentials/secrets.
+
+```powershell
+# Start the local app (uses the default profile root or JOB_AGENT_PROFILE_DIR)
+python scripts/runtime/ui_server.py
+# open http://127.0.0.1:8765 in a browser; use --port N to choose another port
+```
+
+- **First-time routing:** `GET /api/startup` uses the existing readiness service as the source of
+  truth and never writes/initializes silently. No profile → welcome/onboarding; profile initialized
+  but no/incomplete resume → resume/review/profile step; unconfirmed review → review step; ready
+  profile → main shell; invalid profile → recovery guidance with no overwrite.
+- **Onboarding flow:** Welcome + explicit local profile initialization → resume upload (PDF, DOCX,
+  TXT, MD; validated type/size; local-only; original master resume preserved, never overwritten) →
+  editable extraction review (contact, education, employers/titles/dates, experience, skills,
+  projects, certifications; unconfirmed until explicit confirm; no invented or inferred legal/
+  salary fields) → Answer Bank manager (add/edit/delete/approve/revoke; new answers start
+  `needs_review`; restricted legal questions require per-use confirmation and cannot be approved
+  for automatic reuse) → optional job preferences (target titles, locations, work modes,
+  employment types, relocation, salary floor, exclusions, notice period, start date, cover letter
+  tone; no invented defaults; backend validation) → readiness check (independent statuses for
+  profile, resume tailoring, job scanning, Answer Bank reuse, application fill, preferences,
+  tracker; optional tracker init; next steps).
+- **Main shell:** navigation for Dashboard, Find Jobs, My Applications, My Resume, Answer Bank, Job
+  Preferences, and Profile Settings. Dashboard/Find Jobs/My Applications display clear Phase 8
+  placeholders with no fabricated jobs or metrics; Answer Bank, Job Preferences, Profile Settings,
+  My Resume status, and readiness are functional; users can return to profile editing.
+- **Security/privacy:** static files are allowlisted with path-traversal rejection; API rejects
+  browser-supplied filesystem paths, validates all inputs server-side, checks same-origin requests,
+  sends CSP/nosniff/frame-deny/no-store headers, redacts secrets, strips local paths from API
+  responses, never exposes vault/credentials, and preserves the Git-ignored profile root and
+  `JOB_AGENT_PROFILE_DIR` isolation. Resume data is never sent externally.
+- **Current limitations / Phase 8:** job-search dashboard, ranked opportunity review, resume
+  preparation, and application workflow UI screens are planned for Phase 8; existing terminal
+  workflow commands remain available. The local server binds loopback by default and has no
+  authentication layer (intended for one user on one computer).
+
+UI backend details are documented in [scripts/services/README.md](scripts/services/README.md).
+
 ## End-to-end workflow
 
 `scripts/services/workflow_service.py` coordinates the existing services; `scripts/runtime/workflow.py`
@@ -258,10 +303,13 @@ agent/            Canonical instructions - the only place to edit
   MODEL_POLICY.md   light vs heavy model tiers
   mcp.json          canonical MCP servers
 scripts/          Executable helpers (no policy text)
-  runtime/          boot, state, answers, onboarding, match_job, tracker, queue, sweep, events,
-                    creds, mail, guard, presubmit, checkpoint, migration, archive
-  services/         reusable onboarding/profile/answer-bank/preferences/tracker/readiness and
-                    full-JD matching backend (README.md documents the UI-ready interfaces)
+  runtime/          boot, state, answers, onboarding, match_job, workflow, ui_server, tracker,
+                    queue, sweep, events, creds, mail, guard, presubmit, checkpoint, migration,
+                    archive
+  services/         reusable onboarding/profile/answer-bank/preferences/tracker/readiness,
+                    full-JD matching, workflow, and local UI API adapter (README.md documents
+                    the interfaces)
+  ui/               static onboarding/main-shell assets (index.html, styles.css, app.js)
   scan/             fresh_scan
   tailoring/        gen, build_all, render_pdf, verify_pdf, match_score
   maintenance/      MAINTAIN.md, sync_adapters, context_report, validate_all, dry_run

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Job Agent</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-frame">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">JA</span>
+          <span class="brand-name">Job Agent</span>
+        </div>
+        <div id="status-pill" class="pill pill-neutral" role="status">Loading…</div>
+      </header>
+      <main id="view" class="view" aria-live="polite">
+        <section class="card loading-card">
+          <h1>Loading Job Agent…</h1>
+          <p class="muted">Checking your local profile and readiness.</p>
+        </section>
+      </main>
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    </div>
+    <noscript>
+      <div class="noscript">Job Agent needs JavaScript enabled for this local interface.</div>
+    </noscript>
+    <script src="/app.js"></script>
+  </body>
+</html>

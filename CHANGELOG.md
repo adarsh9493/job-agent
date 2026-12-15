@@ -5,6 +5,41 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 7 - UI foundation and first-time user onboarding (2026-12-15)
+
+- Added zero-dependency local graphical UI: static vanilla HTML/CSS/JS in `scripts/ui/`, a small
+  loopback-only HTTP server `scripts/runtime/ui_server.py` (stdlib `ThreadingHTTPServer`), and a
+  JSON API adapter `scripts/services/ui_api_service.py` calling existing services. No frontend
+  framework, cloud service, external AI API, new dependency, or browser-provided filesystem paths.
+- Startup routing uses the existing readiness service as source of truth and never writes on
+  startup: no profile -> onboarding welcome; incomplete/unconfirmed resume -> resume/review/profile
+  step; ready profile+resume -> main shell; invalid profile -> recovery screen with errors/guidance
+  and no overwrite. Explicit POST `/api/onboarding/init` is idempotent and non-overwriting.
+- Guided onboarding: welcome/local profile init; PDF/DOCX/TXT/MD upload with type/size/plain-name
+  validation, progress, local-only processing, original master resume preservation and
+  no-overwrite protection; editable extraction review (contact, education, experience/employers/
+  titles/dates, skills, projects, certifications) with explicit confirmation and no inferred legal/
+  salary fields; functional Answer Bank manager (add/edit/delete/approve/revoke, needs-review,
+  restricted reasons, no automatic approval, no JSON editing); optional preferences form (no
+  invented defaults, backend validation, all existing fields including employment types); readiness
+  check with independent operation states, next steps, explicit tracker init, and Enter Job Agent
+  completion when minimum profile/resume readiness is met.
+- Added main application shell navigation (Dashboard, Find Jobs, My Applications, My Resume, Answer
+  Bank, Job Preferences, Profile Settings); Dashboard/Find Jobs/My Applications are clear Phase 8
+  placeholders with no fake data; Answer Bank, preferences, profile settings, resume status, and
+  readiness are functional.
+- Added `resume_service.update_review_artifact` for validated editable review drafts; added
+  `employment_types`/`hard_exclusions` to preference list validation; updated README, SETUP, and
+  services README with UI startup, architecture, security/privacy behavior, and limitations.
+- Security: loopback binding, same-origin/Sec-Fetch checks, no CORS headers, CSP/nosniff/frame-deny/
+  no-store headers, body limits, allowlisted static assets with traversal rejection, no path fields
+  accepted from browser, server-side profile root only, path/secret redaction in API responses, no
+  request logging, and no access to credentials/vault. `my_profile/` remains Git-ignored.
+- Added `tests/test_ui.py` (16 API/routing/security tests) and `tests/test_ui_browser.py` (real
+  Chromium onboarding-to-main smoke test); full suite 212 tests / 0 failures / 1 skipped, and
+  `validate_all.py` green. Verified actual local server startup and browser onboarding flow.
+  Legacy `data/` and backup ZIP remain untouched.
+
 ### Phase 6 - end-to-end workflow and OpenCode integration (2026-12-15)
 
 - Added reusable orchestration `scripts/services/workflow_service.py` and thin terminal adapter
