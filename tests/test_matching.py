@@ -604,6 +604,7 @@ class DiscoveryAndCliTests(unittest.TestCase):
         self.assertEqual(fresh_scan.classify_title("Sales Representative")["scope"], "excluded")
 
     def test_cli_analyze_evaluate_rank_and_profile_isolation(self):
+        default_profile_existed = (ROOT / "my_profile").exists()
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir) / "profile"
             profile_service.initialize_profile(root)
@@ -636,7 +637,7 @@ class DiscoveryAndCliTests(unittest.TestCase):
             report = json.loads(ranked.stdout)
             self.assertEqual(report["ranked"][0]["job"]["url"],
                              "https://example.com/ranked")
-            self.assertFalse((ROOT / "my_profile").exists())
+            self.assertEqual((ROOT / "my_profile").exists(), default_profile_existed)
 
     def test_service_evaluate_loads_profile_from_explicit_root(self):
         with tempfile.TemporaryDirectory() as temp_dir:

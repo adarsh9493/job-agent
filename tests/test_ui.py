@@ -609,6 +609,7 @@ class LocalServerSecurityTests(unittest.TestCase):
 
 class ServerStartupIsolationTests(unittest.TestCase):
     def test_server_subprocess_uses_profile_env_and_never_initializes_on_startup(self):
+        default_profile_existed = (ROOT / "my_profile").exists()
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir) / "ui-profile"
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -618,7 +619,7 @@ class ServerStartupIsolationTests(unittest.TestCase):
                    "PYTHONDONTWRITEBYTECODE": "1"}
             process = subprocess.Popen(
                 [sys.executable, "-B", str(ROOT / "scripts" / "runtime" / "ui_server.py"),
-                 "--port", str(port)],
+                 "--port", str(port), "--no-browser"],
                 cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
             try:
@@ -649,7 +650,7 @@ class ServerStartupIsolationTests(unittest.TestCase):
                 self.assertEqual(payload["screen"], "onboarding")
                 self.assertEqual(payload["step"], "welcome")
                 self.assertFalse(root.exists())
-                self.assertFalse((ROOT / "my_profile").exists())
+                self.assertEqual((ROOT / "my_profile").exists(), default_profile_existed)
             finally:
                 process.terminate()
                 try:

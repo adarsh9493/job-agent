@@ -316,7 +316,7 @@ def _upsert_entry(state: dict, job: dict, jd_text: str, match_result: dict,
 def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=7,
                   today=None, require_fresh=True, jd_fetcher=None, scanner=None,
                   companies=None, profile=None, preferences=None,
-                  candidate_evidence=None) -> dict:
+                  candidate_evidence=None, scan_report=None) -> dict:
     """Discover, filter, retrieve JD, analyze, evaluate, and rank opportunities."""
     if postings is None and callable(scanner):
         try:
@@ -349,6 +349,11 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
         warnings.append("no approved companies configured; all postings are filtered out")
     if candidate_evidence.get("warnings"):
         warnings.extend(candidate_evidence["warnings"])
+    if isinstance(scan_report, dict):
+        for warning in scan_report.get("warnings") or []:
+            text = str(warning).strip()
+            if text and text not in warnings:
+                warnings.append(text)
 
     state = load_workflow_state(root)
     filtered = []
@@ -439,6 +444,8 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
         "filters": {"include_adjacent": include_adjacent, "max_days": max_days,
                     "require_fresh": require_fresh},
     }
+    if isinstance(scan_report, dict):
+        state["last_discovery"]["scan_report"] = copy.deepcopy(scan_report)
     save_workflow_state(state, root)
 
     opportunities = []
@@ -669,13 +676,20 @@ def inspect_opportunity(root=None, key=None) -> dict:
         "ok": True,
         "workflow_key": key,
         "workflow_state": entry.get("state"),
+        "selected": bool(entry.get("selected")),
         "job": copy.deepcopy(entry.get("job", {})),
         "match": copy.deepcopy(entry.get("match", {})),
+        "jd_text": str(entry.get("jd_text") or ""),
         "resume": copy.deepcopy(entry.get("resume", {})),
         "questions": copy.deepcopy(entry.get("questions", [])),
+        "questions_reviewed": bool(entry.get("questions_reviewed")),
+        "legal_confirmations": copy.deepcopy(entry.get("legal_confirmations", {})),
         "submission": copy.deepcopy(entry.get("submission", {})),
+        "follow_up_note": str(entry.get("follow_up_note") or ""),
         "folder": entry.get("folder", ""),
         "history": copy.deepcopy(entry.get("history", [])),
+        "created_at": entry.get("created_at", ""),
+        "updated_at": entry.get("updated_at", ""),
     }
 
 
@@ -740,6 +754,13 @@ def select_opportunity(root=None, key=None, today=None) -> dict:
 
 def _tailoring_brief(entry: dict, evidence: dict) -> dict:
     result = entry.get("match", {})
+    strong = list(result.get("strong_matching_qualifications", []))
+    transferable = list(result.get("transferable_experience", []))
+    gaps = list(dict.fromkeys([
+        *result.get("missing_qualifications", []),
+        *result.get("mandatory_requirement_gaps", []),
+        *result.get("preferred_qualification_gaps", []),
+    ]))
     return {
         "schema_version": 1,
         "workflow_key": entry.get("key"),
@@ -758,6 +779,20 @@ def _tailoring_brief(entry: dict, evidence: dict) -> dict:
             "tier", "tier_label", "match_score", "status",
             *REVIEW_FIELDS,
         )},
+        "recommendations": {
+            "emphasize": [
+                {"item": item, "basis": "matched directly to confirmed candidate evidence"}
+                for item in strong
+            ],
+            "transferable": [
+                {"item": item, "basis": "related confirmed candidate evidence; label clearly"}
+                for item in transferable
+            ],
+            "do_not_add": [
+                {"item": item, "basis": "no verified candidate evidence; do not claim this"}
+                for item in gaps
+            ],
+        },
         "rules": [
             "Use only verified candidate evidence from the confirmed profile/master resume.",
             "Never add skills, accomplishments, responsibilities, or experience not present in "
@@ -950,6 +985,8 @@ def prepare_resume(root=None, key=None, *, builder=None, render=True,
         "last_error": "",
         "prepared_at": _now(),
         "brief": str(brief_path),
+        "rejected_at": "",
+        "reject_note": "",
     })
     _transition(entry, STAGE_RESUME_PREPARED, "resume documents generated")
     state["opportunities"][key] = entry
@@ -992,6 +1029,327 @@ def approve_resume(root=None, key=None, approve=False, note="") -> dict:
     return {"ok": True, "workflow_key": key, "workflow_state": entry["state"],
             "resume_reviewed": True,
             "generated_files": entry["resume"].get("generated_files", [])}
+
+
+_TAILORING_EDITABLE_KEYS = (
+    "summary", "skills", "project_order", "cover_paras", "cover_company", "cover_addr",
+)
+_TAILORING_STRUCTURAL_KEYS = {"key", "folder"}
+
+
+def _clean_tailoring_config(config) -> tuple[dict | None, str]:
+    if not isinstance(config, dict):
+        return None, "tailoring config must be a JSON object"
+    unknown = sorted(
+        set(config) - set(_TAILORING_EDITABLE_KEYS) - _TAILORING_STRUCTURAL_KEYS
+    )
+    if unknown:
+        return None, "unexpected tailoring fields: " + ", ".join(unknown)
+    cleaned: dict = {}
+    for key in ("summary", "cover_company", "cover_addr"):
+        value = config.get(key, "")
+        if value is None:
+            value = ""
+        if not isinstance(value, str):
+            return None, f"{key} must be a string"
+        cleaned[key] = value.strip()
+    skills = config.get("skills", [])
+    if skills is None:
+        skills = []
+    if not isinstance(skills, list):
+        return None, "skills must be a list of [label, text] pairs"
+    cleaned_skills = []
+    for index, item in enumerate(skills):
+        if isinstance(item, dict):
+            label = item.get("label", item.get("name", ""))
+            text = item.get("text", item.get("value", ""))
+        elif isinstance(item, (list, tuple)) and len(item) == 2:
+            label, text = item
+        else:
+            return None, f"skills[{index}] must be a [label, text] pair"
+        if not isinstance(label, str) or not isinstance(text, str):
+            return None, f"skills[{index}] must contain text values"
+        label = label.strip()
+        text = text.strip()
+        if not label and not text:
+            continue
+        if not label or not text:
+            return None, f"skills[{index}] requires both a label and text"
+        cleaned_skills.append([label, text])
+    cleaned["skills"] = cleaned_skills
+    for key in ("project_order", "cover_paras"):
+        value = config.get(key, [])
+        if value is None:
+            value = []
+        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+            return None, f"{key} must be a list of strings"
+        cleaned[key] = [item.strip() for item in value if item.strip()]
+    return cleaned, ""
+
+
+def ensure_tailoring_brief(root=None, key=None, today=None) -> dict:
+    """Write the job workspace + tailoring brief from verified evidence without needing config."""
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    if entry.get("match", {}).get("analysis_completeness") == "missing":
+        return {"ok": False, "error": "full job description unavailable; attach JD before tailoring",
+                "workflow_key": key, "workflow_state": entry.get("state")}
+    evidence = evidence_service.load_candidate_evidence(root)
+    if not evidence.get("usable"):
+        return {"ok": False, "error": "confirmed profile has no usable evidence for tailoring",
+                "workflow_key": key, "workflow_state": entry.get("state"),
+                "candidate_warnings": evidence.get("warnings", [])}
+    folder = _resolve_folder(entry, root, today)
+    entry["folder"] = str(folder)
+    artifacts = _write_job_artifacts(entry, folder, root)
+    brief = _tailoring_brief(entry, evidence)
+    brief_path = folder / "tailoring-brief.json"
+    storage.write_json(brief_path, brief)
+    artifacts["tailoring_brief"] = str(brief_path)
+    resume = entry.setdefault("resume", {})
+    resume["brief"] = str(brief_path)
+    entry["updated_at"] = _now()
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {
+        "ok": True,
+        "workflow_key": key,
+        "workflow_state": entry.get("state"),
+        "status": "Tailoring brief ready",
+        "brief": brief,
+        "artifacts": artifacts,
+    }
+
+
+def save_tailoring_config(root=None, key=None, config=None, today=None) -> dict:
+    """Validate a reviewable tailoring config against verified evidence and store tailoring.json."""
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    cleaned, error = _clean_tailoring_config(config)
+    if cleaned is None:
+        return {"ok": False, "error": error}
+    evidence = evidence_service.load_candidate_evidence(root)
+    validation = validate_tailoring_config(cleaned, evidence)
+    if not validation["valid"]:
+        return {
+            "ok": False,
+            "error": "tailoring contains unsupported terms with no verified candidate evidence: "
+                     + ", ".join(validation["unsupported_terms"]),
+            "unsupported_terms": validation["unsupported_terms"],
+        }
+    if not entry.get("selected") and not entry.get("folder"):
+        selected = select_opportunity(root, key, today=today)
+        if not selected.get("ok"):
+            return selected
+        state = load_workflow_state(root)
+        entry = state["opportunities"][key]
+    folder = _resolve_folder(entry, root, today)
+    folder.mkdir(parents=True, exist_ok=True)
+    payload = dict(cleaned)
+    payload["key"] = folder.name
+    payload["folder"] = folder.name
+    storage.write_json(folder / "tailoring.json", payload)
+    entry["folder"] = str(folder)
+    entry["updated_at"] = _now()
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {"ok": True, "workflow_key": key, "config": payload, "validation": validation}
+
+
+def reject_resume(root=None, key=None, note="") -> dict:
+    """Return a generated resume to editing without approving it; keeps artifacts/config intact."""
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    submission = entry.get("submission") or {}
+    if submission.get("approved") or submission.get("submitted") or entry.get("state") in (
+            STAGE_SUBMITTED, STAGE_FOLLOW_UP):
+        return {"ok": False,
+                "error": "cannot reject a resume after submission approval or submission"}
+    resume = entry.setdefault("resume", {})
+    if not resume.get("prepared"):
+        return {"ok": False, "error": "no generated resume to reject"}
+    resume["prepared"] = False
+    resume["reviewed"] = False
+    resume["rejected_at"] = _now()
+    resume["reject_note"] = str(note or "")
+    if entry.get("state") in (STAGE_RESUME_PREPARED, STAGE_QUESTIONS_REVIEWED):
+        _transition(entry, STAGE_READY_REVIEW, "generated resume rejected; returned to editing")
+    entry["updated_at"] = _now()
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {
+        "ok": True,
+        "workflow_key": key,
+        "workflow_state": entry.get("state"),
+        "resume_reviewed": False,
+        "rejected_at": resume["rejected_at"],
+    }
+
+
+def _safe_document_name(value) -> str | None:
+    name = str(value or "").strip()
+    if not name or name != Path(name).name or "/" in name or "\\" in name:
+        return None
+    if name in (".", "..") or "\x00" in name or ".." in name:
+        return None
+    if Path(name).suffix.lower() != ".pdf":
+        return None
+    return name
+
+
+def _inside_roots(path: Path, roots: list[Path]) -> bool:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    for root in roots:
+        try:
+            root_resolved = Path(root).resolve()
+        except OSError:
+            continue
+        if resolved == root_resolved or root_resolved in resolved.parents:
+            return True
+    return False
+
+
+def _allowed_document_roots(root=None) -> list[Path]:
+    return [
+        profile_paths.current_dir(root),
+        profile_paths.archive_dir(root),
+        profile_paths.generated_resumes(root),
+        profile_paths.generated_cover_letters(root),
+    ]
+
+
+def _document_candidates(entry: dict, folder: Path, root=None) -> list[Path]:
+    out: list[Path] = []
+    folder_name = folder.name
+    for base in (folder,
+                 profile_paths.generated_resumes(root) / folder_name,
+                 profile_paths.generated_cover_letters(root) / folder_name):
+        if base.is_dir():
+            try:
+                out.extend(sorted(base.glob("*.pdf")))
+            except OSError:
+                pass
+    for raw in (entry.get("resume") or {}).get("generated_files") or []:
+        if isinstance(raw, str) and raw.strip():
+            out.append(Path(raw))
+    return out
+
+
+def generated_documents(root=None, key=None, today=None) -> dict:
+    """Safe metadata for the generated resume/cover-letter PDFs tied to one opportunity."""
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    folder = _resolve_folder(entry, root, today)
+    roots = _allowed_document_roots(root)
+    docs: dict[str, dict] = {}
+    for candidate in _document_candidates(entry, folder, root):
+        name = _safe_document_name(candidate.name)
+        if not name or name in docs:
+            continue
+        if not _inside_roots(candidate, roots) or not candidate.is_file():
+            continue
+        kind = "Cover letter" if "cover" in name.lower() else "Resume"
+        try:
+            size = candidate.stat().st_size
+            updated = datetime.fromtimestamp(candidate.stat().st_mtime).astimezone().isoformat(
+                timespec="seconds"
+            )
+        except OSError:
+            size = 0
+            updated = ""
+        docs[name] = {"name": name, "kind": kind, "available": True,
+                      "size_bytes": size, "updated_at": updated}
+    resume = entry.get("resume") or {}
+    return {
+        "ok": True,
+        "workflow_key": key,
+        "documents": sorted(docs.values(),
+                            key=lambda item: (0 if item["kind"] == "Resume" else 1,
+                                              item["name"])),
+        "resume": {
+            "prepared": bool(resume.get("prepared")),
+            "reviewed": bool(resume.get("reviewed")),
+            "prepared_at": resume.get("prepared_at", ""),
+            "reviewed_at": resume.get("reviewed_at", ""),
+            "review_note": resume.get("review_note", ""),
+            "rejected_at": resume.get("rejected_at", ""),
+            "reject_note": resume.get("reject_note", ""),
+            "last_error": str(resume.get("last_error") or ""),
+            "requires_review": bool(resume.get("prepared") and not resume.get("reviewed")),
+            "has_brief": bool((folder / "tailoring-brief.json").is_file()),
+            "has_config": bool((folder / "tailoring.json").is_file()),
+        },
+    }
+
+
+def resolve_document(root=None, key=None, name=None, today=None) -> dict:
+    """Resolve one generated PDF by safe basename under approved profile directories."""
+    safe_name = _safe_document_name(name)
+    if not safe_name:
+        return {"ok": False, "error": "invalid document name"}
+    info = generated_documents(root, key, today)
+    if not info.get("ok"):
+        return info
+    if safe_name not in {document["name"] for document in info["documents"]}:
+        return {"ok": False, "error": "document not found"}
+    state = load_workflow_state(root)
+    entry = state["opportunities"][key]
+    folder = _resolve_folder(entry, root, today)
+    roots = _allowed_document_roots(root)
+    for candidate in _document_candidates(entry, folder, root):
+        if candidate.name != safe_name:
+            continue
+        if not _inside_roots(candidate, roots) or not candidate.is_file():
+            continue
+        kind = "Cover letter" if "cover" in safe_name.lower() else "Resume"
+        return {"ok": True, "name": safe_name, "kind": kind, "path": str(candidate)}
+    return {"ok": False, "error": "document not available"}
+
+
+def tailoring_workspace(root=None, key=None, today=None) -> dict:
+    """Reviewable tailoring state (brief, config, validation, generated docs) with no raw paths."""
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    folder = _resolve_folder(entry, root, today)
+    brief = storage.read_json(folder / "tailoring-brief.json", default=None)
+    if not isinstance(brief, dict):
+        brief = None
+    config = storage.read_json(folder / "tailoring.json", default=None)
+    if not isinstance(config, dict):
+        config = None
+    evidence = evidence_service.load_candidate_evidence(root)
+    validation = validate_tailoring_config(config, evidence) if config is not None else None
+    base = storage.read_json(profile_paths.tailoring_base(root), default=None)
+    project_keys = sorted(base["PROJECTS"].keys()) if (
+        isinstance(base, dict) and isinstance(base.get("PROJECTS"), dict)
+    ) else []
+    docs_info = generated_documents(root, key, today)
+    return {
+        "ok": True,
+        "workflow_key": key,
+        "workflow_state": entry.get("state"),
+        "job": copy.deepcopy(entry.get("job", {})),
+        "brief": brief,
+        "config": config,
+        "config_validation": validation,
+        "project_keys": project_keys,
+        "tailoring_base_present": isinstance(base, dict),
+        "documents": docs_info.get("documents", []) if docs_info.get("ok") else [],
+        "resume": docs_info.get("resume", {}) if docs_info.get("ok") else {},
+    }
 
 
 def _question_record(entry: dict, question: str) -> dict | None:

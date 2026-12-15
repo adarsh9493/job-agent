@@ -226,12 +226,14 @@ Start the local graphical application (no frontend build step or extra dependenc
 ```powershell
 # default profile root, or set JOB_AGENT_PROFILE_DIR first for an isolated profile
 python scripts\runtime\ui_server.py
-# open the printed URL, usually http://127.0.0.1:8765
+# the printed URL (usually http://127.0.0.1:8765) opens in your default browser automatically
 ```
 
-Options: `--port <N>` (default 8765; `0` picks a free port) and `--profile-dir <path>` (server-side
-only; the browser cannot choose filesystem paths). The server binds loopback only and keeps all
-profile data in the resolved profile root.
+Options: `--port <N>` (default 8765; `0` picks a free port), `--no-browser` (print the URL without
+opening a browser), and `--profile-dir <path>` (server-side only; the browser cannot choose
+filesystem paths). The server binds loopback only and keeps all profile data in the resolved profile
+root. Discovery contacts the approved companies' career boards through the existing scanner
+adapters; roles without a scanner adapter are reported as unscored/unsearched.
 
 First-time experience:
 
@@ -255,12 +257,34 @@ First-time experience:
    requirements are ready.
 
 The main shell provides Dashboard, Find Jobs, My Applications, My Resume, Answer Bank, Job
-Preferences, and Profile Settings navigation. Dashboard/Find Jobs/My Applications are clear Phase
-8 placeholders (no fake data); Answer Bank, preferences, profile editing, resume status, and
-readiness are functional. Invalid profiles route to a recovery screen with guidance and are never
-overwritten. The local API adapter and security behavior are documented in
-[scripts/services/README.md](scripts/services/README.md) and [README.md](README.md); Phase 8 will
-add the job-search, matching review, resume-preparation, and application workflow screens.
+Preferences, and Profile Settings navigation, all backed by real services and stored records:
+
+1. **Dashboard:** readiness plus real counts (discovered opportunities, tiers, application states,
+   tracker rows), follow-ups due, review items, last scan details, and recent workflow activity.
+2. **Find Jobs:** manage approved companies, review preferences/exclusions, run discovery (strict
+   tester titles by default; optional adjacent-title review; 1–30 day freshness), filter/sort
+   opportunities across Tier A/B/C and Incomplete, and inspect omitted/filtered entries. Select an
+   opportunity to open its workspace: paste or upload a job description if missing (re-evaluates),
+   review match evidence and constraints, confirm legal/eligibility items per application.
+3. **Resume tailoring (inside the opportunity workspace):** generate the verified-evidence brief,
+   fill the reviewable configuration form (no JSON editing), generate PDFs, preview/download, and
+   explicitly approve or reject the generated version. The master resume is never overwritten.
+4. **Questions & Answer Bank:** check questions against the existing Answer Bank, record user
+   answers (new answers start as needs review; legal/immigration/sponsorship answers are
+   restricted and require per-application confirmation), explicitly approve eligible answers, and
+   mark questions reviewed.
+5. **Submission & human approval:** check blockers, explicitly approve manual submission, submit
+   yourself in your visible browser (CAPTCHA/portal steps included), then record the submission
+   with an explicit confirmation dialog. The Excel tracker is updated idempotently.
+6. **My Applications / My Resume:** merged workflow and tracker records with filters, status/note
+   updates, history, and follow-ups; master vs tailored resume documents with preview/download
+   links and approval status.
+
+Discovery requires network access to the approved company boards; the existing workflow has no
+automatic JD fetcher, so attach or paste the JD for evaluated roles. Invalid profiles route to a
+recovery screen with guidance and are never overwritten. The local API adapter and security
+behavior are documented in [scripts/services/README.md](scripts/services/README.md) and
+[README.md](README.md).
 
 ## End-to-end workflow commands
 

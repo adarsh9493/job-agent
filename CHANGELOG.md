@@ -5,6 +5,72 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 8 - job discovery, opportunity review, and application workflow UI (2026-12-15)
+
+- Replaced the Find Jobs, My Applications, My Resume status and Dashboard placeholders with real
+  service-backed screens: discovery controls (approved companies with scanner adapter availability,
+  add/remove company, preferences/exclusions review, strict vs adjacent title option, 1-30 day
+  freshness, last scan metadata, partial/error states, loading states), matching-service opportunity
+  results (Tier A/B/C/Incomplete, JD completeness, evidence/gaps/constraints/confirmation items,
+  filters/search/sort, omitted and filtered-during-discovery lists), and a detailed opportunity
+  workspace with original JD, match evidence, explicit legal/eligibility confirmations, workflow
+  status/history, questions, tailoring, submission, and documents.
+- Added JD attach/paste/upload (PDF/DOCX/TXT/MD validated, pasted text max 200,000 chars) that
+  re-evaluates and re-ranks through the existing workflow; failed validation never destroys stored
+  JD/opportunity data.
+- Added resume tailoring UI in the opportunity workspace: generate the tailoring brief from
+  verified evidence, review recommended emphasis and "do not add" gaps, edit a reviewable
+  tailoring configuration form (summary, skill groups, project order, cover-letter paragraphs/
+  company/address) instead of JSON, validate technical terms against confirmed candidate evidence,
+  generate PDFs via the existing `build_all.py` builder, preview/download generated documents, and
+  explicitly approve or reject (rejection returns to editing and requires regeneration). Master
+  resume bytes are preserved; generated files stay under existing profile job/generated folders.
+- Added application-question workspace integrated with the Answer Bank: review suggestions,
+  approved-only reuse, needs-review/restricted handling, explicit per-use confirmation for
+  restricted legal/immigration/sponsorship questions (bank status stays restricted), explicit
+  approval for eligible answers, user answer saving defaulting to needs_review, editing resetting
+  approval, and reviewed-marker gating with blockers.
+- Added explicit submission workflow UI: readiness/blockers review, explicit human approval for
+  manual submission, clear instructions that Job Agent never submits automatically or bypasses
+  CAPTCHA/guards, explicit confirmation dialog before recording a user submission, idempotent
+  Excel tracker update with retry sync, and follow-up notes.
+- Added functional My Applications (merged workflow + tracker records with search/filter/sort,
+  tracker status/note update, workflow history, follow-up/followup dates, empty state, tracker
+  init), Dashboard (real readiness, discovery scan, opportunity/tier counts, application states,
+  review items, follow-ups due, recent activity, honest empty states), and My Resume (master vs
+  tailored documents, associated job/company, approval status, preview/download links, no raw
+  paths).
+- Added service extensions without duplicating business logic: `scanning_service.py` (approved
+  company scanning through existing `fresh_scan` adapters with partial/unscanned reporting and
+  offline-injectable fetcher; thread-based concurrency avoids local `queue.py` shadowing),
+  `preferences_service.add_approved_company`/`remove_approved_company`,
+  `tracker_service.list_applications`/`valid_statuses`, `tracker.py` read-only `applications`,
+  `workflow_service.ensure_tailoring_brief`/`save_tailoring_config`/`reject_resume`/
+  `tailoring_workspace`/`generated_documents`/`resolve_document`, optional `scan_report` on
+  `discover_jobs`, `storage.write_text`, and `ui_api_service` Phase 8 routes. `ui_server.py`
+  now opens the default browser on start (with `--no-browser` opt-out) and serves generated PDFs
+  through a validated, profile-confined binary endpoint.
+- Security: new endpoints reject browser path/root fields recursively, validate JD/uploads and
+  project/answer inputs server-side, keep loopback binding and same-origin/Sec-Fetch mutation
+  checks, no CORS, body limits, CSP/nosniff/frame/no-store headers for pages/API, safe PDF
+  Content-Disposition, basename + profile-directory allowlist for generated documents, path and
+  secret redaction in responses/error text, no request or profile-content logging, profile root
+  server-controlled, `JOB_AGENT_PROFILE_DIR` isolation preserved, and `my_profile/` remains
+  Git-ignored.
+- Tests: added `tests/test_ui_workflow.py` (23 offline API/service tests covering discovery
+  success/empty/partial/error/adjacent/freshness/duplicate, tiers A/B/C/incomplete, listing
+  filters/detail/redaction, JD paste/upload/failure preservation, tailoring brief/config
+  validation/unsupported terms/generation/failure/approval/rejection/master preservation/preview/
+  download/traversal, Answer Bank question behavior including restricted per-use confirmation and
+  no auto-approval, workflow blockers/explicit approval/record/idempotent tracker/recovery/follow-
+  up, tracker updates/dashboard counts/empty states/merge, new-endpoint security and env isolation)
+  and extended `tests/test_ui_browser.py` with a real Chromium discovery→JD attach→tailoring→
+  approve→restricted question→submission approval/record→tracker update→My Resume→Dashboard flow;
+  updated four isolation tests to snapshot default `my_profile` existence instead of assuming it
+  is absent on a developer machine with a local profile. Full suite 236 tests / 0 failures / 1
+  skipped (optional personal-name scan). Verified actual `ui_server.py` startup and full temporary-
+  profile browser flow; legacy `data/` and backup ZIP remain untouched.
+
 ### Phase 7 - UI foundation and first-time user onboarding (2026-12-15)
 
 - Added zero-dependency local graphical UI: static vanilla HTML/CSS/JS in `scripts/ui/`, a small

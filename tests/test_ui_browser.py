@@ -1,22 +1,108 @@
-"""Optional real-browser smoke test for the local UI (skips when Chromium is unavailable)."""
+"""Optional real-browser smoke tests for the local UI (skips when Chromium is unavailable)."""
 from __future__ import annotations
 
+import copy
+import json
 import os
 import sys
 import tempfile
 import threading
 import unittest
 import zipfile
+from datetime import date
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parents[1]
-for sub in ("scripts", "scripts/runtime"):
+for sub in ("scripts", "scripts/runtime", "scripts/scan", "scripts/tailoring"):
     path = str(ROOT / sub)
     if path not in sys.path:
         sys.path.insert(0, path)
 
+import profile_paths  # noqa: E402
 import ui_server  # noqa: E402
+from services import (  # noqa: E402
+    answer_bank_service as banks,
+    profile_service,
+    resume_service,
+    tracker_service,
+    workflow_service as wf,
+)
+
+STRONG_PROFILE = {
+    "schema_version": 1,
+    "identity": {
+        "legal_name": "Fixture User",
+        "email": "fixture@example.com",
+        "phone": "555-010-0100",
+    },
+    "work_authorization": {"status": "authorized to work in the US"},
+    "skills": ["Python", "CANoe", "HIL", "ADAS validation", "test automation",
+               "requirements analysis"],
+    "experience": [{
+        "title": "ADAS Validation Engineer",
+        "employer": "Fixture Motors",
+        "dates": "2020 - Present",
+        "details": [
+            "Developed HIL test plans and test automation for ADAS features",
+            "Analyzed requirements and logged defects",
+        ],
+    }],
+    "education": ["B.S. Mechanical Engineering"],
+    "projects": ["ADAS sensor test rig"],
+    "certifications": ["Example Safety Certificate"],
+    "years_experience": 5,
+    "preferences": {
+        "target_titles": ["ADAS Validation Engineer"],
+        "locations": ["Detroit, MI"],
+        "work_modes": ["hybrid"],
+    },
+}
+
+STRONG_JD = """ADAS Validation Engineer
+Fixture Motors - Detroit, MI (Hybrid)
+Required Qualifications:
+- 3+ years of experience in ADAS validation
+- Python and CANoe required
+- HIL testing and test automation required
+- Analyze requirements and log defects
+- Bachelor's degree in engineering
+Preferred Qualifications:
+- CANape preferred
+Responsibilities:
+- Develop and execute HIL test plans for ADAS features
+- Analyze requirements and log defects
+"""
+
+COMPANIES_MD = (
+    "# Target Companies\n\n"
+    "| # | Company | Sector | Careers URL | ATS |\n"
+    "|---|---|---|---|---|\n"
+    "| 1 | Fixture Motors | Automotive | https://example.com/jobs | Workday |\n"
+)
+
+RESUME_TEXT = """Fixture User
+fixture@example.com | 555-010-0100 | Detroit, MI
+SKILLS
+Python, CANoe, HIL, ADAS validation, test automation, requirements analysis
+EXPERIENCE
+ADAS Validation Engineer
+Fixture Motors | 2020 - Present
+Developed HIL test plans and test automation for ADAS features
+Analyzed requirements and logged defects
+EDUCATION
+B.S. Mechanical Engineering
+"""
+
+TAILORING_BASE = {
+    "PROJECTS": {},
+    "EXPERIENCE": (
+        "<p><strong>ADAS Validation Engineer</strong>, Fixture Motors (2020 - Present)</p>"
+        "<ul><li>Developed HIL test plans and test automation for ADAS features.</li>"
+        "<li>Analyzed requirements and logged defects.</li></ul>"
+    ),
+    "EDUCATION": "<p>B.S. Mechanical Engineering</p>",
+}
 
 
 def _docx(path: Path) -> Path:
@@ -37,6 +123,38 @@ def _docx(path: Path) -> Path:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("word/document.xml", document)
     return path
+
+
+def _seeded_profile(temp_dir: str) -> tuple[Path, str]:
+    root = Path(temp_dir) / "profile"
+    profile_service.initialize_profile(root)
+    assert profile_service.save_profile(copy.deepcopy(STRONG_PROFILE), root)["ok"]
+    (root / "career" / "preferences" / "companies.md").write_text(
+        COMPANIES_MD, encoding="utf-8"
+    )
+    banks.initialize(root=root)
+    assert banks.add_question("Willing to relocate?", "Yes", root=root)["ok"]
+    assert banks.approve_answer("Willing to relocate?", root=root)["ok"]
+    tracker_service.initialize_tracker(root)
+    (profile_paths.resume_dir(root) / "tailoring-base.json").write_text(
+        json.dumps(TAILORING_BASE), encoding="utf-8"
+    )
+    source = Path(temp_dir) / "fixture_resume.md"
+    source.write_text(RESUME_TEXT, encoding="utf-8")
+    assert resume_service.create_review_artifact(source, root=root)["ok"]
+    assert resume_service.confirm_review(root=root, approve=True)["ok"]
+    assert profile_service.save_profile(copy.deepcopy(STRONG_PROFILE), root)["ok"]
+    today = date.today().isoformat()
+    discovered = wf.discover_jobs(root, [
+        {"title": "ADAS Validation Engineer", "company": "Fixture Motors",
+         "location": "Detroit, MI", "posted": today, "url": "https://example.com/job/1",
+         "job_id": "J1", "source": "fixture-scanner", "jd_text": STRONG_JD},
+        {"title": "ADAS Test Engineer", "company": "Fixture Motors",
+         "location": "Detroit, MI", "posted": today, "url": "https://example.com/job/2",
+         "job_id": "J2", "source": "fixture-scanner"},
+    ], today=today)
+    assert discovered["ok"], discovered
+    return root, discovered["opportunities"][0]["workflow_key"]
 
 
 class BrowserSmokeTests(unittest.TestCase):
@@ -87,7 +205,9 @@ class BrowserSmokeTests(unittest.TestCase):
                     page.wait_for_selector("text=Enter Job Agent", timeout=10000)
                     page.get_by_role("button", name="Enter Job Agent").click()
                     page.wait_for_selector("text=Dashboard", timeout=5000)
-                    self.assertIn("Phase 8", page.content())
+                    page.wait_for_selector("text=Discovered opportunities", timeout=10000)
+                    self.assertIn("No applications yet", page.content())
+                    self.assertNotIn("planned for Phase 8", page.content())
                     page.get_by_role("button", name="Answer Bank").click()
                     page.wait_for_selector("text=Willing to relocate?")
                     page.get_by_role("button", name="Profile Settings").click()
@@ -100,6 +220,163 @@ class BrowserSmokeTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 thread.join(timeout=5)
+
+    def test_discovery_tailoring_questions_submission_tracker_flow_in_browser(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, _key = _seeded_profile(temp_dir)
+            master = resume_service.list_master_resumes(root)
+            self.assertEqual(len(master), 1)
+            master_bytes = master[0].read_bytes()
+            server = ui_server.create_server(root=root, port=0)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    try:
+                        browser = playwright.chromium.launch(headless=True)
+                    except Exception:
+                        self.skipTest("Chromium is not available for browser smoke test")
+                    page = browser.new_page()
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.on("console", lambda message: errors.append(message.text)
+                            if message.type == "error" else None)
+                    page.on("dialog", lambda dialog: dialog.accept())
+                    page.set_default_timeout(20000)
+                    page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
+                    page.wait_for_selector("text=Discovered opportunities")
+                    self.assertIn("Tier A", page.content())
+
+                    page.get_by_role("button", name="Find Jobs", exact=True).click()
+                    page.wait_for_selector("text=Run job discovery")
+                    page.wait_for_selector("text=ADAS Validation Engineer")
+                    self.assertIn("Approved companies", page.content())
+                    self.assertIn("Fixture Motors", page.content())
+                    # Filter to incomplete opportunities via the tier select.
+                    tier_select = page.locator("select[aria-label='Filter by tier']")
+                    tier_select.select_option("Incomplete")
+                    page.wait_for_timeout(150)
+                    self.assertEqual(
+                        page.locator(".opportunity-card").count(), 1
+                    )
+                    self.assertIn("ADAS Test Engineer",
+                                  page.locator(".opportunity-card").inner_text())
+                    tier_select.select_option("all")
+                    page.wait_for_timeout(150)
+
+                    # Attach/paste a JD for the incomplete opportunity and re-evaluate.
+                    page.locator(".opportunity-card", has_text="ADAS Test Engineer") \
+                        .get_by_role("button", name="Open opportunity").click()
+                    page.wait_for_selector("text=JD missing")
+                    page.locator("textarea[aria-label='Paste job description']").fill(STRONG_JD)
+                    page.get_by_role("button", name="Attach job description & re-evaluate").click()
+                    page.wait_for_selector("text=Complete JD", timeout=20000)
+                    page.get_by_role("button", name="Back to opportunities").click()
+                    page.wait_for_selector("text=Run job discovery")
+
+                    # Open the strong opportunity workspace.
+                    page.locator(".opportunity-card", has_text="ADAS Validation Engineer") \
+                        .first.get_by_role("button", name="Open opportunity").click()
+                    page.wait_for_selector("text=Opportunity workspace")
+                    page.wait_for_selector("text=Match analysis")
+                    self.assertIn("Strong matching qualifications", page.content())
+                    self.assertIn("Unconfirmed resume review data is never used", page.content())
+
+                    # Tailoring brief -> reviewable config form -> generate -> approve.
+                    page.get_by_role("button", name="Generate tailoring brief").click()
+                    page.wait_for_selector("text=Tailoring configuration")
+                    self.assertIn("Do not add (no verified evidence)", page.content())
+                    page.locator("textarea[aria-label='Tailoring summary']").fill(
+                        "ADAS validation engineer with Python, CANoe, HIL test and test automation."
+                    )
+                    page.get_by_role("button", name="Add skill group").click()
+                    page.locator("input[aria-label='Skill group label']").fill("Tools")
+                    page.locator("input[aria-label='Skill group content']").fill("Python, CANoe")
+                    page.locator("textarea[aria-label='Cover letter paragraphs']").fill(
+                        "Fixture cover letter based on verified ADAS validation experience."
+                    )
+                    page.get_by_role("button", name="Generate tailored documents").click()
+                    page.wait_for_function(
+                        "() => document.body.innerText.includes('Resume.pdf')"
+                        " || document.body.innerText.includes('Last generation error')",
+                        timeout=60000,
+                    )
+                    body_text = page.locator("body").inner_text()
+                    self.assertNotIn("Last generation error", body_text)
+                    self.assertIn("Resume.pdf", body_text)
+                    page.get_by_role("button", name="Approve tailored resume").click()
+                    page.wait_for_selector("text=Approved for this application", timeout=15000)
+
+                    # Restricted question requires per-application confirmation.
+                    page.locator("input[aria-label='New application question']").fill(
+                        "Do you require visa sponsorship?"
+                    )
+                    page.get_by_role("button", name="Check Answer Bank").click()
+                    page.wait_for_timeout(800)
+                    question_card = page.locator(
+                        ".question-card", has_text="Do you require visa sponsorship?"
+                    ).last
+                    question_card.locator("textarea").fill("No")
+                    question_card.get_by_role(
+                        "button", name="Confirm for this application only"
+                    ).click()
+                    page.wait_for_selector("text=Confirmed for this application only.",
+                                           timeout=15000)
+                    page.get_by_role("button", name="Mark application questions reviewed").click()
+                    page.wait_for_selector("text=Questions marked reviewed", timeout=15000)
+
+                    # Explicit submission approval then explicit record-submission.
+                    if page.get_by_role("button", name="Check submission readiness").count():
+                        page.get_by_role("button", name="Check submission readiness").click()
+                    page.wait_for_selector("text=Ready for explicit human approval", timeout=15000)
+                    page.get_by_role(
+                        "button", name="Approve submission (I will submit manually)"
+                    ).click()
+                    page.wait_for_selector("text=I submitted this application myself",
+                                           timeout=15000)
+                    page.locator("button", has_text="I submitted this application myself").click()
+                    page.wait_for_selector("text=Submitted by user", timeout=15000)
+
+                    # My Applications shows merged tracker/workflow record and updates status.
+                    page.get_by_role("button", name="My Applications", exact=True).click()
+                    page.wait_for_selector(".application-card")
+                    card = page.locator(".application-card").first
+                    self.assertIn("Fixture Motors", card.inner_text())
+                    self.assertIn("Submitted", card.inner_text())
+                    card.locator("select[aria-label='Tracker status']").select_option("Interview")
+                    card.locator("button", has_text="Update tracker").click()
+                    page.wait_for_function(
+                        "() => document.body.innerText.includes('Tracker: Interview')",
+                        timeout=15000,
+                    )
+
+                    # My Resume distinguishes master vs tailored documents.
+                    page.get_by_role("button", name="My Resume", exact=True).click()
+                    page.wait_for_selector("text=Tailored resumes")
+                    self.assertIn("Master — never overwritten", page.content())
+                    self.assertIn("Resume.pdf", page.content())
+                    self.assertGreater(page.locator("a", has_text="Preview").count(), 0)
+                    self.assertGreater(page.locator("a", has_text="Download").count(), 0)
+
+                    # Dashboard reflects real stored data.
+                    page.get_by_role("button", name="Dashboard", exact=True).click()
+                    page.wait_for_selector("text=Recent workflow activity")
+                    self.assertIn("Items requiring your review", page.content())
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+            self.assertEqual(master[0].read_bytes(), master_bytes)
+            rows = tracker_service.list_applications(root)["applications"]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["status"], "Interview")
 
 
 if __name__ == "__main__":

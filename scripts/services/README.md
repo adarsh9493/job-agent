@@ -237,11 +237,13 @@ application on its own.
 
 ```powershell
 python scripts/runtime/ui_server.py
-# open http://127.0.0.1:8765 (use --port N or --profile-dir PATH server-side if needed)
+# opens http://127.0.0.1:8765 in your default browser automatically
+# --no-browser, --port N, or --profile-dir PATH are server-side options
 ```
 
-The UI talks only to the local `/api/*` endpoints above; it never receives the profile root path
-or credentials/secrets.
+The UI talks only to the local `/api/*` endpoints above; it never receives the profile root path,
+raw local paths, or credentials/secrets. Discovery uses the approved company list and existing
+`fresh_scan` adapters (network); no sample jobs are generated.
 
 ## End-to-end workflow service (Phase 6)
 
@@ -293,7 +295,27 @@ Workflow stages: `Discovered`, `Analyzed`, `Ready for review`, `Resume prepared`
 `Follow-up / completed`. Existing `guard.py`, `presubmit.py`, `archive.py`, CAPTCHA handoff, and
 Answer Bank approval rules remain authoritative.
 
-## Local UI API adapter (Phase 7)
+## Company scanning service (Phase 8)
+
+`scanning_service.py` wraps the existing `scripts/scan/fresh_scan.py` board adapters for the UI:
+
+- `company_scanner_info(root=None, companies=None)` — adapter availability for the approved company
+  list without network calls.
+- `scan_approved_companies(root=None, companies=None, fetcher=None, max_workers=4)` — fetches
+  postings for each approved company, reports `scanned`/`unscanned`/`unreachable` per company with
+  warnings, preserves each posting's company/source metadata, and never lets one failed board stop
+  the others. `fetcher` is injectable for offline tests. Companies without an adapter are reported
+  as unsearched (`unscanned`) rather than silently skipped.
+
+Related small service extensions: `preferences_service.add_approved_company` /
+`remove_approved_company` maintain the approved list without duplicates; `tracker_service.list_
+applications` and `valid_statuses()` provide read-only tracker rows and supported status values;
+`workflow_service` adds `save_tailoring_config` (validate a reviewable config against verified
+evidence and store `tailoring.json`), `ensure_tailoring_brief`, `reject_resume`,
+`tailoring_workspace`, `generated_documents`, and `resolve_document`. `discover_jobs` accepts an
+optional `scan_report` stored under `last_discovery`.
+
+## Local UI API adapter (Phase 7–8)
 
 `ui_api_service.py` is a small JSON API adapter used by `scripts/runtime/ui_server.py`; it calls
 the existing services, validates all browser inputs, keeps the active profile root server-side,
@@ -303,7 +325,7 @@ rejects browser-supplied path fields, and strips paths/credentials from response
   writing: `onboarding` (welcome/resume/review/profile/answers/preferences/readiness steps),
   `main` when profile + resume tailoring readiness are Ready, or `recovery` for invalid profiles.
 - `initialize_onboarding` — explicit POST `/api/onboarding/init`; idempotent and preserves existing
-  files. Other lifecycle endpoints: `/api/startup`, `/api/profile`, `/api/readiness`,
+  files. Lifecycle endpoints: `/api/startup`, `/api/profile`, `/api/readiness`,
   `/api/resume/status`, `/api/resume/review`, `/api/resume/upload`, `/api/resume/confirm`,
   `/api/answers` plus `/approve` and `/revoke`, `/api/preferences`, `/api/tracker/init`.
 - Resume upload accepts JSON `{filename, content}` where content is base64; validates extension
@@ -316,11 +338,40 @@ rejects browser-supplied path fields, and strips paths/credentials from response
   `add_question` (needs_review/restricted); approve/revoke go through answer_bank_service and
   restricted approval is refused. Preferences validate via `validate_preferences` and save via
   `save_preferences`; profile saves validate via `profile_service.validate_profile`.
-- `dispatch(method, path, payload, root=None, max_upload_bytes=...)` returns `(status, JSON)` for
-  the HTTP layer. Security: loopback binding, same-origin/Sec-Fetch checks for mutations, no CORS
-  headers, strict CSP/nosniff/frame-deny/no-store headers, request body size limits, allowlisted
-  static assets with path-traversal rejection, no request-body logging, and no arbitrary filesystem
-  endpoint.
+- Phase 8 discovery: `GET /api/discovery` (approved companies + scanner availability,
+  preferences/exclusions, last scan), `POST /api/discovery/run` (`include_adjacent`, `max_days`
+  1–30; injectable scan fetcher for tests), `POST`/`DELETE /api/companies`. `GET /api/opportunities`
+  returns matching-service review summaries plus omitted/filtered entries (compact filtered
+  entries never expose JD text); optional `tiers`, `include_incomplete`, `min_score` query filters
+  preserve omitted results. `GET /api/opportunities/<key>` returns job, original JD, match
+  evidence, constraints, legal confirmations, tailoring state, questions, submission, history,
+  documents, and verified-evidence metadata.
+- Phase 8 JD/tailoring: `POST /api/opportunities/<key>/jd` accepts `jd_text` (max 200,000 chars) or
+  an uploaded `{filename, content}` PDF/DOCX/TXT/MD (plain-name, base64, size validation) and
+  delegates to `workflow_service.attach_job_description`; failures leave stored state intact.
+  `POST .../tailoring/brief`, `.../config`, `.../generate`, `.../approve` (explicit
+  `approve: true`), `.../reject`; `GET .../tailoring`, `.../documents`. Generated PDFs are served
+  by `GET /api/opportunities/<key>/documents/<name>` (inline or `?download=1`) after basename and
+  profile-directory allowlist checks; master resume bytes are never modified.
+- Phase 8 questions/workflow: `POST .../questions/review`, `answer` (always saves through
+  `save_question_answer(approve=False)`; browser-supplied approval ignored), `edit`, `approve`
+  (explicit `approve: true`), `confirm` (explicit per-use `approve: true`; restricted questions
+  stay restricted in the Answer Bank), `reviewed` (explicit `confirm: true`, returns blockers),
+  `.../legal/confirm` (explicit `approve: true`), `GET .../submission`,
+  `.../submission/approve` (explicit `approve: true`), `.../submission/record` (explicit
+  `confirm: true`), `.../follow-up`. No endpoint submits an application or bypasses CAPTCHA/guards.
+- Phase 8 tracking: `GET /api/applications` merges workflow records and tracker rows (matched by
+  job ID/URL or company+title), returns tracker statuses/summary and workflow stages;
+  `POST /api/tracker/update` validates statuses/notes via `tracker_service.update_application`;
+  `GET /api/dashboard` derives counts/review items/follow-ups/activity only from stored services
+  and returns honest empty states; `GET /api/resumes` lists master vs tailored documents with
+  preview/download URLs (no local paths).
+- `dispatch(method, path, payload, root=None, max_upload_bytes=..., scan_fetcher=None,
+  resume_builder=None)` returns `(status, JSON)` for the HTTP layer. Security: loopback binding,
+  same-origin/Sec-Fetch checks for mutations, no CORS headers, strict CSP/nosniff/frame-deny/
+  no-store headers, request body size limits, allowlisted static assets with path-traversal
+  rejection, no request-body logging, no arbitrary filesystem endpoint, server-side path/secret
+  redaction (including error text), and no browser-supplied profile paths.
 
 ## Terminal examples
 

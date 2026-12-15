@@ -638,6 +638,7 @@ class SubmissionAndRecoveryTests(unittest.TestCase):
 
 class TerminalWorkflowTests(unittest.TestCase):
     def test_cli_discover_review_inspect_select_and_isolation(self):
+        default_profile_existed = (ROOT / "my_profile").exists()
         with tempfile.TemporaryDirectory() as temp_dir:
             root = make_root(temp_dir)
             postings_path = Path(temp_dir) / "postings.json"
@@ -683,7 +684,7 @@ class TerminalWorkflowTests(unittest.TestCase):
             self.assertEqual(sub_approve.returncode, 1)
             record_refused = run_cli("workflow.py", "record-submission", key, env=env)
             self.assertEqual(record_refused.returncode, 1)
-            self.assertFalse((ROOT / "my_profile").exists())
+            self.assertEqual((ROOT / "my_profile").exists(), default_profile_existed)
 
 
 if __name__ == "__main__":

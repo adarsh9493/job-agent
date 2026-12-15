@@ -181,6 +181,116 @@ def approved_companies(root=None) -> list[str]:
     return out
 
 
+def _company_norm(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(name or "").lower())
+
+
+def _companies_md_rows(md: Path) -> list[list[str]]:
+    rows = []
+    if not md.is_file():
+        return rows
+    try:
+        text = md.read_text(encoding="utf-8-sig")
+    except OSError:
+        return rows
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if (len(cells) >= 2 and re.fullmatch(r"\d+", cells[0]) and cells[1]
+                and set(cells[1]) != {"-"}):
+            rows.append(cells)
+    return rows
+
+
+def _write_companies_md(md: Path, rows: list[list[str]]) -> None:
+    lines = [
+        "# Target Companies",
+        "",
+        "| # | Company | Sector | Careers URL | ATS |",
+        "|---|---|---|---|---|",
+    ]
+    for index, cells in enumerate(rows, start=1):
+        padded = (list(cells) + ["", "", "", "", ""])[:5]
+        padded[0] = str(index)
+        lines.append("| " + " | ".join(padded) + " |")
+    storage.write_text(md, "\n".join(lines) + "\n")
+
+
+def _validate_company_name(name) -> str:
+    if not isinstance(name, str):
+        raise ValueError("company name must be a string")
+    cleaned = " ".join(name.strip().split())
+    if not cleaned:
+        raise ValueError("company name is required")
+    if len(cleaned) > 120:
+        raise ValueError("company name is too long (maximum 120 characters)")
+    if any(ord(character) < 32 for character in cleaned):
+        raise ValueError("company name contains invalid control characters")
+    return cleaned
+
+
+def add_approved_company(name: str, root=None) -> dict:
+    """Explicitly add one company to the approved list; never duplicates an existing name."""
+    try:
+        cleaned = _validate_company_name(name)
+    except ValueError as error:
+        return {"ok": False, "error": str(error)}
+    target = _company_norm(cleaned)
+    current = approved_companies(root)
+    if target and any(_company_norm(existing) == target for existing in current):
+        return {"ok": True, "added": False, "duplicate": True, "companies": current}
+    js = profile_paths.companies_json(root)
+    data = storage.read_json(js, default=None) if js.is_file() else None
+    rows = None
+    if (isinstance(data, dict) and isinstance(data.get("companies"), list)
+            and any(isinstance(row, dict) and row.get("name") for row in data["companies"])):
+        rows = [dict(row) for row in data["companies"]
+                if isinstance(row, dict) and row.get("name")]
+    if rows is not None:
+        rows.append({"name": cleaned})
+        payload = dict(data)
+        payload["companies"] = rows
+        storage.write_json(js, payload)
+    else:
+        md = profile_paths.companies_md(root)
+        md_rows = _companies_md_rows(md)
+        md_rows.append([str(len(md_rows) + 1), cleaned, "", "", ""])
+        _write_companies_md(md, md_rows)
+    return {"ok": True, "added": True, "duplicate": False,
+            "companies": approved_companies(root)}
+
+
+def remove_approved_company(name: str, root=None) -> dict:
+    """Explicitly remove one company from the approved list; validates exact normalized match."""
+    try:
+        cleaned = _validate_company_name(name)
+    except ValueError as error:
+        return {"ok": False, "error": str(error)}
+    target = _company_norm(cleaned)
+    js = profile_paths.companies_json(root)
+    data = storage.read_json(js, default=None) if js.is_file() else None
+    if (isinstance(data, dict) and isinstance(data.get("companies"), list)
+            and any(isinstance(row, dict) and row.get("name") for row in data["companies"])):
+        existing = [row for row in data["companies"]
+                    if isinstance(row, dict) and row.get("name")]
+        remaining = [row for row in existing if _company_norm(row.get("name")) != target]
+        if len(remaining) == len(existing):
+            return {"ok": False, "error": "company not found in approved list"}
+        payload = dict(data)
+        payload["companies"] = remaining
+        storage.write_json(js, payload)
+        return {"ok": True, "removed": True, "companies": approved_companies(root)}
+    md = profile_paths.companies_md(root)
+    md_rows = _companies_md_rows(md)
+    remaining = [cells for cells in md_rows if _company_norm(cells[1]) != target]
+    if len(remaining) == len(md_rows):
+        return {"ok": False, "error": "company not found in approved list"}
+    _write_companies_md(md, remaining)
+    return {"ok": True, "removed": True, "companies": approved_companies(root)}
+
+
 def companies_status(root=None) -> dict:
     """Inspect the approved-company preference list without exposing personal data."""
     md = profile_paths.companies_md(root)

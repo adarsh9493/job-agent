@@ -147,18 +147,21 @@ python scripts/runtime/match_job.py rank --job-folder folderA --job-folder folde
   approved-company filtering, source adapters, dedupe/tracker/guard gates, and user exclusions.
   Approved Answer Bank/service and confirmed-profile rules from onboarding remain unchanged.
 
-## Local graphical UI (Phase 7)
+## Local graphical UI
 
-A zero-dependency local web UI is included for profile onboarding and basic management. It uses
-vanilla HTML/CSS/JS served by Python's standard-library HTTP server and a small loopback-only API
-adapter (`scripts/runtime/ui_server.py` + `scripts/services/ui_api_service.py`) that calls the
-existing services. No frontend framework, cloud database, external AI API, or new dependency is
-required, and the browser never chooses filesystem paths or receives credentials/secrets.
+A zero-dependency local web app covers the full workflow from onboarding through discovery,
+opportunity review, tailoring, questions, explicit submission approval, and application tracking.
+It uses vanilla HTML/CSS/JS served by Python's standard-library HTTP server and a small
+loopback-only API adapter (`scripts/runtime/ui_server.py` + `scripts/services/ui_api_service.py`)
+that calls the existing services. No frontend framework, cloud database, external AI API, or new
+dependency is required, and the browser never chooses filesystem paths or receives
+credentials/secrets.
 
 ```powershell
 # Start the local app (uses the default profile root or JOB_AGENT_PROFILE_DIR)
 python scripts/runtime/ui_server.py
-# open http://127.0.0.1:8765 in a browser; use --port N to choose another port
+# your default browser opens automatically at http://127.0.0.1:8765
+# use --no-browser to only print the URL, or --port N to choose another port
 ```
 
 - **First-time routing:** `GET /api/startup` uses the existing readiness service as the source of
@@ -176,19 +179,55 @@ python scripts/runtime/ui_server.py
   tone; no invented defaults; backend validation) → readiness check (independent statuses for
   profile, resume tailoring, job scanning, Answer Bank reuse, application fill, preferences,
   tracker; optional tracker init; next steps).
-- **Main shell:** navigation for Dashboard, Find Jobs, My Applications, My Resume, Answer Bank, Job
-  Preferences, and Profile Settings. Dashboard/Find Jobs/My Applications display clear Phase 8
-  placeholders with no fabricated jobs or metrics; Answer Bank, Job Preferences, Profile Settings,
-  My Resume status, and readiness are functional; users can return to profile editing.
-- **Security/privacy:** static files are allowlisted with path-traversal rejection; API rejects
-  browser-supplied filesystem paths, validates all inputs server-side, checks same-origin requests,
-  sends CSP/nosniff/frame-deny/no-store headers, redacts secrets, strips local paths from API
-  responses, never exposes vault/credentials, and preserves the Git-ignored profile root and
-  `JOB_AGENT_PROFILE_DIR` isolation. Resume data is never sent externally.
-- **Current limitations / Phase 8:** job-search dashboard, ranked opportunity review, resume
-  preparation, and application workflow UI screens are planned for Phase 8; existing terminal
-  workflow commands remain available. The local server binds loopback by default and has no
-  authentication layer (intended for one user on one computer).
+- **Dashboard:** real readiness, last discovery scan, opportunity counts by tier, applications by
+  workflow state and tracker status, follow-ups due from recorded tracker dates, items requiring
+  user review, and recent workflow activity. Empty states are shown when no data exists; no
+  metrics or activity are fabricated.
+- **Find Jobs:** review/add/remove approved companies (with scanner-adapter availability and
+  explicit "unsearched" status when no adapter exists), view configured preferences/exclusions,
+  choose strict tester titles (default) or adjacent titles, set posting age (1–30 days), and run
+  discovery against approved companies using the existing `fresh_scan` board adapters. Results
+  show Tier A/B/C and Incomplete opportunities from the matching service with JD completeness,
+  evidence, gaps, constraints, confirmation items, workflow stage, filters (tier, company, search,
+  sort, show/hide incomplete), omitted/filtered entries with reasons, partial/failure warnings,
+  and last scan metadata.
+- **Opportunity workspace:** job/company details, original JD text, JD completeness, match score,
+  tier, score breakdown, direct/transferable/partial/missing evidence, mandatory/preferred gaps,
+  constraints and explicit per-application legal confirmations, tailoring status, application
+  workflow status/history, questions, and documents. Paste or upload a complete JD to re-evaluate;
+  a failed retrieval leaves the opportunity and existing JD unchanged.
+- **Resume tailoring:** generate a tailoring brief from verified profile evidence, review
+  recommended emphasis and "do not add" unsupported gaps, edit the reviewable tailoring
+  configuration form (summary, skill groups, project order, cover-letter paragraphs/company/
+  address), validate terms against evidence, generate PDFs via the existing builder, preview or
+  download them, and explicitly approve or reject the generated version. Master resume bytes are
+  never changed; generated files live in the existing profile job/generated folders.
+- **Application questions & Answer Bank:** per-opportunity question workspace with Answer Bank
+  review suggestions, approved-only reuse, needs-review/restricted statuses, explicit per-use
+  confirmation for restricted legal/immigration/sponsorship questions, explicit approval for
+  eligible answers, saved answers defaulting to `needs_review`, and a reviewed marker blocked by
+  unresolved questions.
+- **Submission & human approval:** explicit approval of manual submission, clear instructions to
+  submit in the user's own browser (never automatic, no CAPTCHA bypass), then explicit recording of
+  the user's submission with a confirmation dialog, idempotent Excel tracker update, and follow-up
+  notes. Existing `guard.py`, `presubmit.py`, CAPTCHA handoff, and legal rules remain authoritative.
+- **My Applications & My Resume:** merged workflow/tracker records with search, filters and
+  sorting, tracker status/note updates, workflow history, and follow-up information; My Resume
+  distinguishes the preserved master resume from tailored documents linked to each job and
+  supports preview/download without exposing local paths.
+- **Security/privacy:** static files are allowlisted with path-traversal rejection; the API
+  rejects browser-supplied filesystem paths/roots, validates all inputs server-side, checks
+  same-origin requests for mutations, sends CSP/nosniff/frame-deny/no-store headers, redacts
+  secrets, strips local paths from API responses, serves generated PDFs only from approved profile
+  directories after an allowlist check, never exposes vault/credentials, and preserves the
+  Git-ignored profile root and `JOB_AGENT_PROFILE_DIR` isolation. Profile/resume content stays
+  local except for discovery requests to company career boards.
+- **Limitations:** discovery requires network access to approved company boards; companies without
+  a scanner adapter are reported as unsearched. The existing workflow has no automatic JD fetcher,
+  so JDs are attached/pasted by the user for evaluated roles. PDF generation uses the existing
+  `build_all.py` pipeline (Playwright + `tailoring-base.json`) and surfaces failures honestly. The
+  local server binds loopback only, has no authentication layer, and is intended for one user on
+  one computer. Terminal workflow commands remain available.
 
 UI backend details are documented in [scripts/services/README.md](scripts/services/README.md).
 
@@ -307,8 +346,8 @@ scripts/          Executable helpers (no policy text)
                     queue, sweep, events, creds, mail, guard, presubmit, checkpoint, migration,
                     archive
   services/         reusable onboarding/profile/answer-bank/preferences/tracker/readiness,
-                    full-JD matching, workflow, and local UI API adapter (README.md documents
-                    the interfaces)
+                    full-JD matching, company scanning, workflow, and local UI API adapter
+                    (README.md documents the interfaces)
   ui/               static onboarding/main-shell assets (index.html, styles.css, app.js)
   scan/             fresh_scan
   tailoring/        gen, build_all, render_pdf, verify_pdf, match_score

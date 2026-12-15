@@ -161,6 +161,11 @@ def _style(sheet, row_index: int, status: str) -> None:
     cell.font = Font(color=font, bold=bold)
 
 
+def applications(path=TRACKER_PATH) -> list[dict]:
+    """Read-only list of tracker application rows (never creates or modifies the workbook)."""
+    return _rows(_workbook(path))
+
+
 def has_applied(company: str, job_id=None, url=None, title=None, path=TRACKER_PATH) -> dict:
     for row in _rows(_workbook(path)):
         if _matches(row, company, job_id, url, title):

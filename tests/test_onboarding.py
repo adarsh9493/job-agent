@@ -217,6 +217,7 @@ class ProfileInitializationTests(TempProfileCase):
         self.assertTrue(profile_paths.companies_md(self.root).is_file())
 
     def test_cli_init_status_and_isolated_override(self):
+        default_profile_existed = (Path(ROOT) / "my_profile").exists()
         result = run_cli("onboarding.py", "init", env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
         payload = json.loads(result.stdout)
@@ -231,7 +232,7 @@ class ProfileInitializationTests(TempProfileCase):
         self.assertEqual(report["operations"]["tracker"]["status"], "Missing")
         self.assertTrue(report["operations"]["preferences"]["ready"])
         self.assertEqual(report["operations"]["preferences"]["status"], "Optional")
-        self.assertFalse(Path(ROOT / "my_profile").exists())
+        self.assertEqual((Path(ROOT) / "my_profile").exists(), default_profile_existed)
 
     def test_validate_reports_missing_and_invalid_without_echoing_values(self):
         missing = profiles.validate_profile(root=self.root)

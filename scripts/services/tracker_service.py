@@ -118,6 +118,59 @@ def update_application(company: str, job_id=None, url=None, title=None, status=N
     )
 
 
+def valid_statuses() -> list[str]:
+    """Supported tracker status values from the shared tracker implementation."""
+    return list(_tracker_module().STATUS_COLORS)
+
+
+_TRACKER_FIELDS = {
+    "Date Applied": "date_applied",
+    "Company": "company",
+    "Job Title": "job_title",
+    "Job ID": "job_id",
+    "Job URL": "job_url",
+    "Location": "location",
+    "Posted Date": "posted_date",
+    "Fit Score": "fit_score",
+    "Portal/ATS": "portal_ats",
+    "Status": "status",
+    "Notes": "notes",
+    "Match %": "match_percent",
+}
+
+
+def _json_value(value):
+    if value is None:
+        return ""
+    if hasattr(value, "strftime"):
+        try:
+            if hasattr(value, "date") and callable(value.date):
+                return value.date().isoformat()
+            return value.isoformat()
+        except Exception:
+            return str(value)
+    return value
+
+
+def list_applications(root=None) -> dict:
+    """Read-only application rows from the fixed tracker schema; missing workbook is non-fatal."""
+    path = profile_paths.tracker_path(root)
+    if not path.is_file():
+        return {**_missing_tracker(path), "applications": [], "count": 0}
+    try:
+        rows = _tracker_module().applications(path=path)
+    except Exception as error:
+        return {"ok": False, "status": "Error", "applications": [], "count": 0,
+                "error": f"tracker workbook could not be read: {error}"}
+    applications = []
+    for row in rows:
+        item = {output: _json_value(row.get(column))
+                for column, output in _TRACKER_FIELDS.items()}
+        applications.append(item)
+    return {"ok": True, "status": "Ready", "applications": applications,
+            "count": len(applications)}
+
+
 def summary(root=None) -> dict:
     """Structured tracker summary; missing workbook returns Missing without creating one."""
     path = profile_paths.tracker_path(root)

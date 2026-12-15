@@ -15,9 +15,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 _RUNTIME_DIR = Path(__file__).resolve().parent
 _SCRIPTS_DIR = _RUNTIME_DIR.parent
@@ -146,6 +147,41 @@ class UIHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_document(self, document: dict, *, download: bool = False) -> None:
+        body = document["bytes"]
+        name = str(document.get("name", "document.pdf"))
+        disposition = "attachment" if download else "inline"
+        self.send_response(200)
+        self.send_header("Content-Type", document.get("content_type", "application/pdf"))
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Disposition",
+            f"{disposition}; filename=\"document.pdf\"; filename*=UTF-8''{quote(name)}",
+        )
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _serve_document(self, parsed) -> None:
+        segments = [unquote(part) for part in parsed.path.split("/") if part]
+        if not (len(segments) == 5 and segments[0] == "api" and segments[1] == "opportunities"
+                and segments[3] == "documents"):
+            self._send_error_json(404, "not found", "not_found")
+            return
+        key, name = segments[2], segments[4]
+        query = parse_qs(parsed.query)
+        download = str(query.get("download", ["0"])[0]).strip().lower() in ("1", "true", "yes")
+        try:
+            document = ui_api_service.read_generated_document(
+                key, name, root=getattr(self.server, "profile_root", None)
+            )
+        except ui_api_service.UIError as error:
+            self._send_error_json(error.status, error.message, error.code)
+            return
+        self._send_document(document, download=download)
+
     def _handle_api(self, method: str) -> None:
         if method != "GET" and not self._origin_allowed():
             self._send_error_json(403, "cross-origin request rejected", "origin_forbidden")
@@ -168,7 +204,10 @@ class UIHandler(BaseHTTPRequestHandler):
         self._send_json(status, response)
 
     def do_GET(self):  # noqa: N802
-        if urlsplit(self.path).path.startswith("/api/"):
+        parsed = urlsplit(self.path)
+        if parsed.path.startswith("/api/") and "/documents/" in parsed.path:
+            self._serve_document(parsed)
+        elif parsed.path.startswith("/api/"):
             self._handle_api("GET")
         else:
             self._serve_static()
@@ -215,6 +254,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="local port (default 8765; use 0 for an automatic port)")
     parser.add_argument("--profile-dir", default=None,
                         help="server-side profile root override; the browser cannot set this")
+    parser.add_argument("--no-browser", action="store_true",
+                        help="do not open the default browser automatically")
     args = parser.parse_args(argv)
     try:
         server = create_server(root=args.profile_dir, host=args.host, port=args.port)
@@ -222,8 +263,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Could not start Job Agent UI: {error}", file=sys.stderr)
         return 1
     host, port = server.server_address[:2]
-    print(f"Job Agent UI is running at http://{host}:{port}", flush=True)
+    url = f"http://{host}:{port}"
+    print(f"Job Agent UI is running at {url}", flush=True)
     print("Press Ctrl+C to stop.", flush=True)
+    if not args.no_browser:
+        try:
+            opened = webbrowser.open(url, new=1)
+        except Exception:
+            opened = False
+        if opened:
+            print("Opened your default browser.", flush=True)
+        else:
+            print(f"Could not open a browser automatically; open {url} manually.", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

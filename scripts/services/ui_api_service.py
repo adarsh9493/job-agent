@@ -13,7 +13,7 @@ import copy
 import re
 import tempfile
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from . import (
     answer_bank_service as banks,
@@ -22,16 +22,27 @@ from . import (
     profile_service,
     readiness as readiness_service,
     resume_service,
+    scanning_service,
     storage,
     tracker_service,
+    workflow_service,
 )
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_JD_CHARS = 200_000
+MAX_DOCUMENT_BYTES = 50 * 1024 * 1024
+MAX_QUESTION_CHARS = 500
+MAX_ANSWER_CHARS = 5000
+MAX_NOTE_CHARS = 2000
 _PATH_KEYS = {"root", "profile_root", "profile_dir", "profile_path", "path", "filesystem_path"}
 _SANITIZE_DROP_KEYS = {
     "profile_root", "path", "folder", "master_resume", "artifact", "brief",
     "generated_files", "preferences_path", "companies_md", "tracker_path",
+    "jd_path", "job_folder", "confirmation_file", "job_description", "match_analysis",
+    "tailoring_brief",
 }
+_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,150}$")
+_ABSOLUTE_PATH_RE = re.compile(r"[A-Za-z]:\\[^\r\n\"']*")
 
 
 class UIError(Exception):
@@ -90,6 +101,7 @@ def _safe_review_artifact(root=None):
         "confirmed": artifact.get("confirmed") is True,
         "created_at": artifact.get("created_at", ""),
         "updated_at": artifact.get("updated_at", ""),
+        "confirmed_at": artifact.get("confirmed_at", ""),
         "source_resume": {
             "filename": source.get("filename", ""),
             "format": source.get("format", ""),
@@ -470,14 +482,1034 @@ def initialize_tracker(root=None) -> dict:
             "readiness": _sanitize(readiness_service.build_readiness_report(root))}
 
 
+def _redact_paths(text, root=None) -> str:
+    value = str(text or "")
+    if root is not None:
+        candidates = [str(root)]
+        try:
+            candidates.append(str(Path(root).resolve()))
+        except OSError:
+            pass
+        for candidate in sorted({item for item in candidates if item}, key=len, reverse=True):
+            value = value.replace(candidate, "[profile]")
+            value = value.replace(candidate.replace("\\", "/"), "[profile]")
+    return _ABSOLUTE_PATH_RE.sub("[local path]", value)
+
+
+def _require_text(payload: dict, field: str, max_length: int, label: str | None = None) -> str:
+    value = payload.get(field)
+    if not isinstance(value, str) or not value.strip():
+        raise UIError(400, f"{label or field} is required", code="invalid_input")
+    value = value.strip()
+    if len(value) > max_length:
+        raise UIError(
+            400,
+            f"{label or field} is too long (maximum {max_length} characters)",
+            code="invalid_input",
+        )
+    return value
+
+
+def _optional_note(payload: dict, max_length: int = MAX_NOTE_CHARS) -> str:
+    value = payload.get("note", "")
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise UIError(400, "note must be a string", code="invalid_input")
+    value = value.strip()
+    if len(value) > max_length:
+        raise UIError(400, "note is too long", code="invalid_input")
+    return value
+
+
+def _valid_key(key) -> bool:
+    return bool(_KEY_RE.fullmatch(str(key or "")))
+
+
+def _raise_service_error(result: dict, code: str, default: str, root=None) -> None:
+    message = str(result.get("error") or default)
+    status = 404 if ("unknown opportunity" in message or "not found" in message.lower()) else 400
+    raise UIError(status, _redact_paths(message, root), code=code)
+
+
+def _document_view(key: str, document: dict) -> dict:
+    encoded_key = quote(str(key), safe="")
+    encoded_name = quote(str(document.get("name", "")), safe="")
+    url = f"/api/opportunities/{encoded_key}/documents/{encoded_name}"
+    return {
+        "name": document.get("name", ""),
+        "kind": document.get("kind", "Resume"),
+        "available": bool(document.get("available", True)),
+        "size_bytes": document.get("size_bytes", 0),
+        "updated_at": document.get("updated_at", ""),
+        "preview_url": url,
+        "download_url": url + "?download=1",
+    }
+
+
+def _workspace_view(root, key: str) -> dict:
+    workspace = workflow_service.tailoring_workspace(root, key)
+    if not workspace.get("ok"):
+        _raise_service_error(workspace, "not_found", "opportunity not found", root)
+    resume = dict(workspace.get("resume") or {})
+    resume["last_error"] = _redact_paths(resume.get("last_error", ""), root)
+    return _sanitize({
+        "ok": True,
+        "workflow_key": key,
+        "workflow_state": workspace.get("workflow_state"),
+        "job": workspace.get("job", {}),
+        "brief_data": workspace.get("brief"),
+        "config_data": workspace.get("config"),
+        "config_validation": workspace.get("config_validation"),
+        "project_keys": workspace.get("project_keys", []),
+        "tailoring_base_present": workspace.get("tailoring_base_present", False),
+        "documents": [_document_view(key, doc)
+                      for doc in workspace.get("documents", [])],
+        "resume": resume,
+    })
+
+
+def _discovery_config(root=None) -> dict:
+    state = workflow_service.load_workflow_state(root)
+    preferences = preferences_service.load_preferences(root)
+    preferences_view = {
+        key: preferences.get(key) for key in (
+            "target_titles", "locations", "work_modes", "employment_types",
+            "exclusions", "hard_exclusions",
+        ) if key in preferences
+    }
+    return {
+        "ok": True,
+        "approved_companies": scanning_service.company_scanner_info(root),
+        "companies_status": preferences_service.companies_status(root),
+        "preferences": preferences_view,
+        "last_discovery": state.get("last_discovery") or {},
+        "defaults": {"max_days": 7, "include_adjacent": False},
+        "workflow_counts": {
+            "opportunities": len(state.get("order") or []),
+            "need_jd": sum(
+                1 for key in state.get("order") or []
+                if (state["opportunities"].get(key, {}).get("match") or {})
+                .get("analysis_completeness") == "missing"
+            ),
+        },
+    }
+
+
+def get_discovery_config(root=None) -> dict:
+    return _sanitize(_discovery_config(root))
+
+
+def add_company(payload, root=None) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    result = preferences_service.add_approved_company(payload.get("name"), root=root)
+    if not result.get("ok"):
+        raise UIError(400, str(result.get("error", "could not add company")),
+                      code="invalid_company")
+    config = get_discovery_config(root)
+    config["added"] = bool(result.get("added"))
+    config["duplicate"] = bool(result.get("duplicate"))
+    return config
+
+
+def remove_company(payload, root=None) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    result = preferences_service.remove_approved_company(payload.get("name"), root=root)
+    if not result.get("ok"):
+        message = str(result.get("error", "could not remove company"))
+        raise UIError(404 if "not found" in message else 400, message,
+                      code="invalid_company")
+    config = get_discovery_config(root)
+    config["removed"] = True
+    return config
+
+
+def run_discovery(payload, root=None, scan_fetcher=None) -> dict:
+    payload = _require_object(payload if payload is not None else {})
+    _reject_path_fields(payload)
+    include_adjacent = payload.get("include_adjacent", False)
+    if not isinstance(include_adjacent, bool):
+        raise UIError(400, "include_adjacent must be true or false",
+                      code="invalid_discovery")
+    max_days = payload.get("max_days", 7)
+    if isinstance(max_days, bool) or not isinstance(max_days, int) or not (1 <= max_days <= 30):
+        raise UIError(400, "max_days must be an integer between 1 and 30",
+                      code="invalid_discovery")
+    scan = scanning_service.scan_approved_companies(root, fetcher=scan_fetcher)
+    scan_report = {
+        "status": scan.get("status"),
+        "approved_company_count": scan.get("approved_company_count", 0),
+        "scanned_count": scan.get("scanned_count", 0),
+        "unscanned_count": scan.get("unscanned_count", 0),
+        "failed_count": scan.get("failed_count", 0),
+        "posting_count": scan.get("posting_count", 0),
+        "companies": scan.get("companies", []),
+        "warnings": scan.get("warnings", []),
+    }
+    result = workflow_service.discover_jobs(
+        root, scan.get("postings", []), include_adjacent=include_adjacent,
+        max_days=max_days, scan_report=scan_report,
+    )
+    if not result.get("ok"):
+        raise UIError(400, _redact_paths(result.get("error", "discovery failed"), root),
+                      code="discovery_failed")
+    return _sanitize({
+        "ok": True,
+        "status": scan.get("status"),
+        "scan": scan_report,
+        "counts": result.get("counts", {}),
+        "warnings": result.get("warnings", []),
+        "generated_at": result.get("generated_at", ""),
+        "filters": {"include_adjacent": include_adjacent, "max_days": max_days},
+    })
+
+
+def _compact_filtered(items) -> list[dict]:
+    compact = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        job = item.get("job") if isinstance(item.get("job"), dict) else {}
+        compact.append({
+            "job": {key: job.get(key, "") for key in (
+                "title", "company", "location", "work_mode", "posted", "url", "source",
+                "job_id",
+            )},
+            "reason": item.get("reason", ""),
+        })
+    return compact
+
+
+def list_opportunities(root=None, *, tiers=None, include_incomplete=True,
+                       min_score=None) -> dict:
+    report = workflow_service.review_opportunities(
+        root, tiers=tiers, min_score=min_score, include_incomplete=include_incomplete,
+        show_omitted=True,
+    )
+    state = workflow_service.load_workflow_state(root)
+    config = _discovery_config(root)
+    return _sanitize({
+        "ok": True,
+        "ranked": report.get("ranked", []),
+        "omitted": report.get("omitted", []),
+        "filtered": _compact_filtered(report.get("filtered", [])),
+        "filters": report.get("filters", {}),
+        "last_discovery": state.get("last_discovery") or {},
+        "discovery": {
+            "approved_companies": config["approved_companies"],
+            "companies_status": config["companies_status"],
+            "preferences": config["preferences"],
+        },
+    })
+
+
+def get_opportunity(key: str, root=None) -> dict:
+    info = workflow_service.inspect_opportunity(root, key)
+    if not info.get("ok"):
+        _raise_service_error(info, "not_found", "opportunity not found", root)
+    workspace = workflow_service.tailoring_workspace(root, key)
+    if not workspace.get("ok"):
+        _raise_service_error(workspace, "not_found", "opportunity not found", root)
+    resume_status = resume_service.resume_status(root)
+    match = info.get("match") or {}
+    resume = dict(workspace.get("resume") or {})
+    resume["last_error"] = _redact_paths(resume.get("last_error", ""), root)
+    submission_view = dict(info.get("submission") or {})
+    if submission_view.get("tracker_error"):
+        submission_view["tracker_error"] = _redact_paths(submission_view["tracker_error"], root)
+    return _sanitize({
+        "ok": True,
+        "workflow_key": key,
+        "workflow_state": info.get("workflow_state"),
+        "selected": bool(info.get("selected")),
+        "job": info.get("job", {}),
+        "match": match,
+        "jd_text": info.get("jd_text", ""),
+        "jd_available": bool(str(info.get("jd_text") or "").strip()),
+        "jd_completeness": match.get("analysis_completeness", "missing"),
+        "resume": resume,
+        "documents": [_document_view(key, doc)
+                      for doc in workspace.get("documents", [])],
+        "tailoring": {
+            "brief_data": workspace.get("brief"),
+            "brief_present": workspace.get("brief") is not None,
+            "config_data": workspace.get("config"),
+            "config_present": workspace.get("config") is not None,
+            "config_validation": workspace.get("config_validation"),
+            "project_keys": workspace.get("project_keys", []),
+            "tailoring_base_present": workspace.get("tailoring_base_present", False),
+        },
+        "questions": info.get("questions", []),
+        "questions_reviewed": bool(info.get("questions_reviewed")),
+        "legal_confirmations": info.get("legal_confirmations", {}),
+        "submission": submission_view,
+        "follow_up_note": info.get("follow_up_note", ""),
+        "history": info.get("history", []),
+        "created_at": info.get("created_at", ""),
+        "updated_at": info.get("updated_at", ""),
+        "profile": {
+            "unconfirmed_resume_review": bool(resume_status.get("unconfirmed_review")),
+            "verified_sources": match.get("candidate_sources", {}),
+            "candidate_warnings": match.get("candidate_warnings", []),
+        },
+    })
+
+
+def select_opportunity_action(root, key: str) -> dict:
+    result = workflow_service.select_opportunity(root, key)
+    if not result.get("ok"):
+        _raise_service_error(result, "not_found", "opportunity not found", root)
+    return _sanitize({
+        "ok": True,
+        "workflow_key": key,
+        "workflow_state": result.get("workflow_state"),
+        "next_steps": result.get("next_steps", []),
+    })
+
+
+def attach_job_description_for_opportunity(payload, root, key: str,
+                                           max_bytes: int = MAX_UPLOAD_BYTES) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    text = None
+    if "jd_text" in payload:
+        value = payload.get("jd_text")
+        if not isinstance(value, str):
+            raise UIError(400, "jd_text must be a string", code="invalid_jd")
+        text = value
+    elif "filename" in payload or "content" in payload:
+        filename = payload.get("filename")
+        content_b64 = payload.get("content")
+        if not isinstance(filename, str) or not filename.strip():
+            raise UIError(400, "job-description filename is required", code="invalid_filename")
+        filename = filename.strip()
+        if (filename != Path(filename).name or "/" in filename or "\\" in filename
+                or filename in (".", "..") or "\x00" in filename or ".." in filename):
+            raise UIError(400, "filename must be a plain file name without paths",
+                          code="invalid_filename")
+        suffix = Path(filename).suffix.lower()
+        if suffix not in resume_service.SUPPORTED_EXTENSIONS:
+            raise UIError(400, "unsupported file type; attach a PDF, DOCX, TXT, or MD file",
+                          code="invalid_file_type")
+        if not isinstance(content_b64, str) or not content_b64.strip():
+            raise UIError(400, "file content is required", code="invalid_content")
+        try:
+            raw = base64.b64decode(content_b64, validate=True)
+        except (binascii.Error, ValueError):
+            raise UIError(400, "file content is not valid base64", code="invalid_content")
+        if not raw:
+            raise UIError(400, "attached file is empty", code="invalid_content")
+        if len(raw) > max_bytes:
+            raise UIError(413, f"file is too large (maximum {max_bytes} bytes)",
+                          code="file_too_large")
+        with tempfile.TemporaryDirectory(prefix="job-agent-jd-") as temp_dir:
+            source = Path(temp_dir) / filename
+            source.write_bytes(raw)
+            try:
+                text = resume_service.extract_text(source)
+            except Exception as error:
+                raise UIError(400, _redact_paths(str(error), root), code="invalid_jd")
+    else:
+        raise UIError(400, "provide jd_text or a job-description file", code="invalid_jd")
+    if not isinstance(text, str) or not text.strip():
+        raise UIError(400, "job description text is required", code="invalid_jd")
+    if len(text) > MAX_JD_CHARS:
+        raise UIError(413, f"job description is too long (maximum {MAX_JD_CHARS} characters)",
+                      code="jd_too_large")
+    result = workflow_service.attach_job_description(root, key, jd_text=text)
+    if not result.get("ok"):
+        _raise_service_error(result, "jd_attach_failed", "could not attach job description", root)
+    return _sanitize({
+        "ok": True,
+        "workflow_key": key,
+        "workflow_state": result.get("workflow_state"),
+        "match": result.get("match", {}),
+        "reanalysed": True,
+    })
+
+
+def list_documents_view(root, key: str) -> dict:
+    info = workflow_service.generated_documents(root, key)
+    if not info.get("ok"):
+        _raise_service_error(info, "not_found", "opportunity not found", root)
+    resume = dict(info.get("resume") or {})
+    resume["last_error"] = _redact_paths(resume.get("last_error", ""), root)
+    return _sanitize({
+        "ok": True,
+        "workflow_key": key,
+        "documents": [_document_view(key, doc) for doc in info.get("documents", [])],
+        "resume": resume,
+    })
+
+
+def get_tailoring_workspace(root, key: str) -> dict:
+    return _workspace_view(root, key)
+
+
+def create_tailoring_brief(root, key: str) -> dict:
+    result = workflow_service.ensure_tailoring_brief(root, key)
+    if not result.get("ok"):
+        _raise_service_error(result, "tailoring_failed", "could not create tailoring brief", root)
+    view = _workspace_view(root, key)
+    view["brief_created"] = True
+    view["status"] = result.get("status", "Tailoring brief ready")
+    return view
+
+
+def save_tailoring_config_action(payload, root, key: str) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    config = payload.get("config") if set(payload) == {"config"} else payload
+    result = workflow_service.save_tailoring_config(root, key, config)
+    if not result.get("ok"):
+        _raise_service_error(result, "invalid_tailoring", "could not save tailoring config", root)
+    view = _workspace_view(root, key)
+    view["saved"] = True
+    return view
+
+
+def generate_tailoring(root, key: str, builder=None) -> dict:
+    result = workflow_service.prepare_resume(root, key, render=True, builder=builder)
+    if not result.get("ok"):
+        message = str(result.get("error") or "resume generation failed")
+        status = 404 if "unknown opportunity" in message else 400
+        details = _sanitize({
+            "status": result.get("status"),
+            "unsupported_terms": result.get("unsupported_terms"),
+            "recovery": result.get("recovery"),
+            "workflow_state": result.get("workflow_state"),
+        })
+        raise UIError(status, _redact_paths(message, root), code="tailoring_failed",
+                      extra={"details": details})
+    view = _workspace_view(root, key)
+    view["generated"] = True
+    view["status"] = result.get("status", workflow_service.STAGE_RESUME_PREPARED)
+    view["next_steps"] = list(result.get("next_steps") or [])
+    return view
+
+
+def approve_tailoring_action(payload, root, key: str) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    if payload.get("approve") is not True:
+        raise UIError(400, "explicit approval is required after you review the generated documents",
+                      code="confirmation_required")
+    note = _optional_note(payload)
+    result = workflow_service.approve_resume(root, key, approve=True, note=note)
+    if not result.get("ok"):
+        _raise_service_error(result, "approval_failed", "could not approve resume", root)
+    view = _workspace_view(root, key)
+    view["approved"] = True
+    return view
+
+
+def reject_tailoring_action(payload, root, key: str) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    note = _optional_note(payload)
+    result = workflow_service.reject_resume(root, key, note=note)
+    if not result.get("ok"):
+        _raise_service_error(result, "reject_failed", "could not reject resume", root)
+    view = _workspace_view(root, key)
+    view["rejected"] = True
+    return view
+
+
+def review_question_action(payload, root, key: str) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    question = _require_text(payload, "question", MAX_QUESTION_CHARS)
+    result = workflow_service.review_question(root, key, question)
+    if not result.get("ok"):
+        _raise_service_error(result, "invalid_question", "could not review question", root)
+    return _sanitize(result)
+
+
+def save_job_answer_action(payload, root, key: str) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    question = _require_text(payload, "question", MAX_QUESTION_CHARS)
+    answer = _require_text(payload, "answer", MAX_ANSWER_CHARS)
+    result = workflow_service.save_question_answer(
+        root, key, question, answer, approve=False
+    )
+    if not result.get("ok"):
+        _raise_service_error(result, "invalid_answer", "could not save answer", root)
+    return _sanitize(result)
+
+
+def edit_job_answer_action(payload, root, key: str) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    question = _require_text(payload, "question", MAX_QUESTION_CHARS)
+    answer = _require_text(payload, "answer", MAX_ANSWER_CHARS)
+    result = workflow_service.edit_question_answer(root, key, question, answer)
+    if not result.get("ok"):
+        _raise_service_error(result, "invalid_answer", "could not edit answer", root)
+    return _sanitize(result)
+
+
+def approve_job_answer_action(payload, root, key: str) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    if payload.get("approve") is not True:
+        raise UIError(400, "explicit approval is required to approve this answer",
+                      code="confirmation_required")
+    question = _require_text(payload, "question", MAX_QUESTION_CHARS)
+    result = workflow_service.approve_question_answer(root, key, question, approve=True)
+    if not result.get("ok"):
+        _raise_service_error(result, "approval_failed", "could not approve answer", root)
+    return _sanitize(result)
+
+
+def confirm_job_answer_action(payload, root, key: str) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    if payload.get("approve") is not True:
+        raise UIError(400, "explicit per-use confirmation is required for this question",
+                      code="confirmation_required")
+    question = _require_text(payload, "question", MAX_QUESTION_CHARS)
+    answer = payload.get("answer")
+    if answer is not None:
+        if not isinstance(answer, str):
+            raise UIError(400, "answer must be a string", code="invalid_answer")
+        answer = answer.strip()
+        if len(answer) > MAX_ANSWER_CHARS:
+            raise UIError(400, "answer is too long", code="invalid_answer")
+        if not answer:
+            answer = None
+    result = workflow_service.confirm_question_for_job(
+        root, key, question, approve=True, answer=answer
+    )
+    if not result.get("ok"):
+        _raise_service_error(result, "confirmation_failed", "could not confirm answer", root)
+    return _sanitize(result)
+
+
+def mark_questions_reviewed_action(payload, root, key: str) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    if payload.get("confirm") is not True:
+        raise UIError(400, "explicit confirmation is required to mark questions reviewed",
+                      code="confirmation_required")
+    result = workflow_service.mark_questions_reviewed(root, key, confirm=True)
+    if not result.get("ok"):
+        message = _redact_paths(result.get("error", "could not mark questions reviewed"), root)
+        blockers = list(result.get("blockers") or [])
+        status = 404 if "unknown opportunity" in message else 400
+        raise UIError(status, message, code="questions_unresolved", extra={
+            "details": {"blockers": blockers,
+                        "errors": [f"unresolved question: {item}" for item in blockers]},
+        })
+    return _sanitize(result)
+
+
+def confirm_legal_action(payload, root, key: str) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    if payload.get("approve") is not True:
+        raise UIError(400, "explicit confirmation is required for a legal/eligibility constraint",
+                      code="confirmation_required")
+    category = _require_text(payload, "category", 100)
+    note = _optional_note(payload)
+    result = workflow_service.confirm_legal_constraint(
+        root, key, category, approve=True, note=note
+    )
+    if not result.get("ok"):
+        _raise_service_error(result, "confirmation_failed", "could not confirm constraint", root)
+    return _sanitize(result)
+
+
+def get_submission(root, key: str) -> dict:
+    result = workflow_service.submission_review(root, key)
+    if not result.get("ok"):
+        _raise_service_error(result, "not_found", "opportunity not found", root)
+    return _sanitize(result)
+
+
+def approve_submission_action(payload, root, key: str) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    if payload.get("approve") is not True:
+        raise UIError(400, "explicit human approval is required before submission",
+                      code="confirmation_required")
+    note = _optional_note(payload)
+    result = workflow_service.approve_submission(root, key, approve=True, note=note)
+    if not result.get("ok"):
+        message = _redact_paths(result.get("error", "could not approve submission"), root)
+        blockers = list(result.get("blockers") or [])
+        status = 404 if "unknown opportunity" in message else 400
+        raise UIError(status, message, code="approval_failed", extra={
+            "details": {"blockers": blockers, "errors": blockers},
+        })
+    return _sanitize(result)
+
+
+def record_submission_action(payload, root, key: str) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    if payload.get("confirm") is not True:
+        raise UIError(400, "explicit confirmation is required to record a submission",
+                      code="confirmation_required")
+    note = _optional_note(payload)
+    result = workflow_service.record_submission(root, key, confirm=True, note=note)
+    if not result.get("ok"):
+        _raise_service_error(result, "record_failed", "could not record submission", root)
+    response = _sanitize(result)
+    if response.get("recovery"):
+        response["recovery"] = _redact_paths(response["recovery"], root)
+    return response
+
+
+def follow_up_action(payload, root, key: str) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    note = _optional_note(payload)
+    result = workflow_service.follow_up(root, key, note=note)
+    if not result.get("ok"):
+        _raise_service_error(result, "not_found", "opportunity not found", root)
+    return _sanitize(result)
+
+
+def _application_identity(item: dict) -> set[str]:
+    keys = set()
+    job_id = re.sub(r"[^a-z0-9]", "", str(item.get("job_id") or "").lower())
+    if job_id:
+        keys.add("id:" + job_id)
+    url = str(item.get("url") or "").strip().lower().rstrip("/")
+    if url:
+        keys.add("url:" + url)
+    company = re.sub(r"[^a-z0-9]", "", str(item.get("company") or "").lower())
+    title = re.sub(r"[^a-z0-9]", "", str(item.get("title") or "").lower())
+    if company and title:
+        keys.add(f"ct:{company}:{title}")
+    return keys
+
+
+def list_applications_data(root=None) -> dict:
+    state = workflow_service.load_workflow_state(root)
+    tracker_result = tracker_service.list_applications(root)
+    tracker_summary = tracker_service.summary(root)
+    tracker_items = (tracker_result.get("applications", [])
+                     if tracker_result.get("ok") else [])
+    records: list[dict] = []
+    by_state: dict[str, int] = {}
+    workflow_count = 0
+    for key in state.get("order") or []:
+        entry = state["opportunities"].get(key)
+        if not entry:
+            continue
+        job = entry.get("job") or {}
+        match = entry.get("match") or {}
+        resume = entry.get("resume") or {}
+        questions = entry.get("questions") or []
+        submission = entry.get("submission") or {}
+        workflow_state = str(entry.get("state") or "")
+        by_state[workflow_state] = by_state.get(workflow_state, 0) + 1
+        unresolved = sum(
+            1 for item in questions
+            if item.get("requires_user_confirmation") and not item.get("confirmed_for_job")
+            and item.get("status") != "approved"
+        )
+        history = copy.deepcopy(entry.get("history") or [])
+        follow_up_at = ""
+        for event in history:
+            if event.get("stage") == workflow_service.STAGE_FOLLOW_UP and event.get("at"):
+                follow_up_at = event["at"]
+        records.append({
+            "id": "workflow:" + key,
+            "workflow_key": key,
+            "source": "workflow",
+            "title": job.get("title", ""),
+            "company": job.get("company", ""),
+            "location": job.get("location", ""),
+            "work_mode": job.get("work_mode", ""),
+            "url": job.get("url", ""),
+            "job_id": job.get("job_id", ""),
+            "posted": job.get("posted", ""),
+            "tier": match.get("tier"),
+            "tier_label": match.get("tier_label", ""),
+            "match_score": match.get("match_score"),
+            "workflow_state": workflow_state,
+            "resume": {
+                "prepared": bool(resume.get("prepared")),
+                "reviewed": bool(resume.get("reviewed")),
+                "prepared_at": resume.get("prepared_at", ""),
+                "reviewed_at": resume.get("reviewed_at", ""),
+            },
+            "questions": {
+                "count": len(questions),
+                "unresolved": unresolved,
+                "reviewed": bool(entry.get("questions_reviewed")),
+            },
+            "submission": {
+                "approved": bool(submission.get("approved")),
+                "submitted": bool(submission.get("submitted")),
+                "submitted_at": submission.get("submitted_at", ""),
+                "tracker_recorded": bool(submission.get("tracker_recorded")),
+            },
+            "submitted_at": submission.get("submitted_at", ""),
+            "follow_up_note": entry.get("follow_up_note", ""),
+            "follow_up_at": follow_up_at,
+            "updated_at": entry.get("updated_at", ""),
+            "history": history,
+            "tracker": None,
+        })
+        workflow_count += 1
+
+    used_tracker: set[int] = set()
+    for record in records:
+        keys = _application_identity({
+            "job_id": record.get("job_id"), "url": record.get("url"),
+            "company": record.get("company"), "title": record.get("title"),
+        })
+        for index, row in enumerate(tracker_items):
+            if index in used_tracker:
+                continue
+            row_keys = _application_identity({
+                "job_id": row.get("job_id"), "url": row.get("job_url"),
+                "company": row.get("company"), "title": row.get("job_title"),
+            })
+            if keys & row_keys:
+                used_tracker.add(index)
+                record["tracker"] = row
+                record["source"] = "workflow+tracker"
+                break
+
+    tracker_only = 0
+    for index, row in enumerate(tracker_items):
+        if index in used_tracker:
+            continue
+        tracker_only += 1
+        records.append({
+            "id": f"tracker:{index}",
+            "workflow_key": None,
+            "source": "tracker",
+            "title": row.get("job_title", ""),
+            "company": row.get("company", ""),
+            "location": row.get("location", ""),
+            "work_mode": "",
+            "url": row.get("job_url", ""),
+            "job_id": row.get("job_id", ""),
+            "posted": row.get("posted_date", ""),
+            "tier": None,
+            "tier_label": "",
+            "match_score": row.get("match_percent") or None,
+            "workflow_state": "",
+            "resume": None,
+            "questions": None,
+            "submission": {
+                "approved": False, "submitted": False, "submitted_at": "",
+                "tracker_recorded": True,
+            },
+            "submitted_at": "",
+            "follow_up_note": row.get("notes", ""),
+            "follow_up_at": "",
+            "updated_at": row.get("date_applied", ""),
+            "history": [],
+            "tracker": row,
+        })
+
+    tracker_ok = bool(tracker_result.get("ok"))
+    tracker_summary_view = _sanitize(tracker_summary) if tracker_summary.get("ok") else None
+    return _sanitize({
+        "ok": True,
+        "applications": records,
+        "tracker_statuses": tracker_service.valid_statuses(),
+        "workflow_stages": list(workflow_service.STAGES),
+        "counts": {
+            "total": len(records),
+            "workflow": workflow_count,
+            "tracker_only": tracker_only,
+            "by_workflow_state": by_state,
+        },
+        "tracker": {
+            "status": tracker_result.get("status", "Missing"),
+            "exists": tracker_ok,
+            "summary": tracker_summary_view,
+            "message": ("" if tracker_ok else
+                        "tracker workbook is missing or unavailable; create an empty tracker "
+                        "or record a submission to populate it"),
+        },
+    })
+
+
+def update_tracker_action(payload, root=None) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    company = _require_text(payload, "company", 200)
+    job_id = payload.get("job_id") if isinstance(payload.get("job_id"), str) else None
+    url = payload.get("url") if isinstance(payload.get("url"), str) else None
+    title = payload.get("title") if isinstance(payload.get("title"), str) else None
+    status = payload.get("status")
+    note = payload.get("note")
+    match = payload.get("match")
+    if status is not None:
+        if not isinstance(status, str) or status not in tracker_service.valid_statuses():
+            raise UIError(400, "unsupported tracker status", code="invalid_status")
+    if note is not None:
+        if not isinstance(note, str):
+            raise UIError(400, "note must be a string", code="invalid_input")
+        note = note.strip()
+        if len(note) > MAX_NOTE_CHARS:
+            raise UIError(400, "note is too long", code="invalid_input")
+        if not note:
+            note = None
+    if match is not None and (isinstance(match, bool) or not isinstance(match, (int, float, str))):
+        raise UIError(400, "match must be a number or text", code="invalid_input")
+    if not any(value is not None for value in (status, note, match)):
+        raise UIError(400, "nothing to update: provide status, note, or match",
+                      code="invalid_input")
+    result = tracker_service.update_application(
+        company, job_id=job_id, url=url, title=title, status=status, match=match,
+        note=note, root=root,
+    )
+    if not result.get("ok"):
+        if result.get("status") == "Missing":
+            raise UIError(409, "tracker workbook is missing; create an empty tracker first",
+                          code="tracker_missing")
+        message = _redact_paths(result.get("error", "could not update tracker"), root)
+        status_code = 404 if "no matching row" in message else 400
+        raise UIError(status_code, message, code="tracker_update_failed")
+    return _sanitize({
+        "ok": True,
+        "updated": {key: result.get(key) for key in ("row", "changed") if key in result},
+    })
+
+
+def dashboard_data(root=None) -> dict:
+    state = workflow_service.load_workflow_state(root)
+    readiness = _sanitize(readiness_service.build_readiness_report(root))
+    by_tier = {"A": 0, "B": 0, "C": 0, "Incomplete": 0}
+    by_workflow_state: dict[str, int] = {}
+    review_items: list[dict] = []
+    activity: list[dict] = []
+    entries = []
+    for key in state.get("order") or []:
+        entry = state["opportunities"].get(key)
+        if not entry:
+            continue
+        entries.append((key, entry))
+        job = entry.get("job") or {}
+        match = entry.get("match") or {}
+        tier = match.get("tier")
+        by_tier[tier if tier in ("A", "B", "C") else "Incomplete"] += 1
+        workflow_state = str(entry.get("state") or "")
+        by_workflow_state[workflow_state] = by_workflow_state.get(workflow_state, 0) + 1
+        title = job.get("title", "") or "role"
+        company = job.get("company", "") or "company"
+        resume = entry.get("resume") or {}
+        submission = entry.get("submission") or {}
+        questions = entry.get("questions") or []
+        unresolved = [
+            item for item in questions
+            if item.get("requires_user_confirmation") and not item.get("confirmed_for_job")
+            and item.get("status") != "approved"
+        ]
+        if resume.get("prepared") and not resume.get("reviewed") and not submission.get("submitted"):
+            review_items.append({
+                "kind": "resume_review", "workflow_key": key, "page": "find-jobs",
+                "label": f"Review the tailored resume for {title} at {company}",
+            })
+        if unresolved:
+            review_items.append({
+                "kind": "questions", "workflow_key": key, "page": "find-jobs",
+                "label": (f"{len(unresolved)} application question(s) need explicit confirmation "
+                          f"for {title} at {company}"),
+            })
+        if resume.get("reviewed") and not entry.get("questions_reviewed") and questions:
+            review_items.append({
+                "kind": "questions_reviewed", "workflow_key": key, "page": "find-jobs",
+                "label": f"Mark application questions reviewed for {title} at {company}",
+            })
+        if submission.get("approved") and not submission.get("submitted"):
+            review_items.append({
+                "kind": "record_submission", "workflow_key": key, "page": "find-jobs",
+                "label": (f"Submission approved for {title} at {company}; record it after you "
+                          "submit manually"),
+            })
+        for event in entry.get("history") or []:
+            if event.get("at"):
+                activity.append({
+                    "workflow_key": key, "title": title, "company": company,
+                    "stage": event.get("stage", ""), "at": event.get("at", ""),
+                    "note": event.get("note", ""),
+                })
+
+    resume_status = resume_service.resume_status(root)
+    if resume_status.get("unconfirmed_review"):
+        review_items.append({
+            "kind": "resume_confirmation", "page": "resume",
+            "label": "Resume extraction is waiting for your confirmation",
+        })
+    answers = banks.summary(root=root)
+    if answers.get("exists") and answers.get("needs_review_count"):
+        review_items.append({
+            "kind": "answer_bank", "page": "answers",
+            "label": f"{answers['needs_review_count']} saved Answer Bank answer(s) need review "
+                     "before reuse",
+        })
+    if answers.get("exists") and answers.get("restricted_count"):
+        review_items.append({
+            "kind": "answer_bank_restricted", "page": "answers",
+            "label": f"{answers['restricted_count']} restricted Answer Bank answer(s) require "
+                     "per-use confirmation",
+        })
+
+    tracker_summary = tracker_service.summary(root)
+    tracker_view = None
+    follow_ups_needed = []
+    if tracker_summary.get("ok"):
+        tracker_view = _sanitize(tracker_summary)
+        follow_ups_needed = copy.deepcopy(tracker_summary.get("followups_due") or [])
+
+    activity.sort(key=lambda item: item.get("at", ""), reverse=True)
+    return _sanitize({
+        "ok": True,
+        "readiness": readiness,
+        "last_discovery": state.get("last_discovery") or {},
+        "opportunities": {
+            "total": len(entries),
+            "by_tier": by_tier,
+            "by_workflow_state": by_workflow_state,
+        },
+        "applications": {
+            "workflow": by_workflow_state,
+            "tracker": tracker_view,
+            "tracker_status": tracker_summary.get("status", "Missing"),
+        },
+        "review_items": review_items,
+        "follow_ups": follow_ups_needed,
+        "recent_activity": activity[:12],
+        "answer_bank": {
+            "status": answers.get("status"),
+            "answer_count": answers.get("answer_count", 0),
+            "approved_count": answers.get("approved_count", 0),
+            "needs_review_count": answers.get("needs_review_count", 0),
+            "restricted_count": answers.get("restricted_count", 0),
+        },
+        "workflow_stages": list(workflow_service.STAGES),
+        "tracker_statuses": tracker_service.valid_statuses(),
+    })
+
+
+def resumes_overview(root=None) -> dict:
+    resume = _safe_resume_status(root)
+    review = _safe_review_artifact(root)
+    state = workflow_service.load_workflow_state(root)
+    generated = []
+    for key in state.get("order") or []:
+        entry = state["opportunities"].get(key)
+        if not entry:
+            continue
+        info = workflow_service.generated_documents(root, key)
+        if not info.get("ok"):
+            continue
+        documents = info.get("documents", [])
+        resume_info = dict(info.get("resume") or {})
+        if not documents and not resume_info.get("prepared"):
+            continue
+        resume_info["last_error"] = _redact_paths(resume_info.get("last_error", ""), root)
+        job = entry.get("job") or {}
+        generated.append({
+            "workflow_key": key,
+            "title": job.get("title", ""),
+            "company": job.get("company", ""),
+            "workflow_state": entry.get("state", ""),
+            "resume": resume_info,
+            "documents": [_document_view(key, doc) for doc in documents],
+        })
+    return _sanitize({
+        "ok": True,
+        "master": {
+            "status": resume.get("status"),
+            "present": bool(resume.get("present")),
+            "files": resume.get("master_resume_names", []),
+            "unconfirmed_review": bool(resume.get("unconfirmed_review")),
+        },
+        "review": {
+            "present": review is not None,
+            "status": review.get("status", "") if review else "",
+            "confirmed": bool(review and review.get("confirmed")),
+            "confirmed_at": review.get("confirmed_at", "") if review else "",
+            "source_filename": ((review or {}).get("source_resume") or {}).get("filename", ""),
+        },
+        "generated": generated,
+    })
+
+
+def read_generated_document(key: str, name: str, root=None) -> dict:
+    if not _valid_key(key):
+        raise UIError(404, "generated document not found", code="document_not_found")
+    resolved = workflow_service.resolve_document(root, key, name)
+    if not resolved.get("ok"):
+        raise UIError(404, "generated document not found", code="document_not_found")
+    path = Path(resolved["path"])
+    try:
+        data = path.read_bytes()
+    except OSError:
+        raise UIError(404, "generated document is not available", code="document_not_found")
+    if len(data) > MAX_DOCUMENT_BYTES:
+        raise UIError(413, "generated document is too large to preview", code="document_too_large")
+    return {
+        "name": resolved.get("name", name),
+        "kind": resolved.get("kind", "Resume"),
+        "content_type": "application/pdf",
+        "bytes": data,
+    }
+
+
+def _parse_tiers(value):
+    if value is None or not str(value).strip():
+        return None
+    tiers = {part.strip().upper() for part in str(value).split(",") if part.strip()}
+    if not tiers or any(tier not in ("A", "B", "C") for tier in tiers):
+        raise UIError(400, "tiers must be a comma-separated subset of A,B,C",
+                      code="invalid_filter")
+    return tiers
+
+
+def _opportunities_from_query(root, query) -> dict:
+    tiers = _parse_tiers(query.get("tiers", [None])[0])
+    include_incomplete = True
+    raw_incomplete = query.get("include_incomplete", [None])[0]
+    if raw_incomplete is not None:
+        lowered = str(raw_incomplete).strip().lower()
+        if lowered in ("0", "false", "no"):
+            include_incomplete = False
+        elif lowered not in ("1", "true", "yes"):
+            raise UIError(400, "include_incomplete must be true or false",
+                          code="invalid_filter")
+    min_score = None
+    raw_min = query.get("min_score", [None])[0]
+    if raw_min not in (None, ""):
+        try:
+            min_score = int(raw_min)
+        except (TypeError, ValueError):
+            raise UIError(400, "min_score must be an integer", code="invalid_filter")
+    return list_opportunities(root, tiers=tiers, include_incomplete=include_incomplete,
+                              min_score=min_score)
+
+
+def _opportunity_route(segments: list[str]):
+    if len(segments) >= 3 and segments[0] == "api" and segments[1] == "opportunities":
+        return segments[2], segments[3:]
+    return None, []
+
+
 def dispatch(method: str, path: str, payload=None, *, root=None,
-             max_upload_bytes: int = MAX_UPLOAD_BYTES) -> tuple[int, dict]:
+             max_upload_bytes: int = MAX_UPLOAD_BYTES, scan_fetcher=None,
+             resume_builder=None) -> tuple[int, dict]:
     """Route one local API request and return (HTTP status, JSON payload)."""
     try:
         method = method.upper()
         parsed = urlsplit(str(path or "/"))
         route = parsed.path.rstrip("/") or "/"
         query = parse_qs(parsed.query)
+        segments = [unquote(part) for part in route.split("/") if part]
+        opportunity_key, opportunity_rest = _opportunity_route(segments)
         if method == "GET":
             if route == "/api/health":
                 return 200, {"ok": True, "status": "ok"}
@@ -496,6 +1528,27 @@ def dispatch(method: str, path: str, payload=None, *, root=None,
                 return 200, list_answers(root, status=status)
             if route == "/api/preferences":
                 return 200, get_preferences(root)
+            if route == "/api/discovery":
+                return 200, get_discovery_config(root)
+            if route == "/api/opportunities":
+                return 200, _opportunities_from_query(root, query)
+            if route == "/api/applications":
+                return 200, list_applications_data(root)
+            if route == "/api/dashboard":
+                return 200, dashboard_data(root)
+            if route == "/api/resumes":
+                return 200, resumes_overview(root)
+            if opportunity_key is not None:
+                if not _valid_key(opportunity_key):
+                    raise UIError(404, "not found", code="not_found")
+                if not opportunity_rest:
+                    return 200, get_opportunity(opportunity_key, root)
+                if opportunity_rest == ["tailoring"]:
+                    return 200, get_tailoring_workspace(root, opportunity_key)
+                if opportunity_rest == ["documents"]:
+                    return 200, list_documents_view(root, opportunity_key)
+                if opportunity_rest == ["submission"]:
+                    return 200, get_submission(root, opportunity_key)
             raise UIError(404, "not found", code="not_found")
         if method == "POST":
             if route == "/api/onboarding/init":
@@ -512,6 +1565,51 @@ def dispatch(method: str, path: str, payload=None, *, root=None,
                 return 200, revoke_answer(payload, root)
             if route == "/api/tracker/init":
                 return 200, initialize_tracker(root)
+            if route == "/api/discovery/run":
+                return 200, run_discovery(payload, root, scan_fetcher=scan_fetcher)
+            if route == "/api/companies":
+                return 200, add_company(payload, root)
+            if route == "/api/tracker/update":
+                return 200, update_tracker_action(payload, root)
+            if opportunity_key is not None:
+                if not _valid_key(opportunity_key):
+                    raise UIError(404, "not found", code="not_found")
+                if opportunity_rest == ["select"]:
+                    return 200, select_opportunity_action(root, opportunity_key)
+                if opportunity_rest == ["jd"]:
+                    return 200, attach_job_description_for_opportunity(
+                        payload, root, opportunity_key, max_bytes=max_upload_bytes
+                    )
+                if opportunity_rest == ["tailoring", "brief"]:
+                    return 200, create_tailoring_brief(root, opportunity_key)
+                if opportunity_rest == ["tailoring", "config"]:
+                    return 200, save_tailoring_config_action(payload, root, opportunity_key)
+                if opportunity_rest == ["tailoring", "generate"]:
+                    return 200, generate_tailoring(root, opportunity_key, builder=resume_builder)
+                if opportunity_rest == ["tailoring", "approve"]:
+                    return 200, approve_tailoring_action(payload, root, opportunity_key)
+                if opportunity_rest == ["tailoring", "reject"]:
+                    return 200, reject_tailoring_action(payload, root, opportunity_key)
+                if opportunity_rest == ["questions", "review"]:
+                    return 200, review_question_action(payload, root, opportunity_key)
+                if opportunity_rest == ["questions", "answer"]:
+                    return 200, save_job_answer_action(payload, root, opportunity_key)
+                if opportunity_rest == ["questions", "edit"]:
+                    return 200, edit_job_answer_action(payload, root, opportunity_key)
+                if opportunity_rest == ["questions", "approve"]:
+                    return 200, approve_job_answer_action(payload, root, opportunity_key)
+                if opportunity_rest == ["questions", "confirm"]:
+                    return 200, confirm_job_answer_action(payload, root, opportunity_key)
+                if opportunity_rest == ["questions", "reviewed"]:
+                    return 200, mark_questions_reviewed_action(payload, root, opportunity_key)
+                if opportunity_rest == ["legal", "confirm"]:
+                    return 200, confirm_legal_action(payload, root, opportunity_key)
+                if opportunity_rest == ["submission", "approve"]:
+                    return 200, approve_submission_action(payload, root, opportunity_key)
+                if opportunity_rest == ["submission", "record"]:
+                    return 200, record_submission_action(payload, root, opportunity_key)
+                if opportunity_rest == ["follow-up"]:
+                    return 200, follow_up_action(payload, root, opportunity_key)
             raise UIError(404, "not found", code="not_found")
         if method == "PUT":
             if route == "/api/resume/review":
@@ -526,10 +1624,13 @@ def dispatch(method: str, path: str, payload=None, *, root=None,
         if method == "DELETE":
             if route == "/api/answers":
                 return 200, delete_answer(payload, root)
+            if route == "/api/companies":
+                return 200, remove_company(payload, root)
             raise UIError(404, "not found", code="not_found")
         raise UIError(405, "method not allowed", code="method_not_allowed")
     except UIError as error:
-        response = {"ok": False, "error": error.message, "code": error.code}
+        response = {"ok": False, "error": _redact_paths(error.message, root),
+                    "code": error.code}
         response.update(error.extra)
         return error.status, privacy.redact_secrets(response)
     except Exception:
