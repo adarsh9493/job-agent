@@ -13,6 +13,7 @@ import copy
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 from datetime import date, datetime
@@ -29,6 +30,7 @@ from . import (  # noqa: E402
     answer_bank_service as banks,
     candidate_evidence_service as evidence_service,
     jd_analysis_service,
+    job_normalization,
     matching_service,
     preferences_service,
     privacy,
@@ -78,10 +80,27 @@ def _default_state() -> dict:
     }
 
 
+def _preserve_corrupt_workflow(path: Path) -> str:
+    """Copy an unreadable/corrupt workflow state aside before a new state can replace it."""
+    try:
+        raw = Path(path).read_bytes()
+        digest = hashlib.sha1(raw).hexdigest()[:8]
+        backup = Path(path).with_name(f"{Path(path).stem}.corrupt-{digest}{Path(path).suffix}")
+        if not backup.exists():
+            temporary = backup.with_suffix(backup.suffix + ".tmp")
+            temporary.write_bytes(raw)
+            os.replace(temporary, backup)
+        return str(backup)
+    except OSError:
+        return ""
+
+
 def load_workflow_state(root=None) -> dict:
     path = profile_paths.workflow_path(root)
     data = storage.read_json(path, default=None)
     if not isinstance(data, dict) or not isinstance(data.get("opportunities"), dict):
+        if path.is_file():
+            _preserve_corrupt_workflow(path)
         return _default_state()
     state = _default_state()
     state.update(data)
@@ -114,10 +133,14 @@ def _key_part(value, fallback="job") -> str:
 def opportunity_key(job: dict) -> str:
     if job.get("key"):
         return str(job["key"])
-    seed = "|".join(str(job.get(field, "") or "") for field in
-                    ("company", "title", "job_id", "url"))
+    company = job_normalization.clean_text(job.get("company")).lower()
+    title = job_normalization.clean_text(job.get("title")).lower()
+    raw_id = job_normalization.clean_text(job.get("job_id"))
+    job_id = re.sub(r"[^a-z0-9]", "", raw_id.lower())
+    url = job_normalization.canonical_url(job.get("url"))
+    seed = "|".join((company, title, job_id, url))
     digest = hashlib.sha1(seed.encode("utf-8", "replace")).hexdigest()[:8]
-    slug = _key_part(f"{job.get('company', '')} {job.get('title', '')}")
+    slug = _key_part(f"{company} {title}")
     return f"{slug or 'job'}-{digest}"
 
 
@@ -155,14 +178,43 @@ def _parse_date(value):
         return None
 
 
+def _job_identity_keys(job: dict) -> set[str]:
+    if not isinstance(job, dict):
+        return set()
+    return job_normalization.job_identity_keys(job)
+
+
+def _existing_state_entry(state: dict, job: dict):
+    """Find an existing workflow opportunity matching normalized identity keys."""
+    wanted = _job_identity_keys(job)
+    if not wanted:
+        return None, None
+    for key in state.get("order", []):
+        entry = state.get("opportunities", {}).get(key)
+        if not isinstance(entry, dict):
+            continue
+        stored_job = entry.get("job") if isinstance(entry.get("job"), dict) else {}
+        if wanted & _job_identity_keys(stored_job):
+            return key, entry
+    return None, None
+
+
+def _freshness_for(job: dict, *, max_days: int = 7, today: date | None = None) -> dict:
+    return job_normalization.freshness(job if isinstance(job, dict) else {},
+                                       today=today, max_days=max_days)
+
+
 def _duplicate_info(job: dict, root=None, ignore_folder=None) -> dict:
     """Check tracker and existing job-folder metadata for duplicate applications."""
-    company = str(job.get("company", "") or "")
-    title = str(job.get("title", "") or "")
-    job_id = job.get("job_id")
-    url = job.get("url")
+    company = job_normalization.clean_text(job.get("company"))
+    title = job_normalization.clean_text(job.get("title"))
+    job_id = job_normalization.clean_text(job.get("job_id"))
+    url = job_normalization.clean_url(job.get("url"))
     if not company:
         return {"duplicate": False}
+    company_norm = job_normalization.company_key(company)
+    job_id_norm = re.sub(r"[^a-z0-9]", "", job_id.lower())
+    url_canon = job_normalization.canonical_url(url)
     tracker_missing = False
     queries = []
     if job_id:
@@ -177,6 +229,36 @@ def _duplicate_info(job: dict, root=None, ignore_folder=None) -> dict:
             tracker_missing = tracker_missing or bool(result.get("tracker_missing"))
             if result.get("applied"):
                 return {"duplicate": True, "source": "tracker", "detail": result}
+        # Normalized fallback for URL tracking params, ID punctuation, and case variants.
+        listing = tracker_service.list_applications(root)
+        if not listing.get("ok"):
+            tracker_missing = tracker_missing or listing.get("status") == "Missing"
+        for row in listing.get("applications", []):
+            if job_normalization.company_key(row.get("company")) != company_norm:
+                continue
+            row_id = re.sub(r"[^a-z0-9]", "",
+                            job_normalization.clean_text(row.get("job_id")).lower())
+            row_url = job_normalization.canonical_url(row.get("job_url"))
+            if job_id_norm and row_id and row_id == job_id_norm:
+                return {"duplicate": True, "source": "tracker", "detail": {
+                    "applied": True, "title": row.get("job_title"),
+                    "status": row.get("status"), "date": row.get("date_applied"),
+                    "matched": "normalized_job_id",
+                }}
+            if url_canon and row_url and row_url == url_canon:
+                return {"duplicate": True, "source": "tracker", "detail": {
+                    "applied": True, "title": row.get("job_title"),
+                    "status": row.get("status"), "date": row.get("date_applied"),
+                    "matched": "normalized_url",
+                }}
+            if (not job_id_norm and not url_canon and title
+                    and job_normalization.clean_text(row.get("job_title")).lower()
+                    == title.lower()):
+                return {"duplicate": True, "source": "tracker", "detail": {
+                    "applied": True, "title": row.get("job_title"),
+                    "status": row.get("status"), "date": row.get("date_applied"),
+                    "matched": "normalized_title",
+                }}
     except Exception:
         pass
     ignore_path = None
@@ -201,14 +283,19 @@ def _duplicate_info(job: dict, root=None, ignore_folder=None) -> dict:
                 meta = storage.read_json(folder / name, default=None)
                 if not isinstance(meta, dict):
                     continue
-                same_id = job_id and str(meta.get("job_id") or "") \
-                    and str(meta.get("job_id")) == str(job_id)
-                same_url = url and str(meta.get("url") or "") \
-                    and str(meta.get("url")) == str(url)
-                same_title = (company and title and meta.get("company") and meta.get("title")
-                              and _company_key(meta.get("company")) == _company_key(company)
-                              and str(meta.get("title")).strip().lower() == title.strip().lower())
-                if same_id or same_url or same_title:
+                meta_id = re.sub(r"[^a-z0-9]", "",
+                                 job_normalization.clean_text(meta.get("job_id")).lower())
+                meta_url = job_normalization.canonical_url(meta.get("url"))
+                same_id = bool(job_id_norm and meta_id and meta_id == job_id_norm)
+                same_url = bool(url_canon and meta_url and meta_url == url_canon)
+                same_title = bool(
+                    company and title and meta.get("company") and meta.get("title")
+                    and job_normalization.company_key(meta.get("company")) == company_norm
+                    and job_normalization.clean_text(meta.get("title")).lower()
+                    == title.lower()
+                )
+                identity_match = bool(_job_identity_keys(job) & _job_identity_keys(meta))
+                if same_id or same_url or same_title or identity_match:
                     return {"duplicate": True, "source": "job_folder", "folder": str(folder)}
     return {"duplicate": False, "tracker_missing": tracker_missing}
 
@@ -254,8 +341,64 @@ def _initial_stage(match_result: dict) -> tuple[str, list[str]]:
     return STAGE_ANALYZED, [STAGE_DISCOVERED, STAGE_ANALYZED]
 
 
+_JD_NON_METADATA_JOB_FIELDS = {
+    "jd_text", "description", "jd_path", "title", "company", "location", "url",
+    "job_id", "posted", "source", "folder", "key", "job_folder",
+}
+
+
+def _jd_meta_record(existing: dict | None, text: str, incoming: dict | None = None) -> dict:
+    now = _now()
+    meta = dict(existing) if isinstance(existing, dict) else {}
+    incoming = incoming if isinstance(incoming, dict) else {}
+    source = incoming.get("source") or meta.get("source") or ("scanner" if text else "none")
+    result = {
+        "source": source,
+        "updated_at": now if text else meta.get("updated_at", ""),
+        "chars": len(text),
+    }
+    if meta.get("attached_at"):
+        result["attached_at"] = meta["attached_at"]
+    if meta.get("filename"):
+        result["filename"] = meta["filename"]
+    if meta.get("changed_after_submission"):
+        result["changed_after_submission"] = True
+    for key, value in incoming.items():
+        if value is not None:
+            result[key] = value
+    return result
+
+
+def _invalidate_after_jd_change(entry: dict, note: str) -> bool:
+    """Revoke review/approval gates whose evidence no longer matches the changed JD."""
+    submission = entry.get("submission") if isinstance(entry.get("submission"), dict) else {}
+    if entry.get("state") in (STAGE_SUBMITTED, STAGE_FOLLOW_UP) or submission.get("submitted"):
+        entry.setdefault("jd_meta", {})["changed_after_submission"] = True
+        entry["updated_at"] = _now()
+        return False
+    changed = False
+    resume = entry.setdefault("resume", {})
+    if resume.get("prepared") or resume.get("reviewed"):
+        resume["prepared"] = False
+        resume["reviewed"] = False
+        resume["invalidated_at"] = _now()
+        resume["invalidated_reason"] = note
+        changed = True
+    if entry.get("questions_reviewed"):
+        entry["questions_reviewed"] = False
+        changed = True
+    if submission.get("approved"):
+        submission["approved"] = False
+        submission["approved_at"] = ""
+        submission["approval_note"] = f"revoked: {note}"
+        changed = True
+    if changed:
+        entry["updated_at"] = _now()
+    return changed
+
+
 def _upsert_entry(state: dict, job: dict, jd_text: str, match_result: dict,
-                  root=None, today=None) -> dict:
+                  root=None, today=None, jd_meta=None) -> dict:
     key = opportunity_key(job)
     today = today or date.today()
     existing = state["opportunities"].get(key)
@@ -266,28 +409,50 @@ def _upsert_entry(state: dict, job: dict, jd_text: str, match_result: dict,
         result["job"]["source"] = job["source"]
     if job.get("posted") and not result["job"].get("posted"):
         result["job"]["posted"] = job["posted"]
+    for extra_key, extra_value in job.items():
+        if extra_key in _JD_NON_METADATA_JOB_FIELDS:
+            continue
+        if extra_key not in result["job"]:
+            result["job"][extra_key] = copy.deepcopy(extra_value)
     stage, stages = _initial_stage(result)
+    now = _now()
     if existing:
         entry = existing
+        old_jd = str(entry.get("jd_text") or "")
+        new_jd = str(jd_text or "")
+        if not new_jd and old_jd:
+            new_jd = old_jd
+        jd_changed = bool(old_jd.strip() and new_jd.strip() and old_jd != new_jd)
+        if jd_changed:
+            _invalidate_after_jd_change(entry, "job description updated during discovery")
+        old_meta = entry.get("jd_meta") if isinstance(entry.get("jd_meta"), dict) else {}
+        if new_jd != old_jd or not old_meta:
+            entry["jd_meta"] = _jd_meta_record(old_meta, new_jd, jd_meta)
+        elif isinstance(jd_meta, dict):
+            entry["jd_meta"] = {**old_meta, **{k: v for k, v in jd_meta.items()
+                                               if v is not None}}
         entry["job"] = result["job"]
-        entry["jd_text"] = jd_text
+        entry["jd_text"] = new_jd
         entry["match"] = result
         if entry.get("state") in (None, "", STAGE_DISCOVERED, STAGE_ANALYZED,
-                                  STAGE_READY_REVIEW):
+                                  STAGE_READY_REVIEW) or jd_changed:
             if entry.get("state") != stage:
-                _transition(entry, stage, "workflow discovery/evaluation refresh")
+                note = ("job description updated during discovery; re-evaluation required"
+                        if jd_changed else "workflow discovery/evaluation refresh")
+                _transition(entry, stage, note)
         else:
             entry.setdefault("history", [])
-            entry["updated_at"] = _now()
+            entry["updated_at"] = now
     else:
         folder = job.get("folder") or job.get("job_folder") or ""
         entry = {
             "key": key,
             "job": result["job"],
             "jd_text": jd_text,
+            "jd_meta": _jd_meta_record(None, jd_text, jd_meta),
             "match": result,
             "state": stages[0],
-            "history": [{"stage": stages[0], "at": _now(), "note": "discovered"}],
+            "history": [{"stage": stages[0], "at": now, "note": "discovered"}],
             "selected": False,
             "folder": str(folder) if folder else "",
             "resume": {
@@ -302,8 +467,8 @@ def _upsert_entry(state: dict, job: dict, jd_text: str, match_result: dict,
                 "submitted": False, "submitted_at": "", "confirmation_file": "",
                 "tracker_recorded": False, "tracker_error": "",
             },
-            "created_at": _now(),
-            "updated_at": _now(),
+            "created_at": now,
+            "updated_at": now,
         }
         for stage_name in stages[1:]:
             _transition(entry, stage_name, "initial workflow evaluation")
@@ -359,21 +524,56 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
     filtered = []
     results = []
     tracker_missing = False
+    seen_identities: set[str] = set()
+    quality = {
+        "malformed": 0, "incomplete": 0, "duplicates": 0,
+        "unknown_date": 0, "invalid_url": 0, "issues": {},
+    }
+
+    def _quality_issue(name: str) -> None:
+        quality["issues"][name] = quality["issues"].get(name, 0) + 1
+
     for raw in postings:
         if not isinstance(raw, dict):
+            quality["malformed"] += 1
+            _quality_issue("not_object")
             filtered.append({"job": {}, "reason": "invalid posting entry"})
             continue
-        job = dict(raw)
+        job, problems = job_normalization.normalize_posting(raw)
+        if job is None or "missing_title" in problems:
+            quality["malformed"] += 1
+            for problem in (problems or ["missing_title"]):
+                _quality_issue(problem)
+            filtered.append({"job": job or {}, "reason": "invalid posting entry (missing title)"})
+            continue
+        for problem in problems:
+            _quality_issue(problem)
+        if "invalid_url" in problems:
+            quality["invalid_url"] += 1
+        record_incomplete = bool(
+            not job.get("posted")
+            or any(problem in ("missing_url", "invalid_url", "invalid_posted_date")
+                   for problem in problems)
+        )
+        if record_incomplete:
+            quality["incomplete"] += 1
         job["source"] = job.get("source") or "scanner"
         title = str(job.get("title") or "")
-        jd_text = str(job.get("jd_text") or job.get("description") or "")
-        if not jd_text and job.get("jd_path"):
+        existing_key, existing_entry = _existing_state_entry(state, job)
+        incoming_jd = str(job.get("jd_text") or job.get("description") or "")
+        existing_jd = str(existing_entry.get("jd_text") or "") if existing_entry else ""
+        existing_meta = (existing_entry.get("jd_meta") or {}) if existing_entry else {}
+        reuse_existing_jd = bool(existing_jd) and (
+            not incoming_jd or existing_meta.get("source") == "manual"
+        )
+        jd_text = existing_jd if reuse_existing_jd else incoming_jd
+        if not reuse_existing_jd and not jd_text and job.get("jd_path"):
             try:
                 jd_text = Path(job["jd_path"]).read_text(encoding="utf-8-sig",
                                                          errors="replace")
             except OSError as error:
                 warnings.append(f"JDs unavailable for {title or 'posting'}: {error}")
-        if not jd_text and callable(jd_fetcher):
+        if not reuse_existing_jd and not jd_text and callable(jd_fetcher):
             try:
                 fetched = jd_fetcher(job)
                 if isinstance(fetched, str):
@@ -393,6 +593,7 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
             continue
         posted = _parse_date(job.get("posted"))
         if posted is None and require_fresh:
+            quality["unknown_date"] += 1
             filtered.append({"job": job, "reason": "unknown posting date"})
             continue
         if posted is not None and (today - posted).days > max_days:
@@ -403,10 +604,22 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
         if title_reason:
             filtered.append({"job": job, "reason": title_reason})
             continue
-        duplicate = _duplicate_info(job, root)
+        identities = _job_identity_keys(job)
+        if identities & seen_identities:
+            quality["duplicates"] += 1
+            filtered.append({"job": job, "reason": "duplicate (same scan)"})
+            continue
+        seen_identities |= identities
+        ignore_folder = ""
+        if existing_entry:
+            ignore_folder = existing_entry.get("folder") or ""
+            if existing_key:
+                job["key"] = existing_key
+        duplicate = _duplicate_info(job, root, ignore_folder=ignore_folder or None)
         if duplicate.get("tracker_missing"):
             tracker_missing = True
         if duplicate.get("duplicate"):
+            quality["duplicates"] += 1
             filtered.append({"job": job,
                              "reason": f"duplicate ({duplicate.get('source', 'known')})"})
             continue
@@ -420,13 +633,19 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
             continue
         if not match_result["job"].get("url") and job.get("url"):
             match_result["job"]["url"] = job["url"]
-        entry = _upsert_entry(state, job, jd_text, match_result, root=root, today=today)
+        jd_meta = None
+        if jd_text and not reuse_existing_jd:
+            jd_meta = {"source": "scanner"}
+        entry = _upsert_entry(state, job, jd_text, match_result, root=root, today=today,
+                              jd_meta=jd_meta)
         results.append(copy.deepcopy(entry["match"]))
         state["opportunities"][entry["key"]]["match"]["workflow_state"] = entry["state"]
 
     ranked, omitted = matching_service.rank_evaluated(results)
     for result in ranked:
         key = result.get("workflow_key")
+        result["freshness"] = _freshness_for(result.get("job", {}), max_days=max_days,
+                                             today=today)
         if key in state["opportunities"]:
             state["opportunities"][key]["match"] = result
             state["opportunities"][key]["match"]["workflow_key"] = key
@@ -441,6 +660,7 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
         "omitted": len(omitted),
         "warnings": warnings,
         "tracker_missing": tracker_missing,
+        "quality": quality,
         "filters": {"include_adjacent": include_adjacent, "max_days": max_days,
                     "require_fresh": require_fresh},
     }
@@ -455,6 +675,9 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
         item = copy.deepcopy(result)
         item["workflow_key"] = key
         item["workflow_state"] = entry.get("state", STAGE_DISCOVERED)
+        if not item.get("freshness"):
+            item["freshness"] = _freshness_for(item.get("job", {}), max_days=max_days,
+                                               today=today)
         opportunities.append(item)
     return {
         "ok": True,
@@ -465,6 +688,7 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
         "omitted": omitted,
         "filtered": filtered,
         "warnings": warnings,
+        "quality": quality,
         "counts": {"reviewed": len(opportunities), "filtered": len(filtered),
                    "omitted": len(omitted)},
     }
@@ -472,8 +696,9 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
 
 def attach_job_description(root=None, key=None, *, jd_text=None, jd_path=None,
                            today=None, profile=None, preferences=None,
-                           candidate_evidence=None) -> dict:
-    """Attach/refresh a complete JD for an opportunity and re-evaluate it."""
+                           candidate_evidence=None, source="manual",
+                           filename="") -> dict:
+    """Attach/refresh a complete JD for an opportunity and re-evaluate it safely."""
     state = load_workflow_state(root)
     entry = state["opportunities"].get(key)
     if not entry:
@@ -493,25 +718,52 @@ def attach_job_description(root=None, key=None, *, jd_text=None, jd_path=None,
         preferences = preferences_service.load_preferences(root) if profile else {}
     if candidate_evidence is None:
         candidate_evidence = evidence_service.load_candidate_evidence(root)
+    old_text = str(entry.get("jd_text") or "")
+    changed = bool(old_text.strip()) and old_text != text
+    old_meta = entry.get("jd_meta") if isinstance(entry.get("jd_meta"), dict) else {}
     job = dict(entry["job"])
     job["jd_text"] = text
     if jd_path:
         job["jd_path"] = str(jd_path)
-    result = matching_service.evaluate_job(
-        job, profile=profile, preferences=preferences,
-        candidate_evidence=candidate_evidence, root=root,
-    )
-    entry["job"] = result["job"]
-    entry["job"]["key"] = key
-    entry["jd_text"] = text
-    entry["match"] = result
+    try:
+        result = matching_service.evaluate_job(
+            job, profile=profile, preferences=preferences,
+            candidate_evidence=candidate_evidence, root=root,
+        )
+    except Exception as error:
+        return {
+            "ok": False,
+            "error": f"re-evaluation failed; existing opportunity was not changed: {error}",
+            "workflow_key": key,
+            "workflow_state": entry.get("state"),
+        }
+    merged_job = dict(entry["job"])
+    merged_job.update(result.get("job") or {})
+    merged_job["key"] = key
+    result["job"] = merged_job
     result["workflow_key"] = key
-    if entry["state"] in (STAGE_DISCOVERED, STAGE_ANALYZED, STAGE_READY_REVIEW):
+    invalidated = False
+    if changed:
+        invalidated = _invalidate_after_jd_change(entry, "job description attached/replaced")
+    entry["job"] = merged_job
+    entry["jd_text"] = text
+    now = _now()
+    incoming_meta = {"source": source or "manual"}
+    if filename:
+        incoming_meta["filename"] = filename
+    if not old_meta.get("attached_at") or changed:
+        incoming_meta["attached_at"] = now
+    entry["jd_meta"] = _jd_meta_record(old_meta, text, incoming_meta)
+    if changed:
+        entry["jd_meta"]["changed_at"] = now
+    entry["match"] = result
+    if entry["state"] in (STAGE_DISCOVERED, STAGE_ANALYZED, STAGE_READY_REVIEW) or (
+            invalidated and entry["state"] not in (STAGE_SUBMITTED, STAGE_FOLLOW_UP)):
         stage, _ = _initial_stage(result)
-        if entry["state"] != stage:
+        if entry["state"] != stage or changed:
             _transition(entry, stage, "job description attached/re-evaluated")
     else:
-        entry["updated_at"] = _now()
+        entry["updated_at"] = now
     entry["match"]["workflow_state"] = entry["state"]
     # Re-rank all evaluated opportunities without dropping stored jobs.
     all_results = []
@@ -522,7 +774,15 @@ def attach_job_description(root=None, key=None, *, jd_text=None, jd_path=None,
             item["workflow_key"] = job_key
             item["workflow_state"] = stored.get("state", STAGE_DISCOVERED)
             all_results.append(item)
-    ranked, omitted = matching_service.rank_evaluated(all_results)
+    try:
+        ranked, omitted = matching_service.rank_evaluated(all_results)
+    except Exception as error:
+        return {
+            "ok": False,
+            "error": f"re-ranking failed; existing opportunity was not changed: {error}",
+            "workflow_key": key,
+            "workflow_state": state["opportunities"][key].get("state"),
+        }
     for item in ranked:
         job_key = item.get("workflow_key")
         if job_key in state["opportunities"]:
@@ -540,10 +800,13 @@ def attach_job_description(root=None, key=None, *, jd_text=None, jd_path=None,
         "match": ranked_item,
         "ranked": ranked,
         "omitted": omitted,
+        "jd_meta": copy.deepcopy(entry["jd_meta"]),
+        "jd_changed": changed,
+        "approvals_invalidated": invalidated,
     }
 
 
-def _review_summary(entry: dict, result: dict) -> dict:
+def _review_summary(entry: dict, result: dict, max_days: int = 7) -> dict:
     job = result.get("job", entry.get("job", {}))
     summary = {
         "workflow_key": entry.get("key"),
@@ -557,6 +820,8 @@ def _review_summary(entry: dict, result: dict) -> dict:
         "job_id": job.get("job_id", ""),
         "source": job.get("source", ""),
         "posted": job.get("posted", ""),
+        "freshness": _freshness_for(job, max_days=max_days),
+        "jd_meta": copy.deepcopy(entry.get("jd_meta") or {}),
         "tier": result.get("tier"),
         "tier_label": result.get("tier_label"),
         "match_score": result.get("match_score"),
@@ -591,11 +856,17 @@ def review_opportunities(root=None, *, tiers=None, min_score=None, include_incom
         results, tiers=tiers, min_score=min_score, include_incomplete=include_incomplete
     )
     summaries = []
+    discovery_filters = (state.get("last_discovery") or {}).get("filters") or {}
+    max_days = discovery_filters.get("max_days", 7)
+    try:
+        max_days = int(max_days)
+    except (TypeError, ValueError):
+        max_days = 7
     for result in ranked:
         key = result.get("workflow_key")
         entry = state["opportunities"].get(key)
         if entry:
-            summaries.append(_review_summary(entry, result))
+            summaries.append(_review_summary(entry, result, max_days=max_days))
     omitted_summary = []
     if show_omitted:
         for item in omitted:
@@ -680,6 +951,7 @@ def inspect_opportunity(root=None, key=None) -> dict:
         "job": copy.deepcopy(entry.get("job", {})),
         "match": copy.deepcopy(entry.get("match", {})),
         "jd_text": str(entry.get("jd_text") or ""),
+        "jd_meta": copy.deepcopy(entry.get("jd_meta") or {}),
         "resume": copy.deepcopy(entry.get("resume", {})),
         "questions": copy.deepcopy(entry.get("questions", [])),
         "questions_reviewed": bool(entry.get("questions_reviewed")),
@@ -861,6 +1133,57 @@ def _default_build_documents(folder: Path, root=None) -> dict:
             "stdout": completed.stdout.strip()[-400:]}
 
 
+def _snapshot_generated_documents(entry: dict, folder: Path, root=None):
+    """Preserve existing generated PDFs in a version folder before regeneration."""
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for candidate in _document_candidates(entry, folder, root):
+        try:
+            if not candidate.is_file() or candidate.name in seen:
+                continue
+        except OSError:
+            continue
+        seen.add(candidate.name)
+        unique.append(candidate)
+    if not unique:
+        return None, []
+    stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
+    versions_dir = folder / "versions"
+    archive = versions_dir / stamp
+    suffix = 1
+    while archive.exists():
+        archive = versions_dir / f"{stamp}-{suffix}"
+        suffix += 1
+    try:
+        archive.mkdir(parents=True, exist_ok=False)
+    except OSError:
+        return None, []
+    pairs: list[tuple[Path, Path]] = []
+    files: list[str] = []
+    for source in unique:
+        destination = archive / source.name
+        try:
+            shutil.copy2(source, destination)
+        except OSError:
+            continue
+        pairs.append((source, destination))
+        files.append(source.name)
+    if not files:
+        return None, []
+    meta = {"version": archive.name, "archived_at": _now(), "files": files}
+    return meta, pairs
+
+
+def _restore_snapshot(pairs: list[tuple[Path, Path]]) -> None:
+    for original, backup in pairs:
+        try:
+            if backup.is_file():
+                original.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(backup, original)
+        except OSError:
+            pass
+
+
 def prepare_resume(root=None, key=None, *, builder=None, render=True,
                    today=None) -> dict:
     """Prepare the selected job workspace and generate reviewed resume artifacts."""
@@ -940,6 +1263,11 @@ def prepare_resume(root=None, key=None, *, builder=None, render=True,
             "next_steps": ["review the tailoring brief and tailoring.json",
                            "rerun prepare-resume without --no-render to generate PDFs"],
         }
+    snapshot_meta, snapshot_pairs = _snapshot_generated_documents(entry, folder, root)
+    if snapshot_meta:
+        versions = entry.setdefault("resume", {}).setdefault("previous_versions", [])
+        versions.append(snapshot_meta)
+        entry["resume"]["previous_versions"] = versions[-10:]
     try:
         outcome = (builder or _default_build_documents)(folder, root)
     except Exception as error:
@@ -948,6 +1276,8 @@ def prepare_resume(root=None, key=None, *, builder=None, render=True,
         outcome = {"ok": False, "error": "document builder returned an invalid result",
                    "generated_files": []}
     if not outcome.get("ok"):
+        if snapshot_pairs:
+            _restore_snapshot(snapshot_pairs)
         entry["resume"]["last_error"] = str(outcome.get("error", "document generation failed"))
         state["opportunities"][key] = entry
         save_workflow_state(state, root)
@@ -964,6 +1294,8 @@ def prepare_resume(root=None, key=None, *, builder=None, render=True,
         }
     generated = outcome.get("generated_files") or sorted(str(p) for p in folder.glob("*.pdf"))
     if not generated:
+        if snapshot_pairs:
+            _restore_snapshot(snapshot_pairs)
         entry["resume"]["last_error"] = "document builder reported success but generated no files"
         state["opportunities"][key] = entry
         save_workflow_state(state, root)
@@ -1021,6 +1353,8 @@ def approve_resume(root=None, key=None, approve=False, note="") -> dict:
     entry["resume"]["reviewed"] = True
     entry["resume"]["reviewed_at"] = _now()
     entry["resume"]["review_note"] = str(note or "")
+    entry["resume"]["invalidated_at"] = ""
+    entry["resume"]["invalidated_reason"] = ""
     if entry.get("questions_reviewed"):
         _transition(entry, STAGE_QUESTIONS_REVIEWED, "resume and questions reviewed")
     entry["updated_at"] = _now()
@@ -1285,6 +1619,9 @@ def generated_documents(root=None, key=None, today=None) -> dict:
             "review_note": resume.get("review_note", ""),
             "rejected_at": resume.get("rejected_at", ""),
             "reject_note": resume.get("reject_note", ""),
+            "invalidated_at": resume.get("invalidated_at", ""),
+            "invalidated_reason": resume.get("invalidated_reason", ""),
+            "previous_versions": copy.deepcopy(resume.get("previous_versions", [])),
             "last_error": str(resume.get("last_error") or ""),
             "requires_review": bool(resume.get("prepared") and not resume.get("reviewed")),
             "has_brief": bool((folder / "tailoring-brief.json").is_file()),

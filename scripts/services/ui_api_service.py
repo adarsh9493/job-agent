@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from . import (
     answer_bank_service as banks,
+    job_normalization,
     preferences_service as preferences_service,
     privacy,
     profile_service,
@@ -640,10 +641,15 @@ def run_discovery(payload, root=None, scan_fetcher=None) -> dict:
     scan = scanning_service.scan_approved_companies(root, fetcher=scan_fetcher)
     scan_report = {
         "status": scan.get("status"),
+        "outcome": scan.get("outcome", {}),
+        "outcomes": scan.get("outcomes", {}),
         "approved_company_count": scan.get("approved_company_count", 0),
         "scanned_count": scan.get("scanned_count", 0),
         "unscanned_count": scan.get("unscanned_count", 0),
         "failed_count": scan.get("failed_count", 0),
+        "empty_count": scan.get("empty_count", 0),
+        "malformed_count": scan.get("malformed_count", 0),
+        "incomplete_count": scan.get("incomplete_count", 0),
         "posting_count": scan.get("posting_count", 0),
         "companies": scan.get("companies", []),
         "warnings": scan.get("warnings", []),
@@ -660,6 +666,7 @@ def run_discovery(payload, root=None, scan_fetcher=None) -> dict:
         "status": scan.get("status"),
         "scan": scan_report,
         "counts": result.get("counts", {}),
+        "quality": result.get("quality", {}),
         "warnings": result.get("warnings", []),
         "generated_at": result.get("generated_at", ""),
         "filters": {"include_adjacent": include_adjacent, "max_days": max_days},
@@ -719,6 +726,15 @@ def get_opportunity(key: str, root=None) -> dict:
     submission_view = dict(info.get("submission") or {})
     if submission_view.get("tracker_error"):
         submission_view["tracker_error"] = _redact_paths(submission_view["tracker_error"], root)
+    state = workflow_service.load_workflow_state(root)
+    discovery_filters = (state.get("last_discovery") or {}).get("filters") or {}
+    try:
+        max_days = int(discovery_filters.get("max_days", 7))
+    except (TypeError, ValueError):
+        max_days = 7
+    freshness = job_normalization.freshness(
+        info.get("job") or {}, max_days=max_days
+    )
     return _sanitize({
         "ok": True,
         "workflow_key": key,
@@ -729,6 +745,8 @@ def get_opportunity(key: str, root=None) -> dict:
         "jd_text": info.get("jd_text", ""),
         "jd_available": bool(str(info.get("jd_text") or "").strip()),
         "jd_completeness": match.get("analysis_completeness", "missing"),
+        "jd_meta": info.get("jd_meta", {}),
+        "freshness": freshness,
         "resume": resume,
         "documents": [_document_view(key, doc)
                       for doc in workspace.get("documents", [])],
@@ -774,6 +792,7 @@ def attach_job_description_for_opportunity(payload, root, key: str,
     payload = _require_object(payload)
     _reject_path_fields(payload)
     text = None
+    filename_for_meta = ""
     if "jd_text" in payload:
         value = payload.get("jd_text")
         if not isinstance(value, str):
@@ -785,6 +804,7 @@ def attach_job_description_for_opportunity(payload, root, key: str,
         if not isinstance(filename, str) or not filename.strip():
             raise UIError(400, "job-description filename is required", code="invalid_filename")
         filename = filename.strip()
+        filename_for_meta = filename
         if (filename != Path(filename).name or "/" in filename or "\\" in filename
                 or filename in (".", "..") or "\x00" in filename or ".." in filename):
             raise UIError(400, "filename must be a plain file name without paths",
@@ -818,7 +838,9 @@ def attach_job_description_for_opportunity(payload, root, key: str,
     if len(text) > MAX_JD_CHARS:
         raise UIError(413, f"job description is too long (maximum {MAX_JD_CHARS} characters)",
                       code="jd_too_large")
-    result = workflow_service.attach_job_description(root, key, jd_text=text)
+    result = workflow_service.attach_job_description(
+        root, key, jd_text=text, source="manual", filename=filename_for_meta
+    )
     if not result.get("ok"):
         _raise_service_error(result, "jd_attach_failed", "could not attach job description", root)
     return _sanitize({
@@ -826,6 +848,9 @@ def attach_job_description_for_opportunity(payload, root, key: str,
         "workflow_key": key,
         "workflow_state": result.get("workflow_state"),
         "match": result.get("match", {}),
+        "jd_meta": result.get("jd_meta", {}),
+        "jd_changed": bool(result.get("jd_changed")),
+        "approvals_invalidated": bool(result.get("approvals_invalidated")),
         "reanalysed": True,
     })
 

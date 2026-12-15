@@ -510,6 +510,11 @@ input[type="checkbox"] { accent-color: var(--primary); width: 15px; height: 15px
 .company-copy strong { font-size: 0.86rem; font-weight: 600; overflow-wrap: anywhere; }
 .company-adapter { font-size: 0.75rem; color: var(--text-muted); }
 .company-adapter-manual { color: var(--warning); }
+.company-scan-meta { font-size: 0.72rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.company-scan-error { color: var(--warning); }
+.company-source-details { font-size: 0.72rem; color: var(--text-muted); }
+.company-source-details summary { cursor: pointer; }
+.company-source-list { margin: 4px 0 0; padding-left: 16px; }
 .company-add-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .company-add-row input { flex: 1 1 200px; }
 .preference-list { margin: 8px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }

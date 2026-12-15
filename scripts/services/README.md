@@ -260,14 +260,22 @@ existing `generated/resumes/` and `generated/cover-letters/` locations.
 Main functions:
 
 - `discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=7, today=None,
-  require_fresh=True, jd_fetcher=None, scanner=None, companies=None, ...)` — filters by approved
-  company list, configured exclusions, freshness, title policy (primary/adjacent/--include-adjacent),
-  and duplicate detection (tracker + job-folder metadata); retrieves JD via `jd_text`/`jd_path`/
-  `jd_fetcher`; calls Phase 5 matching; ranks opportunities and returns
-  `{opportunities, omitted, filtered, warnings, counts}`. Missing JD remains `Incomplete analysis`,
-  not Tier C; source and original URL are preserved.
-- `attach_job_description(root, key, jd_text/jd_path)` — attach or refresh a complete JD and
-  re-evaluate/rerank without losing other workflow state.
+  require_fresh=True, jd_fetcher=None, scanner=None, companies=None, ...)` — normalizes postings
+  and filters by approved company list, configured exclusions, freshness, title policy
+  (primary/adjacent/--include-adjacent), within-scan duplicate identity, and normalized duplicate
+  detection (tracker + job-folder metadata + existing opportunity identity); retrieves JD via
+  `jd_text`/`jd_path`/`jd_fetcher` unless an existing entry has a reusable/manual JD; calls Phase 5
+  matching; ranks opportunities and returns `{opportunities, omitted, filtered, warnings, quality,
+  counts}` where each opportunity carries current `freshness` labels. Returns are idempotent across
+  rescans, URL variants update the same entry, manual JDs are preserved, and malformed/incomplete
+  records are counted without inventing dates/URLs. Missing JD remains `Incomplete analysis`, not
+  Tier C; source and original URL are preserved.
+- `attach_job_description(root, key, jd_text/jd_path, source="manual", filename="")` — attach or
+  refresh a complete JD, preserve source metadata, store `jd_meta`, and re-evaluate/rerank without
+  losing other workflow state; failures leave state unchanged. Changing the JD revokes prior
+  resume/question/submission approval gates (except already-submitted records, which are flagged).
+- `load_workflow_state` preserves an unreadable/corrupt `runtime/workflow.json` as
+  `workflow.corrupt-<hash>.json` before returning an empty state for recovery.
 - `review_opportunities(root, tiers=None, min_score=None, include_incomplete=True,
   show_omitted=True)` / `render_review_text` / `inspect_opportunity` — structured + terminal review
   with title/company, location/work mode, URL, tier/score, completeness, strong/transferable/
@@ -277,9 +285,11 @@ Main functions:
   `match-analysis.json`.
 - `prepare_resume(root, key, builder=None, render=True)` — writes `tailoring-brief.json` from only
   verified candidate evidence + structured match analysis, validates `tailoring.json` rejects
-  technical terms absent from verified evidence, and delegates PDF generation to the existing
-  `scripts/tailoring/build_all.py` (or an injected builder). Failures preserve previous state and
-  return recovery guidance. `approve_resume(..., approve=True)` records explicit user review.
+  technical terms absent from verified evidence, archives existing generated PDFs under the job
+  folder's `versions/<timestamp>/` before regeneration, and delegates PDF generation to the
+  existing `scripts/tailoring/build_all.py` (or an injected builder). Failures restore prior
+  artifacts, preserve previous state, and return recovery guidance.
+  `approve_resume(..., approve=True)` records explicit user review.
 - `review_question`, `save_question_answer`, `confirm_question_for_job`,
   `approve_question_answer`, `edit_question_answer`, `mark_questions_reviewed` — Answer Bank
   integration: approved-only relevant proposals with source, low-relevance/unapproved keyword
@@ -299,25 +309,39 @@ Workflow stages: `Discovered`, `Analyzed`, `Ready for review`, `Resume prepared`
 `Follow-up / completed`. Existing `guard.py`, `presubmit.py`, `archive.py`, CAPTCHA handoff, and
 Answer Bank approval rules remain authoritative.
 
-## Company scanning service (Phase 8)
+## Company scanning service (Phase 8–9)
 
-`scanning_service.py` wraps the existing `scripts/scan/fresh_scan.py` board adapters for the UI:
+`scanning_service.py` wraps the existing `scripts/scan/fresh_scan.py` board adapters for the UI.
+Board HTTP helpers use bounded timeouts (`HTTP_TIMEOUT`), bounded retries (`HTTP_RETRIES` with one
+backoff for timeouts/5xx/connection failures), and optional diagnostics dictionaries; valid empty
+boards return `[]`, while unreachable/malformed responses return `None` with `error_type` and
+per-request issue details.
 
-- `company_scanner_info(root=None, companies=None)` — adapter availability for the approved company
-  list without network calls.
+- `company_scanner_info(root=None, companies=None)` — adapter availability plus persisted
+  last-check/last-success status and per-source details for the approved company list without
+  network calls.
 - `scan_approved_companies(root=None, companies=None, fetcher=None, max_workers=4)` — fetches
-  postings for each approved company, reports `scanned`/`unscanned`/`unreachable` per company with
-  warnings, preserves each posting's company/source metadata, and never lets one failed board stop
-  the others. `fetcher` is injectable for offline tests. Companies without an adapter are reported
-  as unsearched (`unscanned`) rather than silently skipped.
+  postings for each approved company, reports `scanned`/`unscanned`/`unreachable` plus
+  `scan_state` (`success`/`empty`/`partial`/`malformed`/`failed`/`unsupported`), warnings,
+  malformed/incomplete counts, record issues, attempts, retry/request diagnostics and last-success
+  timestamps; preserves each posting's normalized company/source metadata, isolates failures per
+  company/spec, and persists per-source history to `runtime/scan_status.json` when `root` is
+  provided. `fetcher` is injectable for offline tests (optional `diagnostics=` keyword supported).
+  Companies without an adapter are reported as unsearched (`unscanned`).
+
+`job_normalization.py` supplies shared pure helpers used by scanning/workflow/API:
+`normalize_posting`, `canonical_url`, `clean_text`, `company_key`, `normalize_date`,
+`job_identity_keys` (company+job-ID, canonical URL, fallback company+title), and `freshness`
+(fresh/stale/unknown with age and max-days window).
 
 Related small service extensions: `preferences_service.add_approved_company` /
 `remove_approved_company` maintain the approved list without duplicates; `tracker_service.list_
 applications` and `valid_statuses()` provide read-only tracker rows and supported status values;
 `workflow_service` adds `save_tailoring_config` (validate a reviewable config against verified
 evidence and store `tailoring.json`), `ensure_tailoring_brief`, `reject_resume`,
-`tailoring_workspace`, `generated_documents`, and `resolve_document`. `discover_jobs` accepts an
-optional `scan_report` stored under `last_discovery`.
+`tailoring_workspace`, `generated_documents` (including invalidation and preserved
+`previous_versions` metadata), and `resolve_document`. `discover_jobs` accepts an optional
+`scan_report` stored under `last_discovery` along with `quality` record diagnostics.
 
 ## Local UI API adapter (Phase 7–8)
 
@@ -342,17 +366,22 @@ rejects browser-supplied path fields, and strips paths/credentials from response
   `add_question` (needs_review/restricted); approve/revoke go through answer_bank_service and
   restricted approval is refused. Preferences validate via `validate_preferences` and save via
   `save_preferences`; profile saves validate via `profile_service.validate_profile`.
-- Phase 8 discovery: `GET /api/discovery` (approved companies + scanner availability,
-  preferences/exclusions, last scan), `POST /api/discovery/run` (`include_adjacent`, `max_days`
-  1–30; injectable scan fetcher for tests), `POST`/`DELETE /api/companies`. `GET /api/opportunities`
-  returns matching-service review summaries plus omitted/filtered entries (compact filtered
-  entries never expose JD text); optional `tiers`, `include_incomplete`, `min_score` query filters
-  preserve omitted results. `GET /api/opportunities/<key>` returns job, original JD, match
-  evidence, constraints, legal confirmations, tailoring state, questions, submission, history,
-  documents, and verified-evidence metadata.
-- Phase 8 JD/tailoring: `POST /api/opportunities/<key>/jd` accepts `jd_text` (max 200,000 chars) or
-  an uploaded `{filename, content}` PDF/DOCX/TXT/MD (plain-name, base64, size validation) and
-  delegates to `workflow_service.attach_job_description`; failures leave stored state intact.
+- Phase 8–9 discovery: `GET /api/discovery` (approved companies + scanner availability,
+  persisted last-check/last-success/per-source status, preferences/exclusions, last scan),
+  `POST /api/discovery/run` (`include_adjacent`, `max_days` 1–30; injectable scan fetcher for
+  tests; returns scan outcomes, malformed/incomplete counts, diagnostics and posting-quality
+  counters), `POST`/`DELETE /api/companies`. `GET /api/opportunities` returns matching-service
+  review summaries (including source, freshness, JD metadata) plus omitted/filtered entries
+  (compact filtered entries never expose JD text); optional `tiers`, `include_incomplete`,
+  `min_score` query filters preserve omitted results. `GET /api/opportunities/<key>` returns job,
+  original JD, JD completeness/provenance, freshness, match evidence, constraints, legal
+  confirmations, tailoring state, questions, submission, history, documents, and verified-evidence
+  metadata.
+- Phase 8–9 JD/tailoring: `POST /api/opportunities/<key>/jd` accepts `jd_text` (max 200,000 chars)
+  or an uploaded `{filename, content}` PDF/DOCX/TXT/MD (plain-name, base64, size validation) and
+  delegates to `workflow_service.attach_job_description` with manual/upload provenance; failures
+  leave stored state intact and successful changes report `jd_changed`/
+  `approvals_invalidated`.
   `POST .../tailoring/brief`, `.../config`, `.../generate`, `.../approve` (explicit
   `approve: true`), `.../reject`; `GET .../tailoring`, `.../documents`. Generated PDFs are served
   by `GET /api/opportunities/<key>/documents/<name>` (inline or `?download=1`) after basename and

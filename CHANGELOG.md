@@ -5,6 +5,59 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 9 - discovery reliability and workflow recovery (2026-12-15)
+
+- Hardened `fresh_scan.py` HTTP/board adapters: bounded timeout (15s) and retry (one retry with
+  backoff for timeouts, connection/5xx failures; no retry for 4xx/invalid JSON), structured
+  per-request diagnostics (`request_count`, `retry_count`, `issues`, `last_error` with error type
+  and attempt count), and explicit distinction between valid empty board responses (`[]`) and
+  unreachable/malformed responses (`None` with diagnostics). Workday, Greenhouses, Lever, Ashby,
+  SmartRecruiters, Rivian, m-cloud, GM, Aurora, HawkSearch, and SuccessFactors adapters now guard
+  malformed records/fields, report partial paginated results, and preserve safe job IDs/source
+  metadata.
+- Added pure `scripts/services/job_normalization.py`: text/URL cleaning and canonicalization
+  (https/host casing, trailing slash, tracking params), date normalization, record validation
+  without inventing missing dates/URLs, company aliases, duplicate identity keys (company+job ID,
+  canonical URL, company+title fallback), and freshness classification (fresh/stale/unknown).
+- Extended `scanning_service.py` with persisted per-company/per-source diagnostics and last
+  successful checks in `runtime/scan_status.json`, distinct scan states/outcomes
+  (`success`/`empty`/`partial`/`malformed`/`failed`/`unsupported`), malformed/incomplete record
+  counts and issue breakdown, attempt/retry/request details, timeouts/fallback adapter isolation,
+  and normalized posting records. Added `load_scan_status`; `company_scanner_info` now exposes
+  last check/success/error and source diagnostics without network calls.
+- Strengthened `workflow_service.discover_jobs`: normalizes records and counts malformed/
+  incomplete/unknown-date/invalid-URL/duplicate quality stats; deduplicates within a scan, against
+  normalized tracker rows and job folders, and updates the same opportunity across rescans/URL
+  variants; preserves manually attached JDs and original source metadata; records JD provenance
+  (`jd_meta`); adds current freshness labels to opportunities and review summaries; reports
+  `quality` in `last_discovery`. `attach_job_description` now preserves source metadata, records
+  provenance/filename/character count, catches evaluation/re-ranking failures without changing
+  saved state, and revokes stale resume/question/submission approval gates when a JD changes
+  (already-submitted records are flagged, not rewritten). `prepare_resume` snapshots existing
+  generated PDFs under the job folder's `versions/<timestamp>/` before regeneration and restores
+  them if generation fails; `approve_resume` clears invalidation state after explicit re-approval.
+  `load_workflow_state` preserves corrupt `runtime/workflow.json` as
+  `workflow.corrupt-<hash>.json` before recovery.
+- Targeted UI updates (`scripts/ui/app.js`, `styles.css`): approved-company rows show last check
+  state, last successful check, last error, and expandable per-source diagnostics; discovery
+  results/last-scan details distinguish successful-empty, partial, malformed, unsupported, and
+  failed sources and show posting-quality counts; opportunity cards/workspace show source and
+  fresh/stale/unknown freshness badges; workspace JD card shows provenance and invalidation
+  notices. Existing design system, approval modals, loopback-only local model, and Excel tracker
+  schema/atomic writes are unchanged.
+- Updated README, SETUP, services README, and CHANGELOG for reliability/diagnostics/recovery
+  behavior. Added `tests/test_phase9_reliability.py` (11 offline tests covering Scenario A
+  successful/empty/unsupported discovery + HTTP retries/timeouts/malformed diagnostics, Scenario B
+  partial source failure with preserved last-success and malformed counts, Scenario C
+  incomplete→attached JD/rescan idempotency/failure preservation/JD-change invalidation, Scenario D
+  resume generation/approval/master preservation/version snapshot/restore, Scenario E Answer Bank
+  approval and restricted behavior, Scenario F explicit submission approval/idempotent tracker/no
+  auto-submission, Scenario G corrupt-state backup/restart recovery and tracker recovery).
+  Full suite 252 tests / 0 failures / 1 skipped; `validate_all.py` green. Bounded live read-only
+  smoke with `fresh_scan.fetch_board` (Greenhouse Lucid) returned HTTP 404 for token `lucid` with
+  structured diagnostics and succeeded via fallback token `lucidmotors` (595 postings, 1 request,
+  0 retries); no personal data or profile files were touched.
+
 ### Phase 8.1 - production-quality UI redesign and Windows launcher (2026-12-15)
 
 - Established a light enterprise-style design system in `scripts/ui/styles.css`: Inter typography

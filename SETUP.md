@@ -248,9 +248,11 @@ Options: `--port <N>` (default 8765; `0` picks a free port), `--no-browser` (pri
 opening a browser), and `--profile-dir <path>` (server-side only; the browser cannot choose
 filesystem paths). The server binds loopback only and keeps all profile data in the resolved profile
 root. Discovery contacts the approved companies' career boards through the existing scanner
-adapters; roles without a scanner adapter are reported as unscored/unsearched. The light-theme UI
-uses a responsive sidebar layout with local SVG icons and `Inter`/`Segoe UI` system typography
-(no external font or asset requests).
+adapters with bounded timeouts/retries and isolated per-company failures; roles without a scanner
+adapter are reported as unsupported/unsearched, successful empty boards are distinguished from
+failed or malformed responses, and each source's last successful check is kept in
+`runtime/scan_status.json`. The light-theme UI uses a responsive sidebar layout with local SVG
+icons and `Inter`/`Segoe UI` system typography (no external font or asset requests).
 
 First-time experience:
 
@@ -278,14 +280,20 @@ Preferences, and Profile Settings navigation, all backed by real services and st
 
 1. **Dashboard:** readiness plus real counts (discovered opportunities, tiers, application states,
    tracker rows), follow-ups due, review items, last scan details, and recent workflow activity.
-2. **Find Jobs:** manage approved companies, review preferences/exclusions, run discovery (strict
-   tester titles by default; optional adjacent-title review; 1–30 day freshness), filter/sort
-   opportunities across Tier A/B/C and Incomplete, and inspect omitted/filtered entries. Select an
-   opportunity to open its workspace: paste or upload a job description if missing (re-evaluates),
-   review match evidence and constraints, confirm legal/eligibility items per application.
+2. **Find Jobs:** manage approved companies with per-source scan status, last successful check and
+   last error diagnostics, review preferences/exclusions, run discovery (strict tester titles by
+   default; optional adjacent-title review; 1–30 day freshness), filter/sort opportunities across
+   Tier A/B/C and Incomplete with source and fresh/stale/unknown freshness badges, and inspect
+   omitted/filtered entries plus malformed/incomplete record counts. Select an opportunity to open
+   its workspace: paste or upload a job description if missing (re-evaluates and shows JD
+   provenance), review match evidence and constraints, confirm legal/eligibility items per
+   application. Re-scans preserve a manually attached JD, and a changed JD requires re-approval of
+   affected resume/questions/submission gates.
 3. **Resume tailoring (inside the opportunity workspace):** generate the verified-evidence brief,
    fill the reviewable configuration form (no JSON editing), generate PDFs, preview/download, and
-   explicitly approve or reject the generated version. The master resume is never overwritten.
+   explicitly approve or reject the generated version. The master resume is never overwritten;
+   regenerating archives prior generated PDFs under the job folder's `versions/` folder, and a
+   failed regeneration restores the previous artifacts.
 4. **Questions & Answer Bank:** check questions against the existing Answer Bank, record user
    answers (new answers start as needs review; legal/immigration/sponsorship answers are
    restricted and require per-application confirmation), explicitly approve eligible answers, and
@@ -297,9 +305,12 @@ Preferences, and Profile Settings navigation, all backed by real services and st
    updates, history, and follow-ups; master vs tailored resume documents with preview/download
    links and approval status.
 
-Discovery requires network access to the approved company boards; the existing workflow has no
-automatic JD fetcher, so attach or paste the JD for evaluated roles. Invalid profiles route to a
-recovery screen with guidance and are never overwritten. The local API adapter and security
+Discovery requires network access to the approved company boards and reports unavailable boards,
+unsupported companies, successful empty boards, malformed/incomplete records, and last successful
+checks distinctly; the existing workflow has no automatic JD fetcher, so attach, paste, or replace
+the JD for evaluated roles (failed attaches preserve existing data). Invalid profiles route to a
+recovery screen with guidance and are never overwritten; a corrupt workflow state file is preserved
+as a `.corrupt-<hash>.json` backup before new state is written. The local API adapter and security
 behavior are documented in [scripts/services/README.md](scripts/services/README.md) and
 [README.md](README.md).
 
@@ -328,10 +339,11 @@ python scripts\runtime\workflow.py record-submission <key> --confirm
 
 Workflow state is stored in `my_profile/runtime/workflow.json` (or the `JOB_AGENT_PROFILE_DIR`
 equivalent); job artifacts stay in the job folder and generated PDFs use the existing generated
-directories. Partial failures preserve completed work and return recovery steps. The workflow never
-submits automatically: `approve-submission --approve` is an explicit human gate, and the existing
-`guard.py`, `presubmit.py`, CAPTCHA handoff, and archive/tracker rules still apply. Use the same
-`JOB_AGENT_PROFILE_DIR` setting for isolated or test workflows.
+directories. Partial failures preserve completed work and return recovery steps; unreadable
+workflow state is backed up as `workflow.corrupt-<hash>.json` rather than silently lost. The
+workflow never submits automatically: `approve-submission --approve` is an explicit human gate,
+and the existing `guard.py`, `presubmit.py`, CAPTCHA handoff, and archive/tracker rules still
+apply. Use the same `JOB_AGENT_PROFILE_DIR` setting for isolated or test workflows.
 
 Portal credentials, if used, stay in `my_profile/secrets/`; the credential helper always masks
 reads, and if the harness cannot enter a password without exposing it, enter it manually. Create

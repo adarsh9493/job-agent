@@ -2618,6 +2618,32 @@ function statCard(label, value, className, iconName) {
   ]);
 }
 
+function scanStateLabel(state) {
+  const labels = {
+    success: "successful",
+    partial: "partial results",
+    empty: "successful — no current postings",
+    malformed: "malformed response",
+    failed: "failed",
+    unsupported: "unsupported (manual search only)",
+  };
+  return labels[state] || state || "unknown";
+}
+
+function freshnessPill(freshness) {
+  if (!freshness || !freshness.status) return null;
+  if (freshness.status === "stale") {
+    return el("span", { class: "pill pill-review", text: freshness.message || "Stale posting" });
+  }
+  if (freshness.status === "unknown") {
+    return el("span", { class: "pill pill-neutral", text: "Freshness unknown", attrs: { title: freshness.message || "Posting date unknown" } });
+  }
+  if (freshness.status === "fresh") {
+    return el("span", { class: "pill pill-approved", text: freshness.age_days === 0 || freshness.age_days === null ? "Fresh" : `Fresh · ${freshness.age_days}d`, attrs: { title: freshness.message || "" } });
+  }
+  return null;
+}
+
 function renderLastDiscoverySummary(container, last, options = {}) {
   clear(container);
   const header = el("div", { class: "row-between" }, [
@@ -2649,15 +2675,42 @@ function renderLastDiscoverySummary(container, last, options = {}) {
   ]));
   const scan = last.scan_report;
   if (scan) {
-    container.appendChild(el("p", { class: "small", text: `Company scan: ${scan.scanned_count ?? 0} scanned, ${scan.unscanned_count ?? 0} unscanned, ${scan.failed_count ?? 0} failed, ${scan.posting_count ?? 0} posting(s) fetched.` }));
+    const outcomes = scan.outcomes || {};
+    const outcomeBits = [];
+    if (outcomes.empty) outcomeBits.push(`${outcomes.empty} successful but empty`);
+    if (outcomes.partial) outcomeBits.push(`${outcomes.partial} partial`);
+    if (outcomes.malformed) outcomeBits.push(`${outcomes.malformed} malformed`);
+    if (scan.malformed_count) outcomeBits.push(`${scan.malformed_count} malformed record(s)`);
+    if (scan.incomplete_count) outcomeBits.push(`${scan.incomplete_count} incomplete record(s)`);
+    container.appendChild(el("p", { class: "small", text: `Company scan: ${scan.scanned_count ?? 0} scanned, ${scan.unscanned_count ?? 0} unscanned, ${scan.failed_count ?? 0} failed, ${scan.posting_count ?? 0} posting(s) fetched${outcomeBits.length ? " — " + outcomeBits.join(", ") : ""}.` }));
     if (Array.isArray(scan.companies) && scan.companies.length) {
       container.appendChild(el("details", { class: "details-block" }, [
         el("summary", { text: "Company scan details" }),
-        el("ul", { class: "evidence-list" }, scan.companies.map((item) => el("li", {
-          text: `${item.company}: ${item.status}${item.adapter ? " (" + item.adapter + ")" : ""}${item.posting_count ? " — " + item.posting_count + " posting(s)" : ""}${item.message ? " — " + item.message : ""}`,
-        }))),
+        el("ul", { class: "evidence-list" }, scan.companies.map((item) => {
+          const state = item.scan_state || item.status;
+          const bits = [
+            `${item.company}: ${scanStateLabel(state)}`,
+            item.adapter ? `(${item.adapter})` : "",
+            item.posting_count ? `${item.posting_count} posting(s)` : "",
+            item.last_success_at ? `last success ${formatTimestamp(item.last_success_at)}` : "no successful check yet",
+            item.malformed_count ? `${item.malformed_count} malformed skipped` : "",
+            item.incomplete_count ? `${item.incomplete_count} incomplete` : "",
+            item.message ? item.message : "",
+          ].filter(Boolean);
+          return el("li", { text: bits.join(" — ") });
+        })),
       ]));
     }
+  }
+  if (last.quality) {
+    const quality = last.quality;
+    const bits = [];
+    if (quality.malformed) bits.push(`${quality.malformed} malformed record(s)`);
+    if (quality.incomplete) bits.push(`${quality.incomplete} incomplete record(s)`);
+    if (quality.duplicates) bits.push(`${quality.duplicates} duplicate(s)`);
+    if (quality.unknown_date) bits.push(`${quality.unknown_date} unknown date(s)`);
+    if (quality.invalid_url) bits.push(`${quality.invalid_url} invalid URL(s) removed`);
+    if (bits.length) container.appendChild(el("p", { class: "small muted", text: `Posting checks: ${bits.join(", ")}.` }));
   }
   if (Array.isArray(last.warnings) && last.warnings.length) {
     container.appendChild(el("div", { class: "alert alert-warning" }, [
@@ -2688,11 +2741,20 @@ function renderDiscoveryResult(result) {
     : status === "partial" ? "Discovery completed with partial results"
     : status === "error" ? "Discovery could not scan the configured companies"
     : "Discovery finished with no postings";
+  const outcomes = scan.outcomes || {};
+  const details = [];
+  if (outcomes.empty) details.push(`${outcomes.empty} source(s) successfully returned no postings`);
+  if (outcomes.partial) details.push(`${outcomes.partial} source(s) returned partial results`);
+  if (outcomes.malformed) details.push(`${outcomes.malformed} source(s) returned malformed records`);
+  if (scan.malformed_count) details.push(`${scan.malformed_count} malformed record(s) skipped`);
+  if (scan.incomplete_count) details.push(`${scan.incomplete_count} incomplete record(s)`);
+  if (outcomes.unsupported) details.push(`${outcomes.unsupported} company source(s) unsupported for automated scanning`);
   const box = el("div", { class: `alert alert-${kind}` });
   box.appendChild(el("strong", { text: label }));
   box.appendChild(el("p", {
     text: `Scanned ${scan.scanned_count ?? 0} of ${scan.approved_company_count ?? 0} approved companies; fetched ${scan.posting_count ?? 0} posting(s); evaluated ${(result.counts && result.counts.reviewed) || 0}; filtered ${(result.counts && result.counts.filtered) || 0}; omitted ${(result.counts && result.counts.omitted) || 0}.`,
   }));
+  if (details.length) box.appendChild(el("p", { class: "small", text: details.join(" · ") + "." }));
   const warnings = result.warnings || [];
   if (warnings.length) {
     box.appendChild(el("ul", { class: "evidence-list" }, warnings.map((warning) => el("li", { text: String(warning) }))));
@@ -2712,12 +2774,35 @@ function renderApprovedCompanies(container, config, onChange) {
   ]));
   const list = el("div", { class: "company-list" });
   for (const item of companies) {
+    const copy = el("div", { class: "company-copy" }, [
+      el("strong", { text: item.company }),
+      el("span", { class: item.supported ? "company-adapter" : "company-adapter company-adapter-manual", text: item.supported ? `Scanner ready · ${item.adapter}` : "Manual portal search only" }),
+    ]);
+    if (item.supported) {
+      if (item.last_checked_at) {
+        const bits = [
+          `Last check ${formatTimestamp(item.last_checked_at)}: ${scanStateLabel(item.last_scan_state || item.last_status)}`,
+          item.last_success_at ? `last success ${formatTimestamp(item.last_success_at)}` : "no successful check yet",
+        ];
+        if (item.last_message && item.last_scan_state !== "success") bits.push(item.last_message);
+        copy.appendChild(el("span", { class: "company-scan-meta", text: bits.join(" · ") }));
+        if (item.last_error) copy.appendChild(el("span", { class: "company-scan-meta company-scan-error", text: `Last error: ${item.last_error}` }));
+        const sources = item.last_sources && typeof item.last_sources === "object" ? Object.entries(item.last_sources) : [];
+        if (sources.length > 1 || (sources.length && item.last_error)) {
+          const sourceList = el("ul", { class: "evidence-list company-source-list" }, sources.map(([name, source]) => el("li", {
+            text: `${name}: ${scanStateLabel(source.last_status)}${source.last_posting_count ? ` · ${source.last_posting_count} posting(s)` : ""}${source.last_success_at ? ` · last success ${formatTimestamp(source.last_success_at)}` : ""}${source.last_message ? ` · ${source.last_message}` : ""}`,
+          })));
+          copy.appendChild(el("details", { class: "company-source-details" }, [
+            el("summary", { text: `Source checks (${sources.length})` }), sourceList,
+          ]));
+        }
+      } else {
+        copy.appendChild(el("span", { class: "company-scan-meta", text: "Not checked yet" }));
+      }
+    }
     const row = el("div", { class: "company-item" }, [
       el("span", { class: "company-avatar", attrs: { "aria-hidden": "true" }, text: String(item.company || "?").trim().slice(0, 1).toUpperCase() }),
-      el("div", { class: "company-copy" }, [
-        el("strong", { text: item.company }),
-        el("span", { class: item.supported ? "company-adapter" : "company-adapter company-adapter-manual", text: item.supported ? `Scanner ready · ${item.adapter}` : "Manual portal search only" }),
-      ]),
+      copy,
     ]);
     row.appendChild(button("Remove", "button button-quiet button-small", async () => {
       const confirmed = await confirmAction({
@@ -2836,12 +2921,19 @@ function renderOpportunityCard(item) {
       el("progress", { class: `score-progress score-progress-${String(tierKey).toLowerCase()}`, attrs: { max: "100", value: String(scoreWidth), "aria-label": "Match score" } }),
     ]),
   ]));
-  card.appendChild(el("div", { class: "opp-meta-line" }, [
+  const metaLine = el("div", { class: "opp-meta-line" }, [
     el("span", { class: "meta-item" }, [icon("calendar", 14), el("span", { text: item.posted ? `Posted ${item.posted}` : "Posting date unknown" })]),
     el("span", { class: "meta-item" }, [icon("file", 14), el("span", { text: `JD: ${item.analysis_completeness || "missing"}` })]),
+    freshnessPill(item.freshness),
     statusBadge(item.status || "Unknown"),
     el("span", { class: "pill pill-neutral", text: item.workflow_state || "Discovered" }),
-  ]));
+  ]);
+  if (item.source) {
+    metaLine.appendChild(el("span", { class: "meta-item opp-source", attrs: { title: "Discovery source" } }, [
+      icon("search", 14), el("span", { text: String(item.source) }),
+    ]));
+  }
+  card.appendChild(metaLine);
   if (item.ranking_reason) card.appendChild(el("p", { class: "small muted opp-ranking-note", text: item.ranking_reason }));
   if (item.hard_constraint) card.appendChild(inlineAlert("A hard constraint or explicit exclusion applies to this role.", "warning"));
   card.appendChild(el("div", { class: "evidence-grid opp-evidence-grid" }, [
@@ -3052,6 +3144,7 @@ function renderWorkspaceDetail(mount, detail, reload) {
     el("div", { class: "meta-row" }, [
       el("span", { class: "pill pill-neutral", text: `Workflow: ${detail.workflow_state || "Discovered"}` }),
       el("span", { class: `pill ${detail.jd_completeness === "complete" ? "pill-ready" : detail.jd_completeness === "partial" ? "pill-review" : "pill-missing"}`, text: `JD: ${detail.jd_completeness || "missing"}` }),
+      freshnessPill(detail.freshness),
       job.posted ? el("span", { class: "meta-item" }, [icon("calendar", 14), el("span", { text: `Posted ${job.posted}` })]) : null,
       job.source ? el("span", { text: `Source: ${job.source}` }) : null,
       job.job_id ? el("span", { text: `Job ID: ${job.job_id}` }) : null,
@@ -3129,6 +3222,18 @@ function renderWorkspaceDetail(mount, detail, reload) {
     jdCard.appendChild(inlineAlert("No complete job description was retrieved. This opportunity stays Incomplete (not Tier C) until you attach or paste the JD.", "warning"));
   } else if (detail.jd_completeness === "partial") {
     jdCard.appendChild(inlineAlert("Only a partial or incomplete job description was analyzed. Review the extracted requirements; attaching a complete JD re-evaluates the role.", "warning"));
+  }
+  if (detail.jd_available && detail.jd_meta && detail.jd_meta.source) {
+    const meta = detail.jd_meta;
+    const parts = [`JD source: ${meta.source === "manual" ? "manually attached" : meta.source}`];
+    if (meta.filename) parts.push(meta.filename);
+    if (meta.updated_at) parts.push(`updated ${formatTimestamp(meta.updated_at)}`);
+    if (meta.chars) parts.push(`${Number(meta.chars).toLocaleString()} characters`);
+    if (meta.changed_after_submission) parts.push("updated after submission");
+    jdCard.appendChild(el("p", { class: "small muted jd-meta-line", text: parts.join(" · ") }));
+  }
+  if (detail.resume && detail.resume.invalidated_reason) {
+    jdCard.appendChild(inlineAlert(`Previous resume review was invalidated because ${detail.resume.invalidated_reason}. Regenerate the tailored documents and approve them again.`, "warning"));
   }
   if (detail.jd_available) {
     jdCard.appendChild(el("details", { class: "details-block jd-text" }, [

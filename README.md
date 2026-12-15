@@ -26,7 +26,7 @@ my_profile/
   generated/
     resumes/          generated resume PDF copies
     cover-letters/    generated cover-letter PDF copies
-  runtime/            state, hot slice, queue, event log, run lock
+  runtime/            state, hot slice, queue, event log, run lock, scan status, workflow state
   secrets/            optional portal credentials
 ```
 
@@ -146,6 +146,12 @@ python scripts/runtime/match_job.py rank --job-folder folderA --job-folder folde
   (`ADJACENT`) for full-JD review while preserving the existing strict tester-title default,
   approved-company filtering, source adapters, dedupe/tracker/guard gates, and user exclusions.
   Approved Answer Bank/service and confirmed-profile rules from onboarding remain unchanged.
+  Source fetches use bounded timeouts and retries with per-source diagnostics; valid empty boards,
+  malformed/incomplete records, unsupported companies, partial source failures, and unreachable
+  boards are reported distinctly, and each company/source keeps its last successful check in
+  `runtime/scan_status.json`. Duplicate checks normalize URLs, job IDs, company names, and dates
+  within one scan, across rescans, and against tracker rows; stale or unknown-date postings are
+  labelled as such rather than presented as fresh.
 
 ## Local graphical UI
 
@@ -197,25 +203,31 @@ services and human approval gates as the terminal workflow.
   workflow state and tracker status, follow-ups due from recorded tracker dates, items requiring
   user review, and recent workflow activity. Empty states are shown when no data exists; no
   metrics or activity are fabricated.
-- **Find Jobs:** review/add/remove approved companies (with scanner-adapter availability and
-  explicit "unsearched" status when no adapter exists), view configured preferences/exclusions,
-  choose strict tester titles (default) or adjacent titles, set posting age (1–30 days), and run
-  discovery against approved companies using the existing `fresh_scan` board adapters. Results
-  show Tier A/B/C and Incomplete opportunities from the matching service with JD completeness,
-  evidence, gaps, constraints, confirmation items, workflow stage, filters (tier, company, search,
-  sort, show/hide incomplete), omitted/filtered entries with reasons, partial/failure warnings,
-  and last scan metadata.
-- **Opportunity workspace:** job/company details, original JD text, JD completeness, match score,
-  tier, score breakdown, direct/transferable/partial/missing evidence, mandatory/preferred gaps,
-  constraints and explicit per-application legal confirmations, tailoring status, application
-  workflow status/history, questions, and documents. Paste or upload a complete JD to re-evaluate;
-  a failed retrieval leaves the opportunity and existing JD unchanged.
+- **Find Jobs:** review/add/remove approved companies (with scanner-adapter availability, last
+  check status/last successful check/last error and per-source details, plus explicit "unsearched"
+  status when no adapter exists), view configured preferences/exclusions, choose strict tester
+  titles (default) or adjacent titles, set posting age (1–30 days), and run discovery against
+  approved companies using the existing `fresh_scan` board adapters. Results show Tier A/B/C and
+  Incomplete opportunities from the matching service with JD completeness and source, freshness
+  badges (fresh/stale/unknown), evidence, gaps, constraints, confirmation items, workflow stage,
+  filters (tier, company, search, sort, show/hide incomplete), omitted/filtered entries with
+  reasons, successful-empty vs failed source outcomes, malformed/incomplete record counts,
+  partial/failure warnings, and last scan metadata.
+- **Opportunity workspace:** job/company details, original JD text, JD completeness and provenance
+  (source, filename, update time, character count), match score, tier, score breakdown,
+  direct/transferable/partial/missing evidence, mandatory/preferred gaps, constraints and explicit
+  per-application legal confirmations, tailoring status, application workflow status/history,
+  questions, and documents. Paste or upload a complete JD to re-evaluate or retry; a failed
+  retrieval leaves the opportunity and existing JD unchanged, re-scans preserve a manually attached
+  JD, and changing the JD invalidates stale resume/question/submission approvals for re-review.
 - **Resume tailoring:** generate a tailoring brief from verified profile evidence, review
   recommended emphasis and "do not add" unsupported gaps, edit the reviewable tailoring
   configuration form (summary, skill groups, project order, cover-letter paragraphs/company/
   address), validate terms against evidence, generate PDFs via the existing builder, preview or
   download them, and explicitly approve or reject the generated version. Master resume bytes are
-  never changed; generated files live in the existing profile job/generated folders.
+  never changed; generated files live in the existing profile job/generated folders, and prior
+  generated versions are archived under the job folder's `versions/` before regeneration so an
+  approved version is preserved (and restored if regeneration fails).
 - **Application questions & Answer Bank:** per-opportunity question workspace with Answer Bank
   review suggestions, approved-only reuse, needs-review/restricted statuses, explicit per-use
   confirmation for restricted legal/immigration/sponsorship questions, explicit approval for
@@ -236,12 +248,14 @@ services and human approval gates as the terminal workflow.
   directories after an allowlist check, never exposes vault/credentials, and preserves the
   Git-ignored profile root and `JOB_AGENT_PROFILE_DIR` isolation. Profile/resume content stays
   local except for discovery requests to company career boards.
-- **Limitations:** discovery requires network access to approved company boards; companies without
-  a scanner adapter are reported as unsearched. The existing workflow has no automatic JD fetcher,
-  so JDs are attached/pasted by the user for evaluated roles. PDF generation uses the existing
-  `build_all.py` pipeline (Playwright + `tailoring-base.json`) and surfaces failures honestly. The
-  local server binds loopback only, has no authentication layer, and is intended for one user on
-  one computer. Terminal workflow commands remain available.
+- **Limitations:** discovery requires network access to approved company boards; requests use
+  bounded retries and failures are isolated per company, and companies without a scanner adapter
+  are reported as unsearched. The existing workflow has no automatic JD fetcher, so JDs are
+  attached/pasted (or retried through the manual attach/replace form) by the user for evaluated
+  roles. PDF generation uses the existing `build_all.py` pipeline (Playwright +
+  `tailoring-base.json`) and surfaces failures honestly. The local server binds loopback only, has
+  no authentication layer, and is intended for one user on one computer. Terminal workflow commands
+  remain available.
 
 UI backend details are documented in [scripts/services/README.md](scripts/services/README.md).
 
@@ -253,7 +267,9 @@ job artifacts in the existing job folder and generated files in the existing gen
 Stages are `Discovered` → `Analyzed` → `Ready for review` → `Resume prepared` →
 `Application questions reviewed` → `Ready for submission` → `Submitted by user` →
 `Follow-up / completed`. Failures keep completed work and return recovery guidance; resuming never
-duplicates tracker entries.
+duplicates tracker entries. A corrupt `workflow.json` is preserved beside the runtime file as
+`workflow.corrupt-<hash>.json` before a fresh state is written, and a changed JD revokes prior
+resume/question/submission approval gates so they must be reviewed again.
 
 ```powershell
 python scripts/runtime/workflow.py discover --postings postings.json --include-adjacent
@@ -273,10 +289,13 @@ python scripts/runtime/workflow.py record-submission <key> --confirm
 python scripts/runtime/workflow.py follow-up <key> --note "Recruiter screen booked"
 ```
 
-- **Discovery to ranking:** approved-company/exclusion/freshness/title/duplicate filters →
-  complete JD retrieval (`jd_text`/`jd_path`/fetcher or `attach-jd`) → full-JD analysis → candidate
-  evidence → Tier A/B/C/Incomplete evaluation → ranking with explanations. Listing metadata alone
-  is incomplete, not a completed JD evaluation; original URL/source are preserved.
+- **Discovery to ranking:** approved-company/exclusion/freshness/title/duplicate filters (with
+  normalized duplicate identity, malformed/incomplete record accounting, and stale/unknown-date
+  freshness labels at review time) → complete JD retrieval (`jd_text`/`jd_path`/fetcher or
+  `attach-jd`) → full-JD analysis → candidate evidence → Tier A/B/C/Incomplete evaluation →
+  ranking with explanations. Listing metadata alone is incomplete, not a completed JD evaluation;
+  original URL/source metadata are preserved, manual JDs survive rescans, and changing a JD revokes
+  stale approvals.
 - **Review:** `review --text`/JSON shows title, company, location/work mode, URL, tier/score,
   completeness, strong/transferable/mandatory/preferred gaps, confirmation items and ranking
   explanation; B/C/incomplete are never hidden by default; filters/omitted are explicit. `inspect`
