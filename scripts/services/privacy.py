@@ -73,6 +73,56 @@ _SECRET_KEY_RE = re.compile(
     re.IGNORECASE,
 )
 REDACTED = "[REDACTED]"
+_ABSOLUTE_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\r\n\"']*|(?<![\w:])/(?:Users|home)/[^\s\"']*"
+)
+_SENSITIVE_QUERY_RE = re.compile(
+    r"(?i)([?&](?:access_token|refresh_token|api[_-]?key|apikey|authorization|sessionid|"
+    r"session|password|passwd|secret|token|sig|signature|auth)=)[^&#\s\"']+"
+)
+_CREDENTIAL_URL_RE = re.compile(r"(?i)(https?://)[^/\s:@\"']+:[^/\s@\"']+@")
+_BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
+
+
+def redact_text(value, *, root=None) -> str:
+    """Redact local paths, credentials, and sensitive query values from diagnostic text."""
+    text = str(value or "")
+    if root is not None:
+        candidates = [str(root)]
+        try:
+            from pathlib import Path
+            candidates.append(str(Path(root).resolve()))
+        except OSError:
+            pass
+        for candidate in sorted({item for item in candidates if item}, key=len, reverse=True):
+            text = text.replace(candidate, "[profile]")
+            text = text.replace(candidate.replace("\\", "/"), "[profile]")
+    text = _CREDENTIAL_URL_RE.sub(lambda match: f"{match.group(1)}{REDACTED}@", text)
+    text = _BEARER_RE.sub(f"Bearer {REDACTED}", text)
+    text = _SENSITIVE_QUERY_RE.sub(lambda match: f"{match.group(1)}{REDACTED}", text)
+    text = re.sub(
+        r"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*([=:])\s*(\S+)",
+        lambda match: f"{match.group(1)}{match.group(2)}{REDACTED}",
+        text,
+    )
+    return _ABSOLUTE_PATH_RE.sub("[local path]", text)
+
+
+def redact_sensitive(payload, *, root=None):
+    """Recursively redact diagnostic strings and values keyed like secrets."""
+    if isinstance(payload, dict):
+        redacted = {}
+        for key, value in payload.items():
+            if _SECRET_KEY_RE.search(str(key)):
+                redacted[key] = REDACTED
+            else:
+                redacted[key] = redact_sensitive(value, root=root)
+        return redacted
+    if isinstance(payload, list):
+        return [redact_sensitive(item, root=root) for item in payload]
+    if isinstance(payload, str):
+        return redact_text(payload, root=root)
+    return payload
 
 
 def is_sensitive_question(question: str) -> bool:

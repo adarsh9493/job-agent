@@ -11,10 +11,14 @@ and skipped instead of being guessed into fresh jobs.
 """
 from __future__ import annotations
 
+import hashlib
 import inspect
+import os
 import re
 import sys
+import tempfile
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -25,10 +29,11 @@ for _entry in (str(_RUNTIME), str(_SCAN)):
         sys.path.insert(0, _entry)
 
 import profile_paths  # noqa: E402
-from . import job_normalization, preferences_service, storage  # noqa: E402
+from . import job_normalization, preferences_service, privacy, storage  # noqa: E402
 
 STATUS_SCHEMA_VERSION = 1
 _MAX_DIAGNOSTIC_ITEMS = 10
+SCAN_TIME_BUDGET_SECONDS = 120.0
 
 
 def _fresh_scan():
@@ -55,12 +60,53 @@ def _status_path(root=None) -> Path:
     return profile_paths.runtime_dir(root) / "scan_status.json"
 
 
+def _preserve_corrupt_scan_status_locked(path: Path) -> str:
+    try:
+        raw = Path(path).read_bytes()
+        digest = hashlib.sha1(raw).hexdigest()[:8]
+        backup = Path(path).with_name(f"{Path(path).stem}.corrupt-{digest}{Path(path).suffix}")
+        if backup.exists():
+            return str(backup)
+        handle, temporary = tempfile.mkstemp(
+            dir=str(Path(path).parent), prefix=f".{Path(path).stem}-", suffix=".corrupt.tmp"
+        )
+        try:
+            with os.fdopen(handle, "wb") as stream:
+                stream.write(raw)
+            os.replace(temporary, backup)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        return str(backup)
+    except OSError:
+        return ""
+
+
+def _read_scan_status(path: Path, *, lock_held: bool = False) -> dict:
+    default = {"schema_version": STATUS_SCHEMA_VERSION, "companies": {}}
+    data = storage.read_json(path, default=None)
+    if isinstance(data, dict) and isinstance(data.get("companies"), dict):
+        return data
+    if not path.is_file():
+        return default
+    if lock_held:
+        _preserve_corrupt_scan_status_locked(path)
+    else:
+        with storage.file_lock(path):
+            data = storage.read_json(path, default=None)
+            if isinstance(data, dict) and isinstance(data.get("companies"), dict):
+                return data
+            if path.is_file():
+                _preserve_corrupt_scan_status_locked(path)
+    return default
+
+
 def load_scan_status(root=None) -> dict:
     """Read persisted per-company scan history without creating files."""
-    data = storage.read_json(_status_path(root), default=None)
-    if not isinstance(data, dict) or not isinstance(data.get("companies"), dict):
+    path = _status_path(root)
+    if not path.is_file():
         return {"schema_version": STATUS_SCHEMA_VERSION, "companies": {}}
-    return data
+    return _read_scan_status(path)
 
 
 def _history_view(stored: dict | None) -> dict:
@@ -74,6 +120,9 @@ def _history_view(stored: dict | None) -> dict:
         "last_success_at": stored.get("last_success_at", ""),
         "last_success_state": stored.get("last_success_state", ""),
         "last_success_posting_count": stored.get("last_success_posting_count", 0),
+        "last_partial_at": stored.get("last_partial_at", ""),
+        "last_partial_state": stored.get("last_partial_state", ""),
+        "last_partial_posting_count": stored.get("last_partial_posting_count", 0),
         "last_sources": stored.get("sources", {}),
     }
 
@@ -190,7 +239,8 @@ def _update_company_history(existing: dict, record: dict, now: str) -> dict:
             continue
         previous = sources.get(adapter) if isinstance(sources.get(adapter), dict) else {}
         source_state = update.get("status", "")
-        successful = source_state in ("success", "empty", "partial")
+        successful = source_state in ("success", "empty")
+        partial = source_state == "partial"
         source_entry = {
             "last_checked_at": now,
             "last_status": source_state,
@@ -199,14 +249,26 @@ def _update_company_history(existing: dict, record: dict, now: str) -> dict:
             "last_success_at": now if successful else previous.get("last_success_at", ""),
             "last_success_status": source_state if successful
             else previous.get("last_success_status", ""),
+            "last_partial_at": now if partial else previous.get("last_partial_at", ""),
+            "last_partial_status": source_state if partial
+            else previous.get("last_partial_status", ""),
+            "last_partial_posting_count": (
+                int(update.get("posting_count") or 0) if partial
+                else previous.get("last_partial_posting_count", 0)
+            ),
         }
         sources[adapter] = source_entry
     scan_state = record.get("scan_state", "")
-    successful_company = scan_state in ("success", "empty", "partial")
+    successful_company = scan_state in ("success", "empty")
+    partial_company = scan_state == "partial"
     last_success_at = now if successful_company else prior.get("last_success_at", "")
     last_success_state = scan_state if successful_company else prior.get("last_success_state", "")
     last_success_count = (int(record.get("posting_count") or 0)
                           if successful_company else prior.get("last_success_posting_count", 0))
+    last_partial_at = now if partial_company else prior.get("last_partial_at", "")
+    last_partial_state = scan_state if partial_company else prior.get("last_partial_state", "")
+    last_partial_count = (int(record.get("posting_count") or 0)
+                          if partial_company else prior.get("last_partial_posting_count", 0))
     last_error = str(record.get("last_error") or "")
     if not last_error and record.get("status") == "unreachable":
         last_error = str(record.get("message") or "source unreachable")
@@ -222,6 +284,9 @@ def _update_company_history(existing: dict, record: dict, now: str) -> dict:
         "last_success_at": last_success_at,
         "last_success_state": last_success_state,
         "last_success_posting_count": int(last_success_count or 0),
+        "last_partial_at": last_partial_at,
+        "last_partial_state": last_partial_state,
+        "last_partial_posting_count": int(last_partial_count or 0),
         "sources": sources,
     }
     return updated
@@ -241,6 +306,7 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
              else preferences_service.approved_companies(root))
     fetch = fetcher or module.fetch_board
     checked_at = _now()
+    scan_deadline = time.monotonic() + SCAN_TIME_BUDGET_SECONDS
 
     def scan_one(company: str):
         info = adapter_info(company, scanner=module)
@@ -274,19 +340,35 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
             diag = {
                 "issues": [], "warnings": [], "request_count": 0,
                 "retry_count": 0, "last_error": None, "partial": False,
+                "deadline": scan_deadline,
             }
+            if time.monotonic() >= scan_deadline:
+                diag["last_error"] = {
+                    "error_type": "budget_exceeded",
+                    "message": "overall scan time budget exceeded",
+                }
+                error_message = (f"{_describe(spec)}: overall scan time budget exceeded")
+                errors.append(error_message)
+                attempts.append(_attempt_summary(spec, "failed", diag,
+                                                 message=error_message))
+                continue
             try:
                 jobs = _fetch_spec(fetch, spec, diag)
             except Exception as error:  # one board failing never stops the scan
-                diag["last_error"] = {"error_type": "exception", "message": str(error)}
+                safe_error = privacy.redact_text(str(error), root=root)
+                diag["last_error"] = {"error_type": "exception", "message": safe_error}
                 jobs = None
-                error_message = f"{_describe(spec)}: {error}"
+                error_message = f"{_describe(spec)}: {safe_error}"
             else:
                 error_message = ""
+            diag = privacy.redact_sensitive(diag, root=root)
             if jobs is None:
                 last_error = diag.get("last_error") or {}
+                safe_last_error = privacy.redact_text(
+                    str(last_error.get("message") or "unreachable"), root=root
+                )
                 error_message = error_message or (
-                    f"{_describe(spec)}: {last_error.get('message') or 'unreachable'}")
+                    f"{_describe(spec)}: {safe_last_error}")
                 errors.append(error_message)
                 attempts.append(_attempt_summary(spec, "failed", diag,
                                                  message=error_message))
@@ -331,6 +413,10 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
                     "record_issues": stats["record_issues"],
                 })
                 record["warnings"].append(f"{company}: {message}")
+                for warning in diag.get("warnings") or []:
+                    text = f"{company}: {warning}"
+                    if text not in record["warnings"]:
+                        record["warnings"].append(text)
                 return record, []
             record.update({
                 "status": "scanned",
@@ -348,6 +434,10 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
                 record["message"] = ("partial source results"
                                      + (f": {warning_text}" if warning_text else ""))
                 record["warnings"].append(f"{company}: {record['message']}")
+            for warning in diag.get("warnings") or []:
+                text = f"{company}: {warning}"
+                if text not in record["warnings"]:
+                    record["warnings"].append(text)
             if stats["malformed_count"]:
                 record["warnings"].append(
                     f"{company}: skipped {stats['malformed_count']} malformed record(s)"
@@ -364,7 +454,9 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
                 source_updates.append({
                     "adapter": attempt.get("adapter", ""),
                     "status": attempt_status,
-                    "message": attempt.get("message") or attempt.get("error", ""),
+                    "message": privacy.redact_text(
+                        attempt.get("message") or attempt.get("error") or "", root=root
+                    ),
                     "posting_count": int(attempt.get("posting_count") or 0),
                 })
             record["_source_updates"] = source_updates
@@ -392,6 +484,7 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
                 try:
                     results[position] = scan_one(names[position])
                 except Exception as error:
+                    safe_error = privacy.redact_text(str(error), root=root)
                     results[position] = ({
                         "company": names[position],
                         "company_key": _company_key(names[position]),
@@ -399,9 +492,9 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
                         "status": "unreachable",
                         "scan_state": "failed",
                         "posting_count": 0,
-                        "message": f"scan failed: {error}",
+                        "message": f"scan failed: {safe_error}",
                         "checked_at": checked_at,
-                        "last_error": f"scan failed: {error}",
+                        "last_error": f"scan failed: {safe_error}",
                         "malformed_count": 0,
                         "incomplete_count": 0,
                         "record_issues": {},
@@ -423,27 +516,33 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
         records.append(record)
         postings.extend(items)
 
-    # Merge with persisted history and keep last successful check per company/source.
-    history = load_scan_status(root) if root is not None else {
-        "schema_version": STATUS_SCHEMA_VERSION, "companies": {}
-    }
-    stored_companies = dict(history.get("companies") or {})
-    for record in records:
-        key = record.get("company_key", "")
-        source_updates = record.pop("_source_updates", [])
-        if source_updates:
-            record["_source_updates"] = source_updates
-        updated = _update_company_history(stored_companies.get(key, {}), record, checked_at)
-        if root is not None and key:
-            stored_companies[key] = updated
-        record.update(_history_view(updated))
-        record.pop("_source_updates", None)
+    # Merge with persisted history under a lock so concurrent scans do not lose updates.
+    def merge_records(stored_companies: dict) -> dict:
+        merged = dict(stored_companies or {})
+        for record in records:
+            key = record.get("company_key", "")
+            source_updates = record.pop("_source_updates", [])
+            if source_updates:
+                record["_source_updates"] = source_updates
+            updated = _update_company_history(merged.get(key, {}), record, checked_at)
+            if key:
+                merged[key] = updated
+            record.update(_history_view(updated))
+            record.pop("_source_updates", None)
+        return merged
+
     if root is not None:
-        storage.write_json(_status_path(root), {
-            "schema_version": STATUS_SCHEMA_VERSION,
-            "updated_at": checked_at,
-            "companies": stored_companies,
-        })
+        status_path = _status_path(root)
+        with storage.file_lock(status_path):
+            history = _read_scan_status(status_path, lock_held=True)
+            stored_companies = merge_records(dict(history.get("companies") or {}))
+            storage.write_json(status_path, {
+                "schema_version": STATUS_SCHEMA_VERSION,
+                "updated_at": checked_at,
+                "companies": stored_companies,
+            })
+    else:
+        merge_records({})
 
     warnings: list[str] = []
     for record in records:
@@ -454,6 +553,7 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
         for warning in record.get("warnings") or []:
             if warning not in warnings:
                 warnings.append(warning)
+    warnings = privacy.redact_sensitive(warnings, root=root)
 
     scanned = sum(1 for record in records if record["status"] == "scanned")
     unscanned = sum(1 for record in records if record["status"] == "unscanned")
@@ -467,14 +567,16 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
         "unsupported": sum(1 for record in records
                            if record.get("scan_state") == "unsupported"),
     }
-    if not names:
+    if not records:
         status = "empty"
-    elif failed and failed == len(records):
+    elif outcomes["unsupported"] == len(records):
+        status = "unsupported"
+    elif failed == len(records):
         status = "error"
-    elif scanned and not failed and not unscanned:
+    elif scanned == len(records):
         if outcomes["partial"]:
             status = "partial"
-        elif outcomes["empty"] == scanned:
+        elif outcomes["success"] == 0 and outcomes["empty"] == len(records):
             status = "empty"
         else:
             status = "success"
@@ -488,11 +590,14 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
         "ok": True,
         "status": status,
         "outcome": {
-            "success": outcomes["success"] == len(records) and bool(records),
-            "empty_scan": bool(records) and outcomes["empty"] == len(records),
-            "unsupported_only": bool(records) and outcomes["unsupported"] == len(records),
+            "success": status == "success",
+            "empty_scan": (status == "empty" and bool(records)
+                           and outcomes["empty"] == len(records)),
+            "unsupported_only": (bool(records)
+                                 and outcomes["unsupported"] == len(records)),
             "partial": status == "partial",
-            "failed": status == "error" and failed == len(records) and bool(records),
+            "failed": status == "error",
+            "no_companies": not records,
         },
         "outcomes": outcomes,
         "postings": postings,

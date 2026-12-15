@@ -248,11 +248,14 @@ Options: `--port <N>` (default 8765; `0` picks a free port), `--no-browser` (pri
 opening a browser), and `--profile-dir <path>` (server-side only; the browser cannot choose
 filesystem paths). The server binds loopback only and keeps all profile data in the resolved profile
 root. Discovery contacts the approved companies' career boards through the existing scanner
-adapters with bounded timeouts/retries and isolated per-company failures; roles without a scanner
-adapter are reported as unsupported/unsearched, successful empty boards are distinguished from
-failed or malformed responses, and each source's last successful check is kept in
-`runtime/scan_status.json`. The light-theme UI uses a responsive sidebar layout with local SVG
-icons and `Inter`/`Segoe UI` system typography (no external font or asset requests).
+adapters with bounded timeouts, capped retries, request/time budgets, response-size limits, and
+isolated per-company failures; roles without a scanner adapter are reported as
+unsupported/unsearched, successful empty boards are distinguished from failed/partial/malformed
+responses, diagnostics are redacted for local paths and query secrets, and each source's last
+successful check is kept separately from partial checks in `runtime/scan_status.json` (locked
+concurrent updates; corrupt files preserved as `.corrupt-<hash>.json` backups). The light-theme UI
+uses a responsive sidebar layout with local SVG icons and `Inter`/`Segoe UI` system typography
+(no external font or asset requests).
 
 First-time experience:
 
@@ -284,16 +287,20 @@ Preferences, and Profile Settings navigation, all backed by real services and st
    last error diagnostics, review preferences/exclusions, run discovery (strict tester titles by
    default; optional adjacent-title review; 1–30 day freshness), filter/sort opportunities across
    Tier A/B/C and Incomplete with source and fresh/stale/unknown freshness badges, and inspect
-   omitted/filtered entries plus malformed/incomplete record counts. Select an opportunity to open
-   its workspace: paste or upload a job description if missing (re-evaluates and shows JD
-   provenance), review match evidence and constraints, confirm legal/eligibility items per
-   application. Re-scans preserve a manually attached JD, and a changed JD requires re-approval of
-   affected resume/questions/submission gates.
+   omitted/filtered entries plus malformed/incomplete record counts. Unsupported-only scans show an
+   explicit unsupported message rather than “no postings”. Select an opportunity to open its
+   workspace: paste or upload a job description if missing (re-evaluates and shows JD
+   provenance/fingerprint), review match evidence and constraints, confirm legal/eligibility items
+   per application. Re-scans preserve a manually attached JD, and a changed JD revokes affected
+   resume/question/legal/submission gates because confirmations are tied to the JD fingerprint.
+   Submitted/follow-up opportunities are protected from overwrite; post-submission JD changes are
+   recorded separately for review.
 3. **Resume tailoring (inside the opportunity workspace):** generate the verified-evidence brief,
    fill the reviewable configuration form (no JSON editing), generate PDFs, preview/download, and
    explicitly approve or reject the generated version. The master resume is never overwritten;
-   regenerating archives prior generated PDFs under the job folder's `versions/` folder, and a
-   failed regeneration restores the previous artifacts.
+   regenerating archives every distinct prior generated PDF copy under the job folder's `versions/`
+   folder, and a failed regeneration restores overwritten copies byte-for-byte and removes stray
+   newly created PDFs.
 4. **Questions & Answer Bank:** check questions against the existing Answer Bank, record user
    answers (new answers start as needs review; legal/immigration/sponsorship answers are
    restricted and require per-application confirmation), explicitly approve eligible answers, and
@@ -339,11 +346,14 @@ python scripts\runtime\workflow.py record-submission <key> --confirm
 
 Workflow state is stored in `my_profile/runtime/workflow.json` (or the `JOB_AGENT_PROFILE_DIR`
 equivalent); job artifacts stay in the job folder and generated PDFs use the existing generated
-directories. Partial failures preserve completed work and return recovery steps; unreadable
-workflow state is backed up as `workflow.corrupt-<hash>.json` rather than silently lost. The
-workflow never submits automatically: `approve-submission --approve` is an explicit human gate,
-and the existing `guard.py`, `presubmit.py`, CAPTCHA handoff, and archive/tracker rules still
-apply. Use the same `JOB_AGENT_PROFILE_DIR` setting for isolated or test workflows.
+directories. Partial failures preserve completed work and return recovery steps; submitted and
+follow-up snapshots are protected from rescan/JD-attachment overwrite, with post-submission
+changes recorded separately for review. Unreadable or structurally malformed workflow state is
+backed up as `workflow.corrupt-<hash>.json` rather than silently lost, and scan status files use
+locked updates plus corrupt-file backups. The workflow never submits automatically:
+`approve-submission --approve` is an explicit human gate, and the existing `guard.py`,
+`presubmit.py`, CAPTCHA handoff, and archive/tracker rules still apply. Use the same
+`JOB_AGENT_PROFILE_DIR` setting for isolated or test workflows.
 
 Portal credentials, if used, stay in `my_profile/secrets/`; the credential helper always masks
 reads, and if the harness cannot enter a password without exposing it, enter it manually. Create

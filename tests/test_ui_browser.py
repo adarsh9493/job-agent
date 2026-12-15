@@ -398,6 +398,54 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["status"], "Interview")
 
+    def test_unsupported_scan_message_is_not_reported_as_no_postings(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, _key = _seeded_profile(temp_dir)
+            (root / "career" / "preferences" / "companies.md").write_text(
+                COMPANIES_MD.replace(
+                    "Fixture Motors | Automotive | https://example.com/jobs | Workday",
+                    "Honda | Automotive | https://example.com/jobs | Direct",
+                ),
+                encoding="utf-8",
+            )
+            server = ui_server.create_server(root=root, port=0)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    try:
+                        browser = playwright.chromium.launch(headless=True)
+                    except Exception:
+                        self.skipTest("Chromium is not available for browser smoke test")
+                    page = browser.new_page()
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.on("console", lambda message: errors.append(message.text)
+                            if message.type == "error" else None)
+                    page.set_default_timeout(20000)
+                    page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
+                    page.wait_for_selector("text=Discovered opportunities")
+                    page.get_by_role("button", name="Find Jobs", exact=True).click()
+                    page.wait_for_selector("text=Run job discovery")
+                    page.get_by_role("button", name="Run job discovery").click()
+                    page.wait_for_selector(
+                        "text=No automated scanner adapters for the approved companies",
+                        timeout=15000,
+                    )
+                    self.assertIn("unsupported", page.content())
+                    self.assertNotIn("Discovery finished with no postings", page.content())
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+
     def test_answer_bank_preferences_and_profile_forms_in_browser(self):
         try:
             from playwright.sync_api import sync_playwright

@@ -27,7 +27,11 @@ from datetime import date, datetime, timedelta, timezone
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 HTTP_TIMEOUT = 15.0
 HTTP_RETRIES = 1
+HTTP_MAX_RETRIES = 3
 HTTP_RETRY_BACKOFF = 0.4
+HTTP_REQUEST_BUDGET = 120
+HTTP_SCAN_TIME_BUDGET = 120.0
+HTTP_MAX_RESPONSE_BYTES = 5_000_000
 
 # company key -> list of board specs. Multiple candidates = probe until one works.
 BOARDS: dict[str, list[dict]] = {
@@ -189,12 +193,37 @@ US_OK = re.compile(
     r"madison|indianapolis|columbus|nashville|raleigh|charlotte|buffalo|rochester)", re.I)
 
 
+def _budget_exhausted(diag: dict) -> tuple[bool, str]:
+    budget = diag.get("request_budget")
+    if budget is not None:
+        try:
+            if int(diag.get("request_count") or 0) >= int(budget):
+                return True, "request budget exceeded for this board"
+        except (TypeError, ValueError):
+            pass
+    deadline = diag.get("deadline")
+    if deadline is not None:
+        try:
+            if time.monotonic() >= float(deadline):
+                return True, "time budget exceeded for this board"
+        except (TypeError, ValueError):
+            pass
+    return False, ""
+
+
+def _record_diag_error(diag: dict, issues: list, error: dict) -> None:
+    if len(issues) < 10:
+        issues.append(dict(error))
+    diag["last_error"] = dict(error)
+
+
 def _http_request(url: str, *, data=None, headers=None, expect_json=False,
                   diagnostics=None, timeout=None, retries=None):
     """Bounded HTTP fetch with one diagnostic record; returns parsed data/text or None."""
     diag = diagnostics if isinstance(diagnostics, dict) else {}
     timeout_s = HTTP_TIMEOUT if timeout is None else float(timeout)
     retries_left = HTTP_RETRIES if retries is None else max(0, int(retries))
+    retries_left = min(retries_left, HTTP_MAX_RETRIES)
     issues = diag.setdefault("issues", [])
     diag.setdefault("last_error", None)
     diag.setdefault("request_count", 0)
@@ -202,23 +231,43 @@ def _http_request(url: str, *, data=None, headers=None, expect_json=False,
     last_error = None
     attempt_index = 0
     for attempt_index in range(retries_left + 1):
+        exhausted, reason = _budget_exhausted(diag)
+        if exhausted:
+            error = {"error_type": "budget_exceeded", "message": reason}
+            _record_diag_error(diag, issues, error)
+            return None
         diag["request_count"] += 1
         if attempt_index:
             diag["retry_count"] += 1
         try:
             request = urllib.request.Request(url, data=data, headers=headers or {})
             with urllib.request.urlopen(request, timeout=timeout_s) as response:
-                raw = response.read()
+                try:
+                    raw = response.read(HTTP_MAX_RESPONSE_BYTES + 1)
+                except TypeError:
+                    raw = response.read()
+            if isinstance(raw, str):
+                raw = raw.encode("utf-8", "replace")
+            if len(raw) > HTTP_MAX_RESPONSE_BYTES:
+                last_error = {
+                    "error_type": "response_too_large",
+                    "message": f"response exceeded {HTTP_MAX_RESPONSE_BYTES} bytes",
+                }
+                break
             if expect_json:
                 try:
-                    return json.loads(raw.decode("utf-8", "replace"))
+                    parsed = json.loads(raw.decode("utf-8", "replace"))
+                    diag["last_error"] = None
+                    return parsed
                 except ValueError as error:
                     last_error = {
                         "error_type": "invalid_json",
                         "message": f"invalid JSON response: {error}",
                     }
                     break
-            return raw.decode("utf-8", "replace")
+            decoded = raw.decode("utf-8", "replace")
+            diag["last_error"] = None
+            return decoded
         except urllib.error.HTTPError as error:
             code = int(getattr(error, "code", 0) or 0)
             reason = str(getattr(error, "reason", "") or "").strip()
@@ -227,6 +276,8 @@ def _http_request(url: str, *, data=None, headers=None, expect_json=False,
                 "message": f"HTTP {code}{' ' + reason if reason else ''}".strip(),
             }
             if 500 <= code < 600 and attempt_index < retries_left:
+                if _budget_exhausted(diag)[0]:
+                    break
                 time.sleep(HTTP_RETRY_BACKOFF)
                 continue
             break
@@ -234,6 +285,8 @@ def _http_request(url: str, *, data=None, headers=None, expect_json=False,
             last_error = {"error_type": "timeout",
                           "message": f"request timed out after {timeout_s:g}s"}
             if attempt_index < retries_left:
+                if _budget_exhausted(diag)[0]:
+                    break
                 time.sleep(HTTP_RETRY_BACKOFF)
                 continue
             break
@@ -247,6 +300,8 @@ def _http_request(url: str, *, data=None, headers=None, expect_json=False,
                 last_error = {"error_type": "connection_error",
                               "message": f"connection error: {reason or error}"}
             if attempt_index < retries_left:
+                if _budget_exhausted(diag)[0]:
+                    break
                 time.sleep(HTTP_RETRY_BACKOFF)
                 continue
             break
@@ -254,6 +309,8 @@ def _http_request(url: str, *, data=None, headers=None, expect_json=False,
             last_error = {"error_type": "network_error",
                           "message": str(error) or error.__class__.__name__}
             if attempt_index < retries_left:
+                if _budget_exhausted(diag)[0]:
+                    break
                 time.sleep(HTTP_RETRY_BACKOFF)
                 continue
             break
@@ -350,6 +407,8 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
     diag.setdefault("warnings", [])
     diag.setdefault("request_count", 0)
     diag.setdefault("retry_count", 0)
+    diag.setdefault("request_budget", HTTP_REQUEST_BUDGET)
+    diag.setdefault("deadline", time.monotonic() + HTTP_SCAN_TIME_BUDGET)
     diag["last_error"] = None
     diag["partial"] = False
     t = spec["type"]
@@ -484,6 +543,7 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
         # careers.rivian.com custom API (cracked 2026-10-17); 10 jobs/page, caps at 600
         out = []
         fetched = False
+        known_total = None
         for page in range(1, 61):
             d = http_json(f"https://careers.rivian.com/api/jobs?page={page}"
                           "&sortBy=relevance&descending=false&internal=false"
@@ -503,8 +563,22 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
                     )
                 break
             fetched = True
+            raw_total = d.get("totalCount")
+            if raw_total not in (None, ""):
+                try:
+                    known_total = int(raw_total)
+                except (TypeError, ValueError):
+                    known_total = known_total
             jobs = d["jobs"]
             if not jobs:
+                expected = min(known_total, 600) if known_total is not None else None
+                if expected is not None and len(out) < expected:
+                    diag["partial"] = True
+                    if len(diag["warnings"]) < 10:
+                        diag["warnings"].append(
+                            f"page {page} returned no jobs before expected total {known_total}; "
+                            f"kept {len(out)} posting(s)"
+                        )
                 break
             for j in jobs:
                 if not isinstance(j, dict):
@@ -516,17 +590,23 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
                                           or job.get("create_date") or "")[:10],
                             "url": f"https://careers.rivian.com/jobs/{job.get('req_id','')}",
                             "job_id": str(job.get("req_id") or "")})
-            try:
-                total_cap = int(d.get("totalCount") or 10**9)
-            except (TypeError, ValueError):
-                total_cap = 600
-            if len(out) >= min(total_cap, 600):
+            expected_total = min(known_total, 600) if known_total is not None else 600
+            if len(out) >= expected_total:
                 break
+        if fetched and known_total is not None and len(out) < min(known_total, 600) \
+                and not diag["partial"]:
+            diag["partial"] = True
+            if len(diag["warnings"]) < 10:
+                diag["warnings"].append(
+                    f"stopped at page cap before expected total {known_total}; "
+                    f"kept {len(out)} posting(s)"
+                )
         return out if fetched else None
     if t == "mcloud":
         # CWS/m-cloud talent-cloud API (Stellantis); GET, plain JSON, US-filtered
         out, off, total = [], 0, 10**9
         fetched = False
+        total_known = False
         while off < min(total, 1000):
             q = urllib.parse.urlencode({
                 "pageSize": 100, "offset": off, "companyName": spec["org"],
@@ -551,12 +631,21 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
                 break
             fetched = True
             results = d["searchResults"]
+            if d.get("totalHits") not in (None, ""):
+                try:
+                    total = int(d.get("totalHits"))
+                    total_known = True
+                except (TypeError, ValueError):
+                    pass
             if not results:
+                if total_known and off < min(total, 1000):
+                    diag["partial"] = True
+                    if len(diag["warnings"]) < 10:
+                        diag["warnings"].append(
+                            f"page offset {off} returned no jobs before expected total {total}; "
+                            f"kept {len(out)} posting(s)"
+                        )
                 break
-            try:
-                total = int(d.get("totalHits") or total)
-            except (TypeError, ValueError):
-                pass
             for r in results:
                 if not isinstance(r, dict):
                     continue
@@ -621,12 +710,16 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
                     continue
                 m = re.search(r'"datePosted":\s*"(\d{4}-\d{2}-\d{2})', detail)
                 j["posted"] = m.group(1) if m else ""
-        if date_failures and len(diag["warnings"]) < 10:
-            diag["warnings"].append(
-                f"{date_failures} job detail page(s) failed; posting dates unavailable for those"
-            )
-        if not out and not diag["issues"]:
+        if date_failures:
+            diag["partial"] = True
             if len(diag["warnings"]) < 10:
+                diag["warnings"].append(
+                    f"{date_failures} job detail page(s) failed; posting dates unavailable "
+                    "for those"
+                )
+        if not out:
+            diag["partial"] = True
+            if not diag["issues"] and len(diag["warnings"]) < 10:
                 diag["warnings"].append("listing pages contained no job cards")
         return out
     if t == "aurora_api":
@@ -650,6 +743,7 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
         # HawkSearch v2 POST API (Aptiv careers, cracked 2026-10-17); 16/page, ~40 pages
         out = []
         fetched = False
+        expected_pages = None
         for page in range(1, 41):
             payload = {"ClientData": {"UserAgent": UA["User-Agent"], "VisitId": "0",
                                       "VisitorId": "0", "Custom": {"custom": None}},
@@ -672,8 +766,23 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
                     )
                 break
             fetched = True
+            pag = d.get("Pagination") if isinstance(d.get("Pagination"), dict) else {}
+            try:
+                nof_pages = int(pag.get("NofPages") or 0) or None
+            except (TypeError, ValueError):
+                nof_pages = None
+            if nof_pages is not None:
+                expected_pages = nof_pages
             results = d["Results"]
             if not results:
+                if expected_pages is not None and expected_pages > 1 \
+                        and page <= expected_pages:
+                    diag["partial"] = True
+                    if len(diag["warnings"]) < 10:
+                        diag["warnings"].append(
+                            f"page {page} returned no jobs before expected {expected_pages} "
+                            f"page(s); kept {len(out)} posting(s)"
+                        )
                 break
             for j in results:
                 if not isinstance(j, dict):
@@ -688,13 +797,16 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
                             "posted": str(_first(doc.get("created_moment")) or "")[:10],
                             "url": _first(doc.get("link")),
                             "job_id": str(_first(doc.get("id")) or "")})
-            pag = d.get("Pagination") if isinstance(d.get("Pagination"), dict) else {}
-            try:
-                nof_pages = int(pag.get("NofPages") or 1)
-            except (TypeError, ValueError):
-                nof_pages = 1
-            if page >= nof_pages:
+            if expected_pages is not None and page >= expected_pages:
                 break
+        if fetched and expected_pages is not None and not diag["partial"]:
+            if expected_pages > 40:
+                diag["partial"] = True
+                if len(diag["warnings"]) < 10:
+                    diag["warnings"].append(
+                        f"stopped at page cap before expected {expected_pages} page(s); "
+                        f"kept {len(out)} posting(s)"
+                    )
         return out if fetched else None
     if t == "successfactors_rss":
         url = (f"{spec['base']}/services/rss/job/?locale=en_US"

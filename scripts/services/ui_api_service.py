@@ -484,17 +484,7 @@ def initialize_tracker(root=None) -> dict:
 
 
 def _redact_paths(text, root=None) -> str:
-    value = str(text or "")
-    if root is not None:
-        candidates = [str(root)]
-        try:
-            candidates.append(str(Path(root).resolve()))
-        except OSError:
-            pass
-        for candidate in sorted({item for item in candidates if item}, key=len, reverse=True):
-            value = value.replace(candidate, "[profile]")
-            value = value.replace(candidate.replace("\\", "/"), "[profile]")
-    return _ABSOLUTE_PATH_RE.sub("[local path]", value)
+    return privacy.redact_text(text, root=root)
 
 
 def _require_text(payload: dict, field: str, max_length: int, label: str | None = None) -> str:
@@ -598,7 +588,7 @@ def _discovery_config(root=None) -> dict:
 
 
 def get_discovery_config(root=None) -> dict:
-    return _sanitize(_discovery_config(root))
+    return _sanitize(privacy.redact_sensitive(_discovery_config(root), root=root))
 
 
 def add_company(payload, root=None) -> dict:
@@ -661,7 +651,7 @@ def run_discovery(payload, root=None, scan_fetcher=None) -> dict:
     if not result.get("ok"):
         raise UIError(400, _redact_paths(result.get("error", "discovery failed"), root),
                       code="discovery_failed")
-    return _sanitize({
+    return _sanitize(privacy.redact_sensitive({
         "ok": True,
         "status": scan.get("status"),
         "scan": scan_report,
@@ -670,7 +660,7 @@ def run_discovery(payload, root=None, scan_fetcher=None) -> dict:
         "warnings": result.get("warnings", []),
         "generated_at": result.get("generated_at", ""),
         "filters": {"include_adjacent": include_adjacent, "max_days": max_days},
-    })
+    }, root=root))
 
 
 def _compact_filtered(items) -> list[dict]:
@@ -703,12 +693,12 @@ def list_opportunities(root=None, *, tiers=None, include_incomplete=True,
         "omitted": report.get("omitted", []),
         "filtered": _compact_filtered(report.get("filtered", [])),
         "filters": report.get("filters", {}),
-        "last_discovery": state.get("last_discovery") or {},
-        "discovery": {
+        "last_discovery": privacy.redact_sensitive(state.get("last_discovery") or {}, root=root),
+        "discovery": privacy.redact_sensitive({
             "approved_companies": config["approved_companies"],
             "companies_status": config["companies_status"],
             "preferences": config["preferences"],
-        },
+        }, root=root),
     })
 
 
@@ -763,6 +753,10 @@ def get_opportunity(key: str, root=None) -> dict:
         "questions_reviewed": bool(info.get("questions_reviewed")),
         "legal_confirmations": info.get("legal_confirmations", {}),
         "submission": submission_view,
+        "post_submission_changes": info.get("post_submission_changes", []),
+        "post_submission_review_required": bool(
+            info.get("post_submission_review_required")
+        ),
         "follow_up_note": info.get("follow_up_note", ""),
         "history": info.get("history", []),
         "created_at": info.get("created_at", ""),
@@ -851,7 +845,9 @@ def attach_job_description_for_opportunity(payload, root, key: str,
         "jd_meta": result.get("jd_meta", {}),
         "jd_changed": bool(result.get("jd_changed")),
         "approvals_invalidated": bool(result.get("approvals_invalidated")),
-        "reanalysed": True,
+        "snapshot_preserved": bool(result.get("snapshot_preserved")),
+        "post_submission_change": result.get("post_submission_change"),
+        "reanalysed": not bool(result.get("snapshot_preserved")),
     })
 
 
@@ -1135,8 +1131,7 @@ def list_applications_data(root=None) -> dict:
         by_state[workflow_state] = by_state.get(workflow_state, 0) + 1
         unresolved = sum(
             1 for item in questions
-            if item.get("requires_user_confirmation") and not item.get("confirmed_for_job")
-            and item.get("status") != "approved"
+            if workflow_service.question_record_unresolved(entry, item)
         )
         history = copy.deepcopy(entry.get("history") or [])
         follow_up_at = ""
@@ -1330,8 +1325,7 @@ def dashboard_data(root=None) -> dict:
         questions = entry.get("questions") or []
         unresolved = [
             item for item in questions
-            if item.get("requires_user_confirmation") and not item.get("confirmed_for_job")
-            and item.get("status") != "approved"
+            if workflow_service.question_record_unresolved(entry, item)
         ]
         if resume.get("prepared") and not resume.get("reviewed") and not submission.get("submitted"):
             review_items.append({
@@ -1354,6 +1348,12 @@ def dashboard_data(root=None) -> dict:
                 "kind": "record_submission", "workflow_key": key, "page": "find-jobs",
                 "label": (f"Submission approved for {title} at {company}; record it after you "
                           "submit manually"),
+            })
+        if entry.get("post_submission_review_required"):
+            review_items.append({
+                "kind": "post_submission_change", "workflow_key": key, "page": "find-jobs",
+                "label": (f"Review a post-submission posting/JD change for {title} at {company}; "
+                          "the submitted snapshot was preserved"),
             })
         for event in entry.get("history") or []:
             if event.get("at"):
@@ -1394,7 +1394,7 @@ def dashboard_data(root=None) -> dict:
     return _sanitize({
         "ok": True,
         "readiness": readiness,
-        "last_discovery": state.get("last_discovery") or {},
+        "last_discovery": privacy.redact_sensitive(state.get("last_discovery") or {}, root=root),
         "opportunities": {
             "total": len(entries),
             "by_tier": by_tier,
@@ -1657,6 +1657,6 @@ def dispatch(method: str, path: str, payload=None, *, root=None,
         response = {"ok": False, "error": _redact_paths(error.message, root),
                     "code": error.code}
         response.update(error.extra)
-        return error.status, privacy.redact_secrets(response)
+        return error.status, privacy.redact_sensitive(response, root=root)
     except Exception:
         return 500, {"ok": False, "error": "internal server error", "code": "internal_error"}

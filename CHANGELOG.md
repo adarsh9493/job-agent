@@ -5,6 +5,66 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 9.1 - independent audit remediation (2026-12-15)
+
+- **H1 identity safety:** Reworked `job_normalization` with `is_specific_job_url`,
+  `identity_match_kind`, and `jobs_identity_match`; generic careers/listing URLs and query-only
+  search/pagination URLs no longer merge jobs, meaningful URL fragments are preserved and compared,
+  reliable source job IDs take precedence, conflicting IDs never merge, and clearly different
+  titles/locations are rejected. Tracker and job-folder duplicate matching use the same policy;
+  within-scan and existing-opportunity matching no longer merge just because one key intersects.
+  Removed ambiguous `ref`/`refid`/`sourceid`/`src` parameter stripping.
+- **H2 submitted/follow-up protection:** `_upsert_entry`, `discover_jobs`, and
+  `attach_job_description` now treat `Submitted by user` / `Follow-up / completed` records as
+  protected snapshots: rescans/attachments never overwrite historical job/JD/match metadata or
+  regress state. Changed post-submission JDs/job metadata are recorded separately in
+  `post_submission_changes` with dedupe fingerprints and exposed in opportunity detail/dashboard
+  review items (submitted evidence shown for review only). Tracker sync/idempotency remains intact.
+- **H3 confirmation invalidation:** JD provenance now carries a `fingerprint`; per-question
+  confirmation records and legal confirmations store the current `jd_fingerprint`. JD changes
+  invalidate resume approval, `questions_reviewed`, per-question confirmations (restricted
+  questions return to restricted/needs confirmation), legal confirmations, and unsubmitted
+  submission approvals. `mark_questions_reviewed`, `_submission_blockers`, and UI counts only accept
+  confirmations matching the current JD fingerprint; restricted Answer Bank entries never
+  auto-approve.
+- **M1 scan reporting:** Rivian/m-cloud/HawkSearch pagination detects premature empty pages against
+  expected totals/page counts as partial; GM markup/no-card and detail-date failures set partial
+  status; adapter warnings propagate into scan/company warnings; mixed success+empty, all-malformed,
+  unsupported-only, partial, failed, and no-company outcomes have consistent status/outcome fields
+  (unsupported-only returns status `unsupported`, and the UI shows an explicit unsupported message).
+- **M2 resume recovery:** Snapshots every distinct validated generated PDF path (including folder and
+  generated-directory copies) using collision-safe `tempfile.mkdtemp` archive directories and
+  short archive subpaths; failed generation restores every overwritten copy byte-for-byte, removes
+  newly created stray PDFs, preserves prior approval state, and validates paths before copy/restore.
+- **M3 redaction:** Added `privacy.redact_text`/`redact_sensitive` (profile/absolute Windows & POSIX
+  paths, URL credentials, bearer/secret assignments, sensitive query parameters); scan diagnostics,
+  warnings, exception strings, JD attach/evaluation errors, and persisted `scan_status`/workflow
+  diagnostics are redacted before persistence/API exposure. UI API error responses use shared
+  redaction.
+- **M4 scan status safety:** Added `storage.file_lock` (in-process + OS sidecar lock); scan status
+  updates use locked read-modify-write merging so concurrent scans do not lose company history.
+  Corrupt `scan_status.json` is preserved as `scan_status.corrupt-<hash>.json`. `last_success_at`
+  is now updated only for fully successful/empty scans; partial checks track separate
+  `last_partial_at` timestamps and never overwrite prior full-success timestamps.
+- **M5 workflow state validation:** `load_workflow_state` validates complete `order`,
+  `opportunities`, nested entry containers, and list/dict shapes; valid JSON with malformed
+  structures is backed up as `workflow.corrupt-<hash>.json` before returning an empty recovery
+  state. Corrupt backup preservation uses locking and unique temp files to avoid concurrent
+  filename/temp collisions.
+- **Low findings:** success clears stale per-request `last_error` diagnostics while preserving
+  warning/partial history (Workday fallback and other multi-request adapters); retries are capped
+  (`HTTP_MAX_RETRIES`), response reads are size-limited, and per-board request/time budgets plus an
+  overall scan deadline bound failure conditions; future posting dates and ambiguous slash dates
+  return unknown freshness (UI never renders `Fresh · -1d`); service-level JD filenames and
+  snapshot/restore document paths are validated against allowed roots/safe PDF basenames.
+- **Regression coverage:** Added `tests/test_phase9_1_remediation.py` (32 tests covering H1–H3,
+  M1–M5, L1–L5 including concurrent scans, concurrent corrupt backups, partial-pagination
+  detection, damaged-builder byte-for-byte restoration, redaction, malformed workflow JSON, safe
+  identity matrix, submitted/follow-up protections, and JD-fingerprint confirmations) and a real
+  Chromium test for the unsupported-scan UI message. Updated README, SETUP, services README, and
+  CHANGELOG. Full suite **285 tests / 0 failures / 1 skipped**; `validate_all.py` green (tests,
+  adapters, context, dry_run). No live network validation was run in this remediation phase.
+
 ### Phase 9 - discovery reliability and workflow recovery (2026-12-15)
 
 - Hardened `fresh_scan.py` HTTP/board adapters: bounded timeout (15s) and retry (one retry with

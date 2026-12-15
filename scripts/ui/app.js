@@ -2639,6 +2639,9 @@ function freshnessPill(freshness) {
     return el("span", { class: "pill pill-neutral", text: "Freshness unknown", attrs: { title: freshness.message || "Posting date unknown" } });
   }
   if (freshness.status === "fresh") {
+    if (typeof freshness.age_days === "number" && freshness.age_days < 0) {
+      return el("span", { class: "pill pill-neutral", text: "Freshness unknown", attrs: { title: freshness.message || "Posting date ambiguous" } });
+    }
     return el("span", { class: "pill pill-approved", text: freshness.age_days === 0 || freshness.age_days === null ? "Fresh" : `Fresh · ${freshness.age_days}d`, attrs: { title: freshness.message || "" } });
   }
   return null;
@@ -2680,6 +2683,7 @@ function renderLastDiscoverySummary(container, last, options = {}) {
     if (outcomes.empty) outcomeBits.push(`${outcomes.empty} successful but empty`);
     if (outcomes.partial) outcomeBits.push(`${outcomes.partial} partial`);
     if (outcomes.malformed) outcomeBits.push(`${outcomes.malformed} malformed`);
+    if (outcomes.unsupported) outcomeBits.push(`${outcomes.unsupported} unsupported`);
     if (scan.malformed_count) outcomeBits.push(`${scan.malformed_count} malformed record(s)`);
     if (scan.incomplete_count) outcomeBits.push(`${scan.incomplete_count} incomplete record(s)`);
     container.appendChild(el("p", { class: "small", text: `Company scan: ${scan.scanned_count ?? 0} scanned, ${scan.unscanned_count ?? 0} unscanned, ${scan.failed_count ?? 0} failed, ${scan.posting_count ?? 0} posting(s) fetched${outcomeBits.length ? " — " + outcomeBits.join(", ") : ""}.` }));
@@ -2693,6 +2697,7 @@ function renderLastDiscoverySummary(container, last, options = {}) {
             item.adapter ? `(${item.adapter})` : "",
             item.posting_count ? `${item.posting_count} posting(s)` : "",
             item.last_success_at ? `last success ${formatTimestamp(item.last_success_at)}` : "no successful check yet",
+            item.last_partial_at ? `last partial ${formatTimestamp(item.last_partial_at)}` : "",
             item.malformed_count ? `${item.malformed_count} malformed skipped` : "",
             item.incomplete_count ? `${item.incomplete_count} incomplete` : "",
             item.message ? item.message : "",
@@ -2738,6 +2743,7 @@ function renderDiscoveryResult(result) {
   const status = result.status || "partial";
   const kind = status === "success" ? "success" : status === "error" ? "error" : "warning";
   const label = status === "success" ? "Discovery complete"
+    : status === "unsupported" ? "No automated scanner adapters for the approved companies"
     : status === "partial" ? "Discovery completed with partial results"
     : status === "error" ? "Discovery could not scan the configured companies"
     : "Discovery finished with no postings";
@@ -3095,7 +3101,10 @@ function workspaceNextHints(detail) {
   else if (!resume.reviewed) hints.push("Review the generated documents below and explicitly approve or reject the tailored resume.");
   if (!detail.questions_reviewed) hints.push("Review application questions and mark them reviewed once resolved.");
   const confirmations = detail.legal_confirmations || {};
-  const pendingLegal = (match.constraint_evaluations || []).filter((item) => item.status === "needs_confirmation" && !confirmations[item.category]);
+  const pendingLegal = (match.constraint_evaluations || []).filter((item) => {
+    const record = confirmations[item.category];
+    return item.status === "needs_confirmation" && !(record && record.confirmed !== false);
+  });
   if (pendingLegal.length) hints.push("Confirm any legal/eligibility constraints for this application; eligibility is never inferred.");
   if (resume.reviewed && detail.questions_reviewed && !submission.approved) {
     hints.push("Check submission readiness, then explicitly approve submission for manual submission.");
@@ -3235,6 +3244,17 @@ function renderWorkspaceDetail(mount, detail, reload) {
   if (detail.resume && detail.resume.invalidated_reason) {
     jdCard.appendChild(inlineAlert(`Previous resume review was invalidated because ${detail.resume.invalidated_reason}. Regenerate the tailored documents and approve them again.`, "warning"));
   }
+  const postSubmissionChanges = Array.isArray(detail.post_submission_changes) ? detail.post_submission_changes : [];
+  if (postSubmissionChanges.length) {
+    const latestChange = postSubmissionChanges[postSubmissionChanges.length - 1];
+    jdCard.appendChild(inlineAlert(`Post-submission change detected on ${formatTimestamp(latestChange.detected_at)} (${(latestChange.changed_fields || []).join(", ") || "posting update"}). The submitted job/JD snapshot was preserved for history; review the incoming change separately.`, "warning"));
+    if (latestChange.incoming_jd_text) {
+      jdCard.appendChild(el("details", { class: "details-block jd-text" }, [
+        el("summary", { text: `Incoming post-submission job description (${String(latestChange.incoming_jd_text || "").length.toLocaleString()} characters, review only)` }),
+        el("pre", { text: latestChange.incoming_jd_text || "" }),
+      ]));
+    }
+  }
   if (detail.jd_available) {
     jdCard.appendChild(el("details", { class: "details-block jd-text" }, [
       el("summary", { text: `Original job description (${(detail.jd_text || "").length.toLocaleString()} characters)` }),
@@ -3321,7 +3341,8 @@ function renderWorkspaceDetail(mount, detail, reload) {
     matchCard.appendChild(el("h3", { text: "Legal, immigration, and eligibility constraints" }));
     matchCard.appendChild(el("p", { class: "small muted", text: "These statements are never inferred. A needs-confirmation item requires your explicit per-application confirmation; a hard block prevents submission." }));
     for (const item of constraints) {
-      const confirmed = legalConfirmations[item.category];
+      const confirmationRecord = legalConfirmations[item.category];
+      const confirmed = confirmationRecord && confirmationRecord.confirmed !== false ? confirmationRecord : null;
       const statusText = item.status === "hard_block" ? "Hard block" : item.status === "satisfied" ? "Satisfied by profile" : "Needs confirmation";
       const statusClass = item.status === "hard_block" ? "pill-invalid" : item.status === "satisfied" ? "pill-ready" : "pill-review";
       const row = el("div", { class: "constraint-row" }, [
