@@ -519,6 +519,17 @@ def _valid_key(key) -> bool:
 
 def _raise_service_error(result: dict, code: str, default: str, root=None) -> None:
     message = str(result.get("error") or default)
+    if result.get("locked") or result.get("code") == "submission_locked":
+        raise UIError(
+            409,
+            _redact_paths(message, root),
+            code="submission_locked",
+            extra={"details": {
+                "locked": True,
+                "workflow_key": result.get("workflow_key"),
+                "workflow_state": result.get("workflow_state"),
+            }},
+        )
     status = 404 if ("unknown opportunity" in message or "not found" in message.lower()) else 400
     raise UIError(status, _redact_paths(message, root), code=code)
 
@@ -894,6 +905,8 @@ def save_tailoring_config_action(payload, root, key: str) -> dict:
 def generate_tailoring(root, key: str, builder=None) -> dict:
     result = workflow_service.prepare_resume(root, key, render=True, builder=builder)
     if not result.get("ok"):
+        if result.get("locked"):
+            _raise_service_error(result, "tailoring_failed", "resume generation failed", root)
         message = str(result.get("error") or "resume generation failed")
         status = 404 if "unknown opportunity" in message else 400
         details = _sanitize({
@@ -1017,6 +1030,9 @@ def mark_questions_reviewed_action(payload, root, key: str) -> dict:
                       code="confirmation_required")
     result = workflow_service.mark_questions_reviewed(root, key, confirm=True)
     if not result.get("ok"):
+        if result.get("locked"):
+            _raise_service_error(result, "questions_unresolved",
+                                 "could not mark questions reviewed", root)
         message = _redact_paths(result.get("error", "could not mark questions reviewed"), root)
         blockers = list(result.get("blockers") or [])
         status = 404 if "unknown opportunity" in message else 400
@@ -1059,6 +1075,9 @@ def approve_submission_action(payload, root, key: str) -> dict:
     note = _optional_note(payload)
     result = workflow_service.approve_submission(root, key, approve=True, note=note)
     if not result.get("ok"):
+        if result.get("locked"):
+            _raise_service_error(result, "approval_failed",
+                                 "could not approve submission", root)
         message = _redact_paths(result.get("error", "could not approve submission"), root)
         blockers = list(result.get("blockers") or [])
         status = 404 if "unknown opportunity" in message else 400

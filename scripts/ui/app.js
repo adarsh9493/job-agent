@@ -103,6 +103,12 @@ const WORKFLOW_STAGE_ORDER = [
   "Follow-up / completed",
 ];
 
+function isSubmissionLocked(detail) {
+  const submission = (detail && detail.submission) || {};
+  const state = detail && detail.workflow_state;
+  return Boolean(submission.submitted || state === "Submitted by user" || state === "Follow-up / completed");
+}
+
 const ICONS = {
   dashboard: [
     ["rect", { x: 3, y: 3, width: 7, height: 7, rx: 1.6 }],
@@ -3092,6 +3098,10 @@ function workspaceNextHints(detail) {
   const match = detail.match || {};
   const resume = detail.resume || {};
   const submission = detail.submission || {};
+  if (isSubmissionLocked(detail)) {
+    hints.push("Application submitted by you. Submitted records are locked; only follow-up notes and tracker sync remain available.");
+    return hints;
+  }
   if (detail.jd_completeness === "missing") {
     hints.push("Attach or paste the complete job description so the role can be evaluated.");
   } else if (match.analysis_completeness !== "complete") {
@@ -3171,9 +3181,10 @@ function renderWorkspaceDetail(mount, detail, reload) {
   ]);
   headerTop.append(headerLeft, scoreBox);
   headerCard.appendChild(headerTop);
+  const locked = isSubmissionLocked(detail);
   const headerActions = el("div", { class: "row workspace-actions" });
   if (detail.selected) headerActions.appendChild(el("span", { class: "small muted saved-note" }, [icon("check", 14), el("span", { text: "Saved to this job workspace." })]));
-  else {
+  else if (!locked) {
     headerActions.appendChild(button("Save to job workspace", "button button-secondary button-small", async () => {
       try {
         await api("POST", `${base}/select`, {});
@@ -3290,14 +3301,18 @@ function renderWorkspaceDetail(mount, detail, reload) {
       attachButton.textContent = detail.jd_available ? "Replace job description & re-evaluate" : "Attach job description & re-evaluate";
     }
   });
-  const jdForm = el("details", { class: "details-block", attrs: detail.jd_available ? {} : { open: true } });
-  jdForm.appendChild(el("summary", { text: detail.jd_available ? "Replace or attach a complete job description" : "Attach or paste a complete job description" }));
-  jdForm.appendChild(el("div", { class: "field" }, [el("label", { text: "Paste job description" }), jdTextarea]));
-  jdForm.appendChild(el("div", { class: "field" }, [el("label", { text: "Or attach a file (PDF, DOCX, TXT, MD)" }), jdFile]));
-  jdForm.appendChild(el("div", { class: "row" }, [attachButton]));
-  jdForm.appendChild(el("p", { class: "small muted", text: "The original source URL and metadata are preserved. A failed attach leaves the existing opportunity and job description unchanged." }));
-  jdForm.appendChild(jdErrorMount);
-  jdCard.appendChild(jdForm);
+  if (locked) {
+    jdCard.appendChild(inlineAlert("This application is already submitted; the submitted job description and snapshot are locked. New posting/JD changes are flagged for review without overwriting the snapshot.", "warning"));
+  } else {
+    const jdForm = el("details", { class: "details-block", attrs: detail.jd_available ? {} : { open: true } });
+    jdForm.appendChild(el("summary", { text: detail.jd_available ? "Replace or attach a complete job description" : "Attach or paste a complete job description" }));
+    jdForm.appendChild(el("div", { class: "field" }, [el("label", { text: "Paste job description" }), jdTextarea]));
+    jdForm.appendChild(el("div", { class: "field" }, [el("label", { text: "Or attach a file (PDF, DOCX, TXT, MD)" }), jdFile]));
+    jdForm.appendChild(el("div", { class: "row" }, [attachButton]));
+    jdForm.appendChild(el("p", { class: "small muted", text: "The original source URL and metadata are preserved. A failed attach leaves the existing opportunity and job description unchanged." }));
+    jdForm.appendChild(jdErrorMount);
+    jdCard.appendChild(jdForm);
+  }
   mount.appendChild(jdCard);
 
   // Match evidence section
@@ -3337,12 +3352,14 @@ function renderWorkspaceDetail(mount, detail, reload) {
   }
   const constraints = match.constraint_evaluations || [];
   const legalConfirmations = detail.legal_confirmations || {};
+  const currentJdFingerprint = (detail.jd_meta && detail.jd_meta.fingerprint) || "";
   if (constraints.length) {
     matchCard.appendChild(el("h3", { text: "Legal, immigration, and eligibility constraints" }));
     matchCard.appendChild(el("p", { class: "small muted", text: "These statements are never inferred. A needs-confirmation item requires your explicit per-application confirmation; a hard block prevents submission." }));
     for (const item of constraints) {
       const confirmationRecord = legalConfirmations[item.category];
-      const confirmed = confirmationRecord && confirmationRecord.confirmed !== false ? confirmationRecord : null;
+      const confirmed = confirmationRecord && confirmationRecord.confirmed === true && currentJdFingerprint && confirmationRecord.jd_fingerprint === currentJdFingerprint ? confirmationRecord : null;
+      const staleConfirmation = Boolean(confirmationRecord && confirmationRecord.confirmed === true && !confirmed);
       const statusText = item.status === "hard_block" ? "Hard block" : item.status === "satisfied" ? "Satisfied by profile" : "Needs confirmation";
       const statusClass = item.status === "hard_block" ? "pill-invalid" : item.status === "satisfied" ? "pill-ready" : "pill-review";
       const row = el("div", { class: "constraint-row" }, [
@@ -3350,10 +3367,11 @@ function renderWorkspaceDetail(mount, detail, reload) {
           el("strong", { text: `${item.category || "constraint"} (${item.section || "required"})` }),
           el("p", { class: "small", text: item.requirement || "" }),
           el("p", { class: "small muted", text: item.reason || "" }),
+          staleConfirmation ? el("p", { class: "small muted", text: "Previous confirmation was invalidated because the job description changed." }) : null,
         ]),
         el("div", { class: "row" }, [
           el("span", { class: `pill ${statusClass}`, text: statusText }),
-          item.status === "needs_confirmation" && !confirmed ? button("Confirm for this application", "button button-secondary button-small", async () => {
+          item.status === "needs_confirmation" && !confirmed && !locked ? button("Confirm for this application", "button button-secondary button-small", async () => {
             const allowed = await confirmAction({
               title: "Confirm eligibility for this application",
               message: `Confirm this legal/eligibility statement for this application only?\n\n${item.requirement || item.category}\n\nJob Agent records your explicit confirmation; it never infers eligibility.`,
@@ -3389,6 +3407,7 @@ function buildTailoringSection(detail, base, reload) {
   const resume = detail.resume || {};
   const brief = tailoring.brief_data;
   const config = tailoring.config_data;
+  const locked = isSubmissionLocked(detail);
   const section = el("section", { class: "card" });
   const statusText = resume.reviewed ? "approved" : resume.prepared ? "needs_review" : resume.prepared === false ? "Missing" : "Missing";
   section.appendChild(el("div", { class: "row-between" }, [
@@ -3401,6 +3420,7 @@ function buildTailoringSection(detail, base, reload) {
     ]),
     statusBadge(statusText),
   ]));
+  if (locked) section.appendChild(inlineAlert("This application is already submitted; tailoring briefs, configuration, and resume approvals are read-only.", "warning"));
   if (resume.last_error) section.appendChild(inlineAlert(`Last generation error: ${resume.last_error}`, "error"));
   if (resume.rejected_at) {
     section.appendChild(el("p", { class: "small", text: `Generated version returned to editing on ${formatTimestamp(resume.rejected_at)}${resume.reject_note ? " — " + resume.reject_note : ""}.` }));
@@ -3410,6 +3430,10 @@ function buildTailoringSection(detail, base, reload) {
     section.appendChild(inlineAlert("Attach a complete job description before tailoring: a tailoring brief and match focus cannot be created without it.", "warning"));
   }
   if (!brief) {
+    if (locked) {
+      section.appendChild(el("p", { class: "small muted", text: "No tailoring brief is available for this submitted application." }));
+      return section;
+    }
     const briefButton = button("Generate tailoring brief", "button", async () => {
       clear(errorMount);
       briefButton.disabled = true;
@@ -3539,9 +3563,11 @@ function buildTailoringSection(detail, base, reload) {
       generateButton.textContent = "Generate tailored documents";
     }
   });
-  formCard.appendChild(el("div", { class: "row" }, [saveButton, generateButton]));
-  section.appendChild(formCard);
-  section.appendChild(errorMount);
+  if (!locked) {
+    formCard.appendChild(el("div", { class: "row" }, [saveButton, generateButton]));
+    section.appendChild(formCard);
+    section.appendChild(errorMount);
+  }
 
   // Generated documents and explicit approval
   const docsMount = el("div", { class: "sub-section" });
@@ -3564,45 +3590,48 @@ function buildTailoringSection(detail, base, reload) {
   }
   if (resume.prepared) {
     docsMount.appendChild(el("p", { class: "small", text: resume.reviewed ? `Approved for this application${resume.reviewed_at ? " on " + formatTimestamp(resume.reviewed_at) : ""}.` : "Waiting for your explicit review and approval. Approval is never automatic." }));
-    const approveButton = button(resume.reviewed ? "Approved" : "Approve tailored resume", "button button-small", async () => {
-      if (resume.reviewed) return;
-      const allowed = await confirmAction({
-        title: "Approve tailored resume",
-        message: `Approve the tailored resume for ${detail.job.title || "this role"} at ${detail.job.company || "this company"}?\n\nThis marks the generated documents reviewed for this application only. It does not submit an application and never changes your master resume.`,
-        confirmLabel: "Approve resume",
+    if (!locked) {
+      const approveButton = button(resume.reviewed ? "Approved" : "Approve tailored resume", "button button-small", async () => {
+        if (resume.reviewed) return;
+        const allowed = await confirmAction({
+          title: "Approve tailored resume",
+          message: `Approve the tailored resume for ${detail.job.title || "this role"} at ${detail.job.company || "this company"}?\n\nThis marks the generated documents reviewed for this application only. It does not submit an application and never changes your master resume.`,
+          confirmLabel: "Approve resume",
+        });
+        if (!allowed) return;
+        try {
+          await api("POST", `${base}/tailoring/approve`, { approve: true });
+          showToast("Tailored resume approved for this application.", "success");
+          reload();
+        } catch (error) {
+          errorMount.appendChild(inlineAlert(errorMessage(error), "error"));
+        }
+      }, { disabled: Boolean(resume.reviewed) });
+      const rejectButton = button(resume.reviewed ? "Return to editing" : "Reject generated version", "button button-secondary button-small", async () => {
+        const allowed = await confirmAction({
+          title: "Reject generated version",
+          message: "Reject this generated version and return to editing? Your brief and configuration are kept; generated files are not deleted automatically.",
+          confirmLabel: "Reject version",
+          tone: "danger",
+        });
+        if (!allowed) return;
+        try {
+          await api("POST", `${base}/tailoring/reject`, {});
+          showToast("Generated version rejected; returned to editing.", "success");
+          reload();
+        } catch (error) {
+          errorMount.appendChild(inlineAlert(errorMessage(error), "error"));
+        }
       });
-      if (!allowed) return;
-      try {
-        await api("POST", `${base}/tailoring/approve`, { approve: true });
-        showToast("Tailored resume approved for this application.", "success");
-        reload();
-      } catch (error) {
-        errorMount.appendChild(inlineAlert(errorMessage(error), "error"));
-      }
-    }, { disabled: Boolean(resume.reviewed) });
-    const rejectButton = button(resume.reviewed ? "Return to editing" : "Reject generated version", "button button-secondary button-small", async () => {
-      const allowed = await confirmAction({
-        title: "Reject generated version",
-        message: "Reject this generated version and return to editing? Your brief and configuration are kept; generated files are not deleted automatically.",
-        confirmLabel: "Reject version",
-        tone: "danger",
-      });
-      if (!allowed) return;
-      try {
-        await api("POST", `${base}/tailoring/reject`, {});
-        showToast("Generated version rejected; returned to editing.", "success");
-        reload();
-      } catch (error) {
-        errorMount.appendChild(inlineAlert(errorMessage(error), "error"));
-      }
-    });
-    docsMount.appendChild(el("div", { class: "row approval-actions" }, [approveButton, rejectButton]));
+      docsMount.appendChild(el("div", { class: "row approval-actions" }, [approveButton, rejectButton]));
+    }
   }
   section.appendChild(docsMount);
   return section;
 }
 
 function buildQuestionsSection(detail, base, reload) {
+  const locked = isSubmissionLocked(detail);
   const section = el("section", { class: "card" });
   section.appendChild(el("div", { class: "row-between" }, [
     el("div", { class: "card-heading" }, [
@@ -3614,13 +3643,15 @@ function buildQuestionsSection(detail, base, reload) {
     ]),
     statusBadge(detail.questions_reviewed ? "Ready" : "Needs review"),
   ]));
+  if (locked) section.appendChild(inlineAlert("This application is already submitted; question confirmations and Answer Bank actions are locked.", "warning"));
   const messageMount = el("div");
   section.appendChild(messageMount);
   const questions = Array.isArray(detail.questions) ? detail.questions : [];
   if (!questions.length) {
-    section.appendChild(el("p", { class: "small muted", text: "No application questions are tracked yet. Add a question and check the Answer Bank." }));
+    section.appendChild(el("p", { class: "small muted", text: locked ? "No application questions were tracked for this submitted application." : "No application questions are tracked yet. Add a question and check the Answer Bank." }));
   }
-  for (const record of questions) section.appendChild(renderQuestionRecord(record, detail, base, reload, messageMount));
+  for (const record of questions) section.appendChild(renderQuestionRecord(record, detail, base, reload, messageMount, locked));
+  if (locked) return section;
   const questionInput = el("input", { type: "text", attrs: { placeholder: "e.g., Are you authorized to work in this country?", "aria-label": "New application question" } });
   const checkButton = button("Check Answer Bank", "button button-secondary", async () => {
     clear(messageMount);
@@ -3670,10 +3701,13 @@ function buildQuestionsSection(detail, base, reload) {
   return section;
 }
 
-function renderQuestionRecord(record, detail, base, reload, messageMount) {
+function renderQuestionRecord(record, detail, base, reload, messageMount, locked) {
   const question = record.question || "";
   const restricted = Boolean(record.sensitive || record.status === "restricted");
-  const confirmed = Boolean(record.confirmed_for_job || record.status === "confirmed_for_job");
+  const currentJdFingerprint = (detail.jd_meta && detail.jd_meta.fingerprint) || "";
+  const matchesCurrentJd = Boolean(currentJdFingerprint && record.jd_fingerprint === currentJdFingerprint);
+  const confirmed = Boolean(record.confirmed_for_job || record.status === "confirmed_for_job") && matchesCurrentJd;
+  const staleConfirmation = Boolean((record.confirmed_for_job || record.status === "confirmed_for_job") && !confirmed);
   const answerText = record.proposed_answer || record.answer || "";
   const card = el("article", { class: `answer-card question-card question-status-${record.status || "needs_review"}` });
   card.appendChild(el("div", { class: "row-between question-card-head" }, [
@@ -3699,8 +3733,13 @@ function renderQuestionRecord(record, detail, base, reload, messageMount) {
   } else if (record.requires_user_confirmation && !confirmed) {
     card.appendChild(el("p", { class: "small", text: "Requires your explicit confirmation before use." }));
   }
+  if (staleConfirmation) {
+    card.appendChild(el("p", { class: "small warning-text", text: "Previous confirmation is no longer valid for the current job description." }));
+  }
   if (answerText && confirmed) card.appendChild(el("div", { class: "answer-value", text: answerText }));
-  if (!confirmed) {
+  if (!confirmed && locked) {
+    card.appendChild(el("p", { class: "small muted", text: "Question changes are locked after submission." }));
+  } else if (!confirmed) {
     const textarea = el("textarea", { value: answerText, attrs: { placeholder: "Type your answer for this application…", "aria-label": `Answer for: ${question}` } });
     card.appendChild(textarea);
     const actionMount = el("div");
@@ -3777,6 +3816,7 @@ function renderQuestionRecord(record, detail, base, reload, messageMount) {
 function buildSubmissionSection(detail, base, reload) {
   const section = el("section", { class: "card" });
   const submission = detail.submission || {};
+  const locked = isSubmissionLocked(detail);
   section.appendChild(el("div", { class: "card-heading" }, [
     el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("send", 18)),
     el("div", {}, [
@@ -3827,7 +3867,7 @@ function buildSubmissionSection(detail, base, reload) {
       card.appendChild(el("p", { class: "small", text: "No blockers remain. Human approval is still required." }));
     }
     card.appendChild(el("p", { class: "small muted", text: `Human approval: ${data.human_approved ? "given" : "required"} · Automatic submission: never.` }));
-    if (data.ready_for_submission && !data.human_approved) {
+    if (data.ready_for_submission && !data.human_approved && !locked) {
       card.appendChild(el("div", { class: "row" }, [
         button("Approve submission (I will submit manually)", "button", async () => {
           const allowed = await confirmAction({
@@ -3847,7 +3887,7 @@ function buildSubmissionSection(detail, base, reload) {
         }),
       ]));
     }
-    if (data.human_approved && !submission.submitted) {
+    if (data.human_approved && !submission.submitted && !locked) {
       const instructions = el("div", { class: "sub-section" }, [
         el("p", { class: "small", text: "Next: open the application page in your visible browser, complete and submit the application yourself (including any CAPTCHA or portal steps). Job Agent never clicks final submit." }),
       ]);

@@ -123,10 +123,12 @@ Delegates workbook creation/schema to the existing `scripts/runtime/tracker.py` 
 
 - `is_sensitive_question(question)` — legal/immigration/sensitive classifier.
 - `find_forbidden_keys(payload)` — forbidden SSN/ID/bank/card key paths (paths only, never values).
-- `redact_secrets(payload)` — recursive redaction of secret-looking keys/strings for safe logging.
-- `redact_text(value, root=None)` — redacts profile/absolute paths, embedded URL credentials, bearer
-  tokens, secret-looking assignment values, and sensitive query parameters while keeping actionable
-  diagnostic text.
+- `redact_secrets(payload)` — recursive redaction of secret-looking keys/strings for safe logging
+  (preserves the non-secret domain key `work_authorization`).
+- `redact_text(value, root=None)` — redacts profile/POSIX/Windows absolute paths (preserving trailing
+  diagnostic text such as `permission denied`), embedded URL credentials, bearer tokens,
+  secret-looking assignment values, and sensitive query parameters including `?key=` while keeping
+  actionable diagnostic text.
 - `redact_sensitive(payload, root=None)` — recursive redaction for diagnostic payloads/responses.
 
 ## Full-JD matching services (Phase 5)
@@ -270,27 +272,35 @@ Main functions:
   duplicate detection (tracker + job-folder metadata + existing opportunity identity). Identity
   prefers reliable source job IDs, requires sufficiently specific URLs (generic careers pages and
   query-only listing URLs do not merge jobs), preserves meaningful URL fragments, resolves tracking
-  variants, and never merges conflicting IDs or clearly different titles; tracker and folder
-  matching use the same policy. Retrieves JD via `jd_text`/`jd_path`/`jd_fetcher` unless an existing
-  entry has a reusable/manual JD; calls Phase 5 matching; ranks opportunities and returns
-  `{opportunities, omitted, filtered, warnings, quality, counts}` where each opportunity carries
-  current `freshness` labels. Rescans are idempotent across URL variants and update the same entry;
-  manual JDs are preserved; malformed/incomplete records are counted without inventing dates/URLs;
-  warnings/errors are redacted. Missing JD remains `Incomplete analysis`, not Tier C; source and
-  original URL are preserved. Submitted/follow-up opportunities are protected: rescans never
-  overwrite their stored job/JD/match snapshot or regress state, and changed post-submission JDs
-  are appended to `post_submission_changes` for review.
+  variants, rejects conflicting IDs/titles/locations, and does not fall back to weak company+title
+  matching when only one side has a reliable job ID (only a matching specific URL can confirm that
+  case); tracker and folder matching use the same policy. Retrieves JD via
+  `jd_text`/`jd_path`/`jd_fetcher` unless an existing entry has a reusable/manual JD; calls Phase 5
+  matching; ranks opportunities and returns `{opportunities, omitted, filtered, warnings, quality,
+  counts}` where each opportunity carries current `freshness` labels. Rescans are idempotent across
+  URL variants and update the same entry; manual JDs are preserved; malformed/incomplete records are
+  counted without inventing dates/URLs; warnings/errors and caller-supplied `scan_report` warnings
+  are redacted before return/persistence. Missing JD remains `Incomplete analysis`, not Tier C;
+  source and original URL are preserved. Submitted/follow-up opportunities are protected: rescans
+  never overwrite their stored job/JD/match snapshot or regress state, and changed post-submission
+  JDs are appended to `post_submission_changes` for review.
 - `attach_job_description(root, key, jd_text/jd_path, source="manual", filename="")` — validates
   plain filenames/service-level extension, attaches or refreshes a complete JD, preserves source
   metadata, stores `jd_meta` (including `fingerprint`), and re-evaluates/reranks without losing
-  other workflow state; failures leave state unchanged and errors are redacted. Changing the JD
+  other workflow state; failures leave state unchanged and errors are redacted. Changing the JD,
+  including the first attachment to a missing-JD opportunity or rescan supplying the first JD,
   invalidates resume, per-question, legal-confirmation, and submission approval gates (confirmation
   records are tied to the JD fingerprint). On submitted/follow-up opportunities the historical
   snapshot is preserved and the change is recorded separately with `snapshot_preserved: true`.
-- `load_workflow_state` validates the complete state structure (`order`, `opportunities`, nested
-  entry containers/types) and preserves unreadable or structurally invalid `runtime/workflow.json`
-  as a hash-named `workflow.corrupt-<hash>.json` backup using lock-protected unique temp files
-  before returning an empty state for recovery.
+- `load_workflow_state` validates the complete state structure strictly (`order`, `opportunities`,
+  nested dict/list/scalar types for resume, submission, questions, history, legal confirmations,
+  match/ranking/constraint structures, job, and JD metadata; `null` nested containers are invalid).
+  Unreadable or top-level invalid `runtime/workflow.json` is preserved as a hash-named
+  `workflow.corrupt-<hash>.json` backup using lock-protected unique temp files before returning an
+  empty recovery state. If one opportunity entry is malformed, the original file is preserved but
+  valid sibling entries, order, and history remain active; malformed keys return controlled
+  unknown-opportunity errors. `is_submission_protected(entry)` is the single canonical
+  submitted/follow-up check.
 - `review_opportunities(root, tiers=None, min_score=None, include_incomplete=True,
   show_omitted=True)` / `render_review_text` / `inspect_opportunity` — structured + terminal review
   with title/company, location/work mode, URL, tier/score, completeness, strong/transferable/
@@ -311,14 +321,21 @@ Main functions:
   `approve_question_answer`, `edit_question_answer`, `mark_questions_reviewed` — Answer Bank
   integration: approved-only relevant proposals with source, low-relevance/unapproved keyword
   matches require user confirmation, new answers start `needs_review`, restricted/legal questions
-  require explicit per-use confirmation and are never auto-answered.
-- `confirm_legal_constraint(...)` — explicit confirmation of a legal/eligibility constraint; never
-  inferred or auto-approved.
+  require explicit per-use confirmation and are never auto-answered. Per-job confirmations require
+  the current JD fingerprint and `requires_user_confirmation: false`; restricted confirmations stay
+  `confirmed_for_job` with `auto_reusable: false`; proposals/stale confirmations clear confirmation
+  flags and fingerprints; unresolved checks reject stale `confirmed_for_job` records.
+- `confirm_legal_constraint(...)` — explicit confirmation of a legal/eligibility constraint tied to
+  the current JD fingerprint; never inferred or auto-approved; stale fingerprints block submission.
 - `submission_review` / `approve_submission(approve=True)` / `record_submission(confirm=True)` —
   submission summary and blockers, explicit human approval required before any submission recording,
   no browser/automatic submission, idempotent tracker update via existing tracker schema; tracker
   unavailable preserves workflow state and can be synced later. `follow_up` records
-  `Follow-up / completed`.
+  `Follow-up / completed`. Every workflow mutation path (`select`, tailoring
+  brief/config/generate/approve/reject, question review/answer/edit/approve/confirm/reviewed, legal
+  confirm, submission approve) refuses submitted/follow-up records with `{ok: false, locked: true,
+  code: "submission_locked"}` without changing state or PDFs; only follow-up notes and tracker sync
+  are allowed.
 - `workflow_status` — compact state overview.
 
 Workflow stages: `Discovered`, `Analyzed`, `Ready for review`, `Resume prepared`,
@@ -326,14 +343,16 @@ Workflow stages: `Discovered`, `Analyzed`, `Ready for review`, `Resume prepared`
 `Follow-up / completed`. Existing `guard.py`, `presubmit.py`, `archive.py`, CAPTCHA handoff, and
 Answer Bank approval rules remain authoritative.
 
-## Company scanning service (Phase 8–9.1)
+## Company scanning service (Phase 8–9.2)
 
 `scanning_service.py` wraps the existing `scripts/scan/fresh_scan.py` board adapters for the UI.
 Board HTTP helpers use bounded timeouts (`HTTP_TIMEOUT`), capped retries (`HTTP_RETRIES`, capped by
 `HTTP_MAX_RETRIES` with one backoff for timeouts/5xx/connection failures), per-board request/time
 budgets, response-size limits, and optional diagnostics dictionaries; valid empty boards return
-`[]`, while unreachable/malformed/partial responses carry diagnostics/warnings. Scanning service
-also enforces an overall scan deadline. Diagnostics/errors are redacted through
+`[]`, while unreachable/malformed/partial responses carry diagnostics/warnings. Pagination caps
+(Rivian 600 records, m-cloud 1000 records, HawkSearch 40 pages) and later-reduced expected page
+counts report partial results with warnings. Scanning service also enforces an overall scan
+deadline. Diagnostics/errors and caller-supplied scan warnings are redacted through
 `privacy.redact_text`/`redact_sensitive` before persistence or return.
 
 - `company_scanner_info(root=None, companies=None)` — adapter availability plus persisted
@@ -405,7 +424,8 @@ rejects browser-supplied path fields, and strips paths/credentials from response
   confirmations, tailoring state, questions, submission, history, documents, and verified-evidence
   metadata. `POST .../jd` on a submitted/follow-up opportunity preserves the submitted snapshot and
   reports `snapshot_preserved`/`post_submission_change` instead of overwriting history; all JD
-  attach errors and diagnostics are redacted.
+  attach errors and diagnostics are redacted. Locked submitted/follow-up mutation attempts return
+  HTTP 409 with code `submission_locked` and leave persisted state and generated PDFs unchanged.
 - Phase 8–9 JD/tailoring: `POST /api/opportunities/<key>/jd` accepts `jd_text` (max 200,000 chars)
   or an uploaded `{filename, content}` PDF/DOCX/TXT/MD (plain-name, base64, size validation) and
   delegates to `workflow_service.attach_job_description` with manual/upload provenance; failures
@@ -422,6 +442,9 @@ rejects browser-supplied path fields, and strips paths/credentials from response
   `.../legal/confirm` (explicit `approve: true`), `GET .../submission`,
   `.../submission/approve` (explicit `approve: true`), `.../submission/record` (explicit
   `confirm: true`), `.../follow-up`. No endpoint submits an application or bypasses CAPTCHA/guards.
+  The workspace UI mirrors backend validity checks (JD fingerprints for legal/question
+  confirmations) and hides mutation controls for submitted/follow-up records while leaving
+  follow-up notes and tracker sync available.
 - Phase 8 tracking: `GET /api/applications` merges workflow records and tracker rows (matched by
   job ID/URL or company+title), returns tracker statuses/summary and workflow stages;
   `POST /api/tracker/update` validates statuses/notes via `tracker_service.update_application`;

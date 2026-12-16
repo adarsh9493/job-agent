@@ -251,9 +251,11 @@ root. Discovery contacts the approved companies' career boards through the exist
 adapters with bounded timeouts, capped retries, request/time budgets, response-size limits, and
 isolated per-company failures; roles without a scanner adapter are reported as
 unsupported/unsearched, successful empty boards are distinguished from failed/partial/malformed
-responses, diagnostics are redacted for local paths and query secrets, and each source's last
-successful check is kept separately from partial checks in `runtime/scan_status.json` (locked
-concurrent updates; corrupt files preserved as `.corrupt-<hash>.json` backups). The light-theme UI
+responses, pagination caps are reported as partial, diagnostics and caller-supplied scan warnings
+are redacted for POSIX/Windows local paths and sensitive query secrets while keeping useful suffixes
+such as `permission denied`, and each source's last successful check is kept separately from partial
+checks in `runtime/scan_status.json` (locked concurrent updates across threads/processes; corrupt
+files preserved as `.corrupt-<hash>.json` backups). The light-theme UI
 uses a responsive sidebar layout with local SVG icons and `Inter`/`Segoe UI` system typography
 (no external font or asset requests).
 
@@ -291,10 +293,13 @@ Preferences, and Profile Settings navigation, all backed by real services and st
    explicit unsupported message rather than “no postings”. Select an opportunity to open its
    workspace: paste or upload a job description if missing (re-evaluates and shows JD
    provenance/fingerprint), review match evidence and constraints, confirm legal/eligibility items
-   per application. Re-scans preserve a manually attached JD, and a changed JD revokes affected
-   resume/question/legal/submission gates because confirmations are tied to the JD fingerprint.
-   Submitted/follow-up opportunities are protected from overwrite; post-submission JD changes are
-   recorded separately for review.
+   per application. Re-scans preserve a manually attached JD, and a changed JD (including the first
+   attachment to a missing-JD role) revokes affected resume/question/legal/submission gates because
+   confirmations are tied to the JD fingerprint and restriction validity is enforced in both backend
+   and UI. Submitted/follow-up opportunities are locked: workflow mutation endpoints return HTTP 409
+   `submission_locked`, the workspace hides mutation controls and PDFs/snapshots stay byte-for-byte
+   unchanged, while follow-up notes and tracker sync remain available; post-submission JD changes
+   are recorded separately for review.
 3. **Resume tailoring (inside the opportunity workspace):** generate the verified-evidence brief,
    fill the reviewable configuration form (no JSON editing), generate PDFs, preview/download, and
    explicitly approve or reject the generated version. The master resume is never overwritten;
@@ -303,8 +308,9 @@ Preferences, and Profile Settings navigation, all backed by real services and st
    newly created PDFs.
 4. **Questions & Answer Bank:** check questions against the existing Answer Bank, record user
    answers (new answers start as needs review; legal/immigration/sponsorship answers are
-   restricted and require per-application confirmation), explicitly approve eligible answers, and
-   mark questions reviewed.
+   restricted and require per-application confirmation and can never become auto-reusable),
+   explicitly approve eligible answers, and mark questions reviewed. Stale confirmations or
+   confirmations for an older JD fingerprint are rejected until explicitly reconfirmed.
 5. **Submission & human approval:** check blockers, explicitly approve manual submission, submit
    yourself in your visible browser (CAPTCHA/portal steps included), then record the submission
    with an explicit confirmation dialog. The Excel tracker is updated idempotently.
@@ -317,9 +323,10 @@ unsupported companies, successful empty boards, malformed/incomplete records, an
 checks distinctly; the existing workflow has no automatic JD fetcher, so attach, paste, or replace
 the JD for evaluated roles (failed attaches preserve existing data). Invalid profiles route to a
 recovery screen with guidance and are never overwritten; a corrupt workflow state file is preserved
-as a `.corrupt-<hash>.json` backup before new state is written. The local API adapter and security
-behavior are documented in [scripts/services/README.md](scripts/services/README.md) and
-[README.md](README.md).
+as a `.corrupt-<hash>.json` backup before recovery, and a single malformed opportunity entry is
+isolated while valid sibling entries/order/history remain active with controlled errors for the
+malformed key. The local API adapter and security behavior are documented in
+[scripts/services/README.md](scripts/services/README.md) and [README.md](README.md).
 
 ## End-to-end workflow commands
 
@@ -347,10 +354,12 @@ python scripts\runtime\workflow.py record-submission <key> --confirm
 Workflow state is stored in `my_profile/runtime/workflow.json` (or the `JOB_AGENT_PROFILE_DIR`
 equivalent); job artifacts stay in the job folder and generated PDFs use the existing generated
 directories. Partial failures preserve completed work and return recovery steps; submitted and
-follow-up snapshots are protected from rescan/JD-attachment overwrite, with post-submission
-changes recorded separately for review. Unreadable or structurally malformed workflow state is
-backed up as `workflow.corrupt-<hash>.json` rather than silently lost, and scan status files use
-locked updates plus corrupt-file backups. The workflow never submits automatically:
+follow-up records are locked from workflow mutations and protected from rescan/JD-attachment
+overwrite, with post-submission changes recorded separately for review; follow-up notes and tracker
+sync remain allowed. Unreadable or structurally malformed workflow state is backed up as
+`workflow.corrupt-<hash>.json` rather than silently lost, valid sibling entries are preserved when
+one entry is malformed, and scan status files use locked updates plus corrupt-file backups. The
+workflow never submits automatically:
 `approve-submission --approve` is an explicit human gate, and the existing `guard.py`,
 `presubmit.py`, CAPTCHA handoff, and archive/tracker rules still apply. Use the same
 `JOB_AGENT_PROFILE_DIR` setting for isolated or test workflows.

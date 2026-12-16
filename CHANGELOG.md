@@ -5,6 +5,54 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 9.2 - follow-up audit remediation (2026-12-16)
+
+- **H2 centralized submitted/follow-up lock:** `workflow_service.is_submission_protected` is now the
+  single protection check used by every workflow mutation path. Selecting, tailoring
+  brief/config/generate/approve/reject, question review/answer/edit/approve/confirm/reviewed, legal
+  confirmation, and submission approval all refuse changes to submitted/follow-up records with a
+  structured `submission_locked` result while preserving persisted state and PDF bytes byte-for-byte.
+  Follow-up notes and tracker sync remain allowed. `ui_api_service` maps locked results to HTTP 409
+  `submission_locked`; the UI hides/locks submitted-record controls (including JD replacement,
+  tailoring form, question actions, legal confirm) while keeping read-only details/docs visible.
+- **H3 confirmation lifecycle hardening:** the first empty-to-non-empty JD attachment or rescan now
+  counts as a JD change and invalidates pre-JD resume/question/legal/submission gates.
+  `question_confirmation_valid` requires an explicit per-job confirmation matching the current JD
+  fingerprint with `requires_user_confirmation: false`; restricted confirmations must stay
+  `confirmed_for_job` with `auto_reusable: false`. `_upsert_question` no longer stamps the current
+  JD fingerprint on proposals or stale confirmations and clears stale confirmation flags/fingerprints;
+  sensitive re-review clears prior confirmation. `question_record_unresolved` blocks stale
+  `confirmed_for_job` records regardless of `requires_user_confirmation`, and approved reuse/legal
+  confirmations require the current JD fingerprint everywhere (backend and workspace UI). HTTP
+  response redaction no longer masks the non-secret `work_authorization` legal-confirmation key.
+- **M5 strict workflow-state validation and salvage:** nested workflow-state types are validated
+  strictly (rejecting `null`/malformed nested dicts/lists/scalars, question/history/change records,
+  match/ranking/constraint structures, JD metadata, and resume/submission shapes). When one entry is
+  malformed, the original file is still preserved as `workflow.corrupt-<hash>.json`, but valid sibling
+  entries, order, and history remain active instead of hiding the whole workflow; absent optional
+  entry fields are normalized safely. Malformed keys return controlled 404/`unknown opportunity`
+  errors instead of 500/TypeError/AttributeError.
+- **H1 identity matching:** location conflicts now prevent URL and weak matches; a reliable source
+  job ID present on only one side no longer degrades to weak company+title matching (only a matching
+  specific URL can confirm identity).
+- **M1 pagination caps as partial:** Rivian's 600-record cap, m-cloud's 1000-record cap, and
+  HawkSearch page-cap/later-reduced page counts now report partial results with warnings that
+  propagate into scan status; expected page count no longer shrinks on later pages.
+- **M3 redaction:** `redact_text` now redacts POSIX paths (including `/var/tmp/...`), key-based
+  Windows paths with spaces, and `?key=`/additional sensitive query parameters while preserving
+  trailing diagnostic text (for example `permission denied`). Caller-supplied `scan_report` warnings
+  are redacted before response/persistence, including nested diagnostic strings.
+- **M4 cross-process lock coverage:** added subprocess tests proving `storage.file_lock` serializes
+  lock holders across processes and that two processes scanning different companies preserve both
+  entries in `scan_status.json`.
+- **Regression coverage:** added `tests/test_phase9_2_remediation.py` (17 tests covering H1–H3,
+  M1, M3–M5) and an additional Chromium browser test for locked submitted workspaces and stale legal
+  confirmation UI. Full suite in an isolated temporary repository copy (excluding real `my_profile/`,
+  legacy `data/`, and `.git`): **303 tests / 0 failures / 13 skipped** (skips are git-checkout-only
+  privacy tests); `tests.test_privacy` in the real checkout: **13 tests / 0 failures / 1 optional
+  skip**; all 5 Chromium browser tests passed. `validate_all.py` green in the isolated copy
+  (`tests`, `adapters`, `context`, `dry_run`). No live network validation was run.
+
 ### Phase 9.1 - independent audit remediation (2026-12-15)
 
 - **H1 identity safety:** Reworked `job_normalization` with `is_specific_job_url`,

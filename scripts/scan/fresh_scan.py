@@ -544,6 +544,7 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
         out = []
         fetched = False
         known_total = None
+        capped = True
         for page in range(1, 61):
             d = http_json(f"https://careers.rivian.com/api/jobs?page={page}"
                           "&sortBy=relevance&descending=false&internal=false"
@@ -579,6 +580,7 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
                             f"page {page} returned no jobs before expected total {known_total}; "
                             f"kept {len(out)} posting(s)"
                         )
+                capped = False
                 break
             for j in jobs:
                 if not isinstance(j, dict):
@@ -592,13 +594,16 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
                             "job_id": str(job.get("req_id") or "")})
             expected_total = min(known_total, 600) if known_total is not None else 600
             if len(out) >= expected_total:
+                capped = False
                 break
-        if fetched and known_total is not None and len(out) < min(known_total, 600) \
+        if fetched and known_total is not None and len(out) < known_total \
                 and not diag["partial"]:
             diag["partial"] = True
             if len(diag["warnings"]) < 10:
+                at_cap = capped or len(out) >= 600
+                prefix = "stopped at page cap" if at_cap else "stopped before expected total"
                 diag["warnings"].append(
-                    f"stopped at page cap before expected total {known_total}; "
+                    f"{prefix} before expected total {known_total}; "
                     f"kept {len(out)} posting(s)"
                 )
         return out if fetched else None
@@ -660,6 +665,14 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
             if next_off <= off:
                 break
             off = next_off
+        if fetched and total_known and len(out) < total and not diag["partial"]:
+            diag["partial"] = True
+            if len(diag["warnings"]) < 10:
+                at_cap = len(out) >= 1000 or off >= 1000
+                prefix = "stopped at page cap" if at_cap else "stopped before expected total"
+                diag["warnings"].append(
+                    f"{prefix} before expected total {total}; kept {len(out)} posting(s)"
+                )
         return out if fetched else None
     if t == "gm_html":
         # search-careers.gm.com (Umbraco, cracked 2026-10-17): server-rendered listing
@@ -771,11 +784,26 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
                 nof_pages = int(pag.get("NofPages") or 0) or None
             except (TypeError, ValueError):
                 nof_pages = None
+            reduced_from = None
             if nof_pages is not None:
-                expected_pages = nof_pages
+                if expected_pages is not None and nof_pages < expected_pages:
+                    diag["partial"] = True
+                    reduced_from = expected_pages
+                    expected_pages = nof_pages
+                else:
+                    expected_pages = nof_pages if expected_pages is None \
+                        else max(expected_pages, nof_pages)
             results = d["Results"]
             if not results:
-                if expected_pages is not None and expected_pages > 1 \
+                if reduced_from is not None:
+                    diag["partial"] = True
+                    if len(diag["warnings"]) < 10:
+                        diag["warnings"].append(
+                            f"page {page} reduced expected page count (expected "
+                            f"{reduced_from} page(s), got {expected_pages}); "
+                            f"kept {len(out)} posting(s)"
+                        )
+                elif expected_pages is not None and expected_pages > 1 \
                         and page <= expected_pages:
                     diag["partial"] = True
                     if len(diag["warnings"]) < 10:
@@ -797,6 +825,14 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
                             "posted": str(_first(doc.get("created_moment")) or "")[:10],
                             "url": _first(doc.get("link")),
                             "job_id": str(_first(doc.get("id")) or "")})
+            if reduced_from is not None:
+                if len(diag["warnings"]) < 10:
+                    diag["warnings"].append(
+                        f"page {page} reduced expected page count (expected "
+                        f"{reduced_from} page(s), got {expected_pages}); "
+                        f"kept {len(out)} posting(s)"
+                    )
+                break
             if expected_pages is not None and page >= expected_pages:
                 break
         if fetched and expected_pages is not None and not diag["partial"]:

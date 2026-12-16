@@ -82,16 +82,216 @@ def _default_state() -> dict:
     }
 
 
-def _valid_workflow_state(data) -> bool:
+def _valid_string_list(value) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _valid_resume_data(resume) -> bool:
+    if not isinstance(resume, dict):
+        return False
+    for field in ("prepared", "reviewed"):
+        if field in resume and not isinstance(resume.get(field), bool):
+            return False
+    for field in ("prepared_at", "reviewed_at", "review_note", "rejected_at", "reject_note",
+                  "brief", "last_error", "invalidated_at", "invalidated_reason"):
+        if field in resume and not isinstance(resume.get(field), str):
+            return False
+    if "generated_files" in resume and not _valid_string_list(resume.get("generated_files")):
+        return False
+    if "previous_versions" in resume:
+        versions = resume.get("previous_versions")
+        if not isinstance(versions, list):
+            return False
+        for version in versions:
+            if not isinstance(version, dict):
+                return False
+            for field in ("version", "archived_at"):
+                if field in version and not isinstance(version.get(field), str):
+                    return False
+            if "files" in version and not _valid_string_list(version.get("files")):
+                return False
+    return True
+
+
+def _valid_submission_data(submission) -> bool:
+    if not isinstance(submission, dict):
+        return False
+    for field in ("approved", "submitted", "tracker_recorded"):
+        if field in submission and not isinstance(submission.get(field), bool):
+            return False
+    for field in ("approved_at", "approval_note", "submitted_at", "confirmation_file",
+                  "tracker_error", "note"):
+        if field in submission and not isinstance(submission.get(field), str):
+            return False
+    return True
+
+
+def _valid_legal_confirmations(legal) -> bool:
+    if not isinstance(legal, dict):
+        return False
+    for record in legal.values():
+        if not isinstance(record, dict):
+            return False
+        if "confirmed" in record and not isinstance(record.get("confirmed"), bool):
+            return False
+        for field in ("at", "note", "jd_fingerprint"):
+            if field in record and not isinstance(record.get(field), str):
+                return False
+    return True
+
+
+def _valid_question_record(record) -> bool:
+    if not isinstance(record, dict):
+        return False
+    for field in ("question", "status", "confirmed_at", "jd_fingerprint", "updated_at",
+                  "reason", "invalidated_at", "invalidated_reason", "created_at"):
+        if field in record and not isinstance(record.get(field), str):
+            return False
+    for field in ("confirmed_for_job", "requires_user_confirmation", "auto_reusable",
+                  "sensitive"):
+        if field in record and not isinstance(record.get(field), bool):
+            return False
+    for field in ("proposed_answer", "answer"):
+        if field in record and record.get(field) is not None \
+                and not isinstance(record.get(field), str):
+            return False
+    if "source" in record and record.get("source") is not None \
+            and not isinstance(record.get("source"), dict):
+        return False
+    return True
+
+
+def _valid_history_event(event) -> bool:
+    if not isinstance(event, dict):
+        return False
+    for field in ("stage", "at", "note"):
+        if field in event and not isinstance(event.get(field), str):
+            return False
+    return True
+
+
+def _valid_post_submission_change(change) -> bool:
+    if not isinstance(change, dict):
+        return False
+    for field in ("detected_at", "source", "status", "fingerprint",
+                  "incoming_jd_fingerprint", "incoming_jd_text"):
+        if field in change and not isinstance(change.get(field), str):
+            return False
+    if "changed_fields" in change and not _valid_string_list(change.get("changed_fields")):
+        return False
+    for field in ("incoming_job", "incoming_jd_meta"):
+        if field in change and not isinstance(change.get(field), dict):
+            return False
+    if "incoming_jd_chars" in change:
+        value = change.get("incoming_jd_chars")
+        if isinstance(value, bool) or not isinstance(value, int):
+            return False
+    return True
+
+
+def _valid_match_data(match) -> bool:
+    if not isinstance(match, dict):
+        return False
+    if "job" in match and not isinstance(match.get("job"), dict):
+        return False
+    for field in ("ranking", "score_breakdown", "candidate_sources"):
+        if field in match and not isinstance(match.get(field), dict):
+            return False
+    for field in ("workflow_key", "workflow_state", "tier", "tier_label", "status",
+                  "analysis_completeness", "confidence", "explanation"):
+        if field in match and match.get(field) is not None \
+                and not isinstance(match.get(field), str):
+            return False
+    for field in ("needs_confirmation", "hard_constraint"):
+        if field in match and not isinstance(match.get(field), bool):
+            return False
+    if "match_score" in match:
+        score = match.get("match_score")
+        if score is not None and (isinstance(score, bool)
+                                  or not isinstance(score, (int, float))):
+            return False
+    if "constraint_evaluations" in match:
+        evaluations = match.get("constraint_evaluations")
+        if not isinstance(evaluations, list) or any(
+                not isinstance(item, dict) for item in evaluations):
+            return False
+    for field in ("items_requiring_confirmation", *REVIEW_FIELDS):
+        if field in match and not isinstance(match.get(field), list):
+            return False
+    return True
+
+
+def _valid_job_data(job) -> bool:
+    if not isinstance(job, dict):
+        return False
+    for field in ("key", "title", "company", "location", "url", "job_id", "posted",
+                  "source", "work_mode", "jd_text", "description", "folder", "job_folder",
+                  "jd_path"):
+        if field in job and not isinstance(job.get(field), str):
+            return False
+    return True
+
+
+def _valid_jd_meta(meta) -> bool:
+    if not isinstance(meta, dict):
+        return False
+    for field in ("source", "updated_at", "fingerprint", "attached_at", "filename",
+                  "changed_at"):
+        if field in meta and not isinstance(meta.get(field), str):
+            return False
+    if "chars" in meta:
+        value = meta.get("chars")
+        if isinstance(value, bool) or not isinstance(value, int):
+            return False
+    return True
+
+
+def _valid_opportunity_entry(entry) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    validators = {
+        "resume": _valid_resume_data,
+        "submission": _valid_submission_data,
+        "legal_confirmations": _valid_legal_confirmations,
+        "match": _valid_match_data,
+        "job": _valid_job_data,
+        "jd_meta": _valid_jd_meta,
+    }
+    for field, validator in validators.items():
+        if field in entry and not validator(entry.get(field)):
+            return False
+    if "questions" in entry:
+        records = entry.get("questions")
+        if not isinstance(records, list) or any(
+                not _valid_question_record(record) for record in records):
+            return False
+    if "history" in entry:
+        history = entry.get("history")
+        if not isinstance(history, list) or any(
+                not _valid_history_event(event) for event in history):
+            return False
+    if "post_submission_changes" in entry:
+        changes = entry.get("post_submission_changes")
+        if not isinstance(changes, list) or any(
+                not _valid_post_submission_change(change) for change in changes):
+            return False
+    for field in ("state", "key", "folder", "follow_up_note", "created_at", "updated_at",
+                  "jd_text", "questions_reviewed_at"):
+        if field in entry and not isinstance(entry.get(field), str):
+            return False
+    for field in ("selected", "questions_reviewed", "post_submission_review_required"):
+        if field in entry and not isinstance(entry.get(field), bool):
+            return False
+    return True
+
+
+def _valid_top_level_workflow_state(data) -> bool:
     if not isinstance(data, dict):
         return False
-    opportunities = data.get("opportunities")
-    if not isinstance(opportunities, dict):
+    if not isinstance(data.get("opportunities"), dict):
         return False
-    if "order" in data:
-        order = data.get("order")
-        if not isinstance(order, list) or any(not isinstance(key, str) for key in order):
-            return False
+    if "order" in data and not _valid_string_list(data.get("order")):
+        return False
     for field in ("filtered", "omitted"):
         if field in data and not isinstance(data.get(field), list):
             return False
@@ -100,39 +300,46 @@ def _valid_workflow_state(data) -> bool:
     if "active_job" in data and data.get("active_job") is not None \
             and not isinstance(data.get("active_job"), str):
         return False
-    for key, entry in opportunities.items():
-        if not isinstance(key, str) or not isinstance(entry, dict):
-            return False
-        for field in ("resume", "submission", "legal_confirmations", "match", "job",
-                      "jd_meta"):
-            if field in entry and entry.get(field) is not None \
-                    and not isinstance(entry.get(field), dict):
-                return False
-        for field in ("questions", "history", "post_submission_changes"):
-            if field in entry and entry.get(field) is not None \
-                    and not isinstance(entry.get(field), list):
-                return False
-        if isinstance(entry.get("questions"), list) and any(
-                not isinstance(item, dict) for item in entry.get("questions", [])):
-            return False
-        if isinstance(entry.get("history"), list) and any(
-                not isinstance(item, dict) for item in entry.get("history", [])):
-            return False
-        if isinstance(entry.get("post_submission_changes"), list) and any(
-                not isinstance(item, dict) for item in entry.get("post_submission_changes", [])):
-            return False
-        resume = entry.get("resume")
-        if isinstance(resume, dict):
-            for field in ("generated_files", "previous_versions"):
-                if field in resume and resume.get(field) is not None \
-                        and not isinstance(resume.get(field), list):
-                    return False
-        legal = entry.get("legal_confirmations")
-        if isinstance(legal, dict) and any(
-                value is not None and not isinstance(value, dict)
-                for value in legal.values()):
+    return True
+
+
+def _valid_workflow_state(data) -> bool:
+    if not _valid_top_level_workflow_state(data):
+        return False
+    for key, entry in data.get("opportunities", {}).items():
+        if not isinstance(key, str) or not _valid_opportunity_entry(entry):
             return False
     return True
+
+
+def _normalize_opportunity_entry(entry: dict, key: str) -> None:
+    """Fill safe defaults for absent optional fields after strict type validation."""
+    entry.setdefault("key", key)
+    entry.setdefault("job", {})
+    entry.setdefault("jd_text", "")
+    entry.setdefault("jd_meta", {})
+    entry.setdefault("match", {})
+    entry.setdefault("state", STAGE_DISCOVERED)
+    resume = entry.setdefault("resume", {})
+    resume.setdefault("prepared", False)
+    resume.setdefault("reviewed", False)
+    resume.setdefault("generated_files", [])
+    resume.setdefault("last_error", "")
+    resume.setdefault("brief", "")
+    submission = entry.setdefault("submission", {})
+    submission.setdefault("approved", False)
+    submission.setdefault("approved_at", "")
+    submission.setdefault("approval_note", "")
+    submission.setdefault("submitted", False)
+    submission.setdefault("submitted_at", "")
+    submission.setdefault("confirmation_file", "")
+    submission.setdefault("tracker_recorded", False)
+    submission.setdefault("tracker_error", "")
+    entry.setdefault("questions", [])
+    entry.setdefault("questions_reviewed", False)
+    entry.setdefault("legal_confirmations", {})
+    entry.setdefault("history", [])
+    entry.setdefault("selected", False)
 
 
 def _preserve_corrupt_workflow(path: Path) -> str:
@@ -164,16 +371,32 @@ def _preserve_corrupt_workflow(path: Path) -> str:
 def load_workflow_state(root=None) -> dict:
     path = profile_paths.workflow_path(root)
     data = storage.read_json(path, default=None)
-    if not _valid_workflow_state(data):
+    if not _valid_top_level_workflow_state(data):
         if path.is_file():
             _preserve_corrupt_workflow(path)
         return _default_state()
+    opportunities = data.get("opportunities") or {}
+    valid_opportunities = {}
+    salvaged = False
+    for key, entry in opportunities.items():
+        if isinstance(key, str) and _valid_opportunity_entry(entry):
+            valid_opportunities[key] = entry
+        else:
+            salvaged = True
+    if salvaged:
+        # Preserve the original file intact for recovery, but keep valid sibling entries active
+        # instead of hiding the whole workflow because of one malformed record.
+        if path.is_file():
+            _preserve_corrupt_workflow(path)
+        data = dict(data)
+        data["opportunities"] = valid_opportunities
     state = _default_state()
     state.update(data)
     state["order"] = [key for key in data.get("order", []) if key in state["opportunities"]]
     for key in state["opportunities"]:
         if key not in state["order"]:
             state["order"].append(key)
+        _normalize_opportunity_entry(state["opportunities"][key], key)
     return state
 
 
@@ -402,11 +625,38 @@ def _entry_jd_fingerprint(entry: dict) -> str:
     return _jd_fingerprint(entry.get("jd_text"))
 
 
-def _is_protected_submission(entry: dict) -> bool:
+PROTECTED_SUBMISSION_STAGES = (STAGE_SUBMITTED, STAGE_FOLLOW_UP)
+
+
+def is_submission_protected(entry: dict) -> bool:
+    """Canonical submitted/follow-up protection check shared by every mutation path."""
+    if not isinstance(entry, dict):
+        return False
     submission = entry.get("submission") if isinstance(entry.get("submission"), dict) else {}
-    return entry.get("state") in (STAGE_SUBMITTED, STAGE_FOLLOW_UP) or bool(
-        submission.get("submitted")
-    )
+    return (entry.get("state") in PROTECTED_SUBMISSION_STAGES
+            or submission.get("submitted") is True)
+
+
+def _is_protected_submission(entry: dict) -> bool:
+    return is_submission_protected(entry)
+
+
+def _locked_mutation_result(key, entry, action: str) -> dict:
+    return {
+        "ok": False,
+        "error": (f"cannot {action}: application is already submitted or completed; "
+                  "submitted records are locked from workflow changes"),
+        "code": "submission_locked",
+        "locked": True,
+        "workflow_key": key,
+        "workflow_state": entry.get("state") if isinstance(entry, dict) else None,
+    }
+
+
+def _protected_mutation_blocked(entry: dict, key, action: str):
+    if is_submission_protected(entry):
+        return _locked_mutation_result(key, entry, action)
+    return None
 
 
 def _jd_meta_record(existing: dict | None, text: str, incoming: dict | None = None) -> dict:
@@ -557,8 +807,19 @@ def _confirmation_matches_current_jd(entry: dict, record: dict) -> bool:
 
 
 def question_confirmation_valid(entry: dict, record: dict) -> bool:
-    return bool(record and record.get("confirmed_for_job")
-                and _confirmation_matches_current_jd(entry, record))
+    """True only for an explicit per-job confirmation valid for the current JD version."""
+    if not isinstance(record, dict):
+        return False
+    if record.get("confirmed_for_job") is not True:
+        return False
+    if record.get("requires_user_confirmation") is not False:
+        return False
+    if not _confirmation_matches_current_jd(entry, record):
+        return False
+    if record.get("sensitive") or record.get("status") == "restricted":
+        return (record.get("status") == "confirmed_for_job"
+                and record.get("auto_reusable") is False)
+    return True
 
 
 def question_record_unresolved(entry: dict, record: dict) -> bool:
@@ -566,10 +827,12 @@ def question_record_unresolved(entry: dict, record: dict) -> bool:
         return False
     if question_confirmation_valid(entry, record):
         return False
-    if record.get("status") == "approved" and not record.get("requires_user_confirmation"):
+    if (record.get("status") == "approved"
+            and record.get("requires_user_confirmation") is False
+            and record.get("auto_reusable") is True
+            and not record.get("sensitive")
+            and record.get("confirmed_for_job") is not True):
         return not _confirmation_matches_current_jd(entry, record)
-    if not record.get("requires_user_confirmation"):
-        return False
     return True
 
 
@@ -600,6 +863,7 @@ def _invalidate_after_jd_change(entry: dict, note: str) -> bool:
             record.get("confirmed_for_job")
             or record.get("status") in ("confirmed_for_job", "approved")
             or record.get("requires_user_confirmation") is False
+            or record.get("jd_fingerprint")
         )
         if not relevant:
             continue
@@ -634,7 +898,7 @@ def _upsert_entry(state: dict, job: dict, jd_text: str, match_result: dict,
     key = opportunity_key(job)
     today = today or date.today()
     existing = state["opportunities"].get(key)
-    if existing and _is_protected_submission(existing):
+    if existing and is_submission_protected(existing):
         _record_post_submission_change(
             existing, source="discovery", incoming_job=job, incoming_jd=jd_text,
             incoming_jd_meta=jd_meta,
@@ -658,9 +922,9 @@ def _upsert_entry(state: dict, job: dict, jd_text: str, match_result: dict,
         entry = existing
         old_jd = str(entry.get("jd_text") or "")
         new_jd = str(jd_text or "")
-        if not new_jd and old_jd:
+        if not new_jd.strip() and old_jd:
             new_jd = old_jd
-        jd_changed = bool(old_jd.strip() and new_jd.strip() and old_jd != new_jd)
+        jd_changed = bool(new_jd.strip()) and new_jd != old_jd
         if jd_changed:
             _invalidate_after_jd_change(entry, "job description updated during discovery")
         old_meta = entry.get("jd_meta") if isinstance(entry.get("jd_meta"), dict) else {}
@@ -734,6 +998,8 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
         return {"ok": False, "error": "postings must be a list", "opportunities": [],
                 "filtered": [], "omitted": []}
     today = _parse_date(today) or date.today()
+    if isinstance(scan_report, dict):
+        scan_report = privacy.redact_sensitive(scan_report, root=root)
     read = profile_service.read_profile(root)
     if profile is None:
         profile = read["profile"] if read["valid"] else None
@@ -752,10 +1018,13 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
     if not approved:
         warnings.append("no approved companies configured; all postings are filtered out")
     if candidate_evidence.get("warnings"):
-        warnings.extend(candidate_evidence["warnings"])
+        for warning in candidate_evidence["warnings"]:
+            text = privacy.redact_text(str(warning).strip(), root=root)
+            if text and text not in warnings:
+                warnings.append(text)
     if isinstance(scan_report, dict):
         for warning in scan_report.get("warnings") or []:
-            text = str(warning).strip()
+            text = privacy.redact_text(str(warning).strip(), root=root)
             if text and text not in warnings:
                 warnings.append(text)
 
@@ -855,14 +1124,14 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
             filtered.append({"job": job, "reason": "duplicate (same scan)"})
             continue
         seen_jobs.append(job)
-        if existing_entry is not None and _is_protected_submission(existing_entry):
+        if existing_entry is not None and is_submission_protected(existing_entry):
             if existing_key:
                 job["key"] = existing_key
             entry = _upsert_entry(
                 state, job, jd_text, {}, root=root, today=today,
                 jd_meta={"source": "scanner"} if jd_text and not reuse_existing_jd else None,
             )
-            protected_keys.add(entry["key"])
+            protected_keys.add(existing_key or entry.get("key") or opportunity_key(job))
             results.append(copy.deepcopy(entry["match"]))
             continue
         ignore_folder = ""
@@ -974,7 +1243,7 @@ def attach_job_description(root=None, key=None, *, jd_text=None, jd_path=None,
                     + privacy.redact_text(str(error), root=root)}
     if not text.strip():
         return {"ok": False, "error": "job description text is required"}
-    if _is_protected_submission(entry):
+    if is_submission_protected(entry):
         changed = str(entry.get("jd_text") or "") != text
         record = None
         if changed:
@@ -1007,9 +1276,9 @@ def attach_job_description(root=None, key=None, *, jd_text=None, jd_path=None,
     if candidate_evidence is None:
         candidate_evidence = evidence_service.load_candidate_evidence(root)
     old_text = str(entry.get("jd_text") or "")
-    changed = bool(old_text.strip()) and old_text != text
+    changed = old_text != text
     old_meta = entry.get("jd_meta") if isinstance(entry.get("jd_meta"), dict) else {}
-    job = dict(entry["job"])
+    job = dict(entry.get("job") if isinstance(entry.get("job"), dict) else {})
     job["jd_text"] = text
     if jd_path:
         job["jd_path"] = str(jd_path)
@@ -1237,22 +1506,40 @@ def inspect_opportunity(root=None, key=None) -> dict:
         "workflow_key": key,
         "workflow_state": entry.get("state"),
         "selected": bool(entry.get("selected")),
-        "job": copy.deepcopy(entry.get("job", {})),
-        "match": copy.deepcopy(entry.get("match", {})),
+        "job": copy.deepcopy(entry.get("job") if isinstance(entry.get("job"), dict) else {}),
+        "match": copy.deepcopy(
+            entry.get("match") if isinstance(entry.get("match"), dict) else {}
+        ),
         "jd_text": str(entry.get("jd_text") or ""),
-        "jd_meta": copy.deepcopy(entry.get("jd_meta") or {}),
-        "resume": copy.deepcopy(entry.get("resume", {})),
-        "questions": copy.deepcopy(entry.get("questions", [])),
+        "jd_meta": copy.deepcopy(
+            entry.get("jd_meta") if isinstance(entry.get("jd_meta"), dict) else {}
+        ),
+        "resume": copy.deepcopy(
+            entry.get("resume") if isinstance(entry.get("resume"), dict) else {}
+        ),
+        "questions": copy.deepcopy(
+            entry.get("questions") if isinstance(entry.get("questions"), list) else []
+        ),
         "questions_reviewed": bool(entry.get("questions_reviewed")),
-        "legal_confirmations": copy.deepcopy(entry.get("legal_confirmations", {})),
-        "submission": copy.deepcopy(entry.get("submission", {})),
-        "post_submission_changes": copy.deepcopy(entry.get("post_submission_changes") or []),
+        "legal_confirmations": copy.deepcopy(
+            entry.get("legal_confirmations")
+            if isinstance(entry.get("legal_confirmations"), dict) else {}
+        ),
+        "submission": copy.deepcopy(
+            entry.get("submission") if isinstance(entry.get("submission"), dict) else {}
+        ),
+        "post_submission_changes": copy.deepcopy(
+            entry.get("post_submission_changes")
+            if isinstance(entry.get("post_submission_changes"), list) else []
+        ),
         "post_submission_review_required": bool(
             entry.get("post_submission_review_required")
         ),
         "follow_up_note": str(entry.get("follow_up_note") or ""),
         "folder": entry.get("folder", ""),
-        "history": copy.deepcopy(entry.get("history", [])),
+        "history": copy.deepcopy(
+            entry.get("history") if isinstance(entry.get("history"), list) else []
+        ),
         "created_at": entry.get("created_at", ""),
         "updated_at": entry.get("updated_at", ""),
     }
@@ -1266,7 +1553,7 @@ def _resolve_folder(entry: dict, root=None, today=None) -> Path:
         if path.is_absolute() or path.exists():
             return path
         return profile_paths.current_dir(root) / path
-    job = entry["job"]
+    job = entry.get("job") if isinstance(entry.get("job"), dict) else {}
     if job.get("folder"):
         path = Path(job["folder"])
         if path.is_absolute() or path.exists():
@@ -1293,10 +1580,15 @@ def select_opportunity(root=None, key=None, today=None) -> dict:
     entry = state["opportunities"].get(key)
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "select this opportunity")
+    if blocked:
+        return blocked
     folder = _resolve_folder(entry, root, today)
     written = _write_job_artifacts(entry, folder, root)
     for other_key, other in state["opportunities"].items():
-        other["selected"] = other_key == key
+        if other_key == key or is_submission_protected(other):
+            continue
+        other["selected"] = False
     state["active_job"] = key
     entry["folder"] = str(folder)
     entry["selected"] = True
@@ -1544,6 +1836,9 @@ def prepare_resume(root=None, key=None, *, builder=None, render=True,
     entry = state["opportunities"].get(key)
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "prepare a resume")
+    if blocked:
+        return blocked
     if not entry.get("selected") and not entry.get("folder"):
         selected = select_opportunity(root, key, today=today)
         if not selected.get("ok"):
@@ -1707,6 +2002,9 @@ def approve_resume(root=None, key=None, approve=False, note="") -> dict:
     entry = state["opportunities"].get(key)
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "approve the resume")
+    if blocked:
+        return blocked
     if not entry.get("resume", {}).get("prepared"):
         return {"ok": False, "error": "no generated resume to review yet; run prepare-resume first"}
     entry["resume"]["reviewed"] = True
@@ -1786,6 +2084,9 @@ def ensure_tailoring_brief(root=None, key=None, today=None) -> dict:
     entry = state["opportunities"].get(key)
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "create a tailoring brief")
+    if blocked:
+        return blocked
     if entry.get("match", {}).get("analysis_completeness") == "missing":
         return {"ok": False, "error": "full job description unavailable; attach JD before tailoring",
                 "workflow_key": key, "workflow_state": entry.get("state")}
@@ -1822,6 +2123,9 @@ def save_tailoring_config(root=None, key=None, config=None, today=None) -> dict:
     entry = state["opportunities"].get(key)
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "save tailoring configuration")
+    if blocked:
+        return blocked
     cleaned, error = _clean_tailoring_config(config)
     if cleaned is None:
         return {"ok": False, "error": error}
@@ -1859,9 +2163,11 @@ def reject_resume(root=None, key=None, note="") -> dict:
     entry = state["opportunities"].get(key)
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "reject the resume")
+    if blocked:
+        return blocked
     submission = entry.get("submission") or {}
-    if submission.get("approved") or submission.get("submitted") or entry.get("state") in (
-            STAGE_SUBMITTED, STAGE_FOLLOW_UP):
+    if submission.get("approved"):
         return {"ok": False,
                 "error": "cannot reject a resume after submission approval or submission"}
     resume = entry.setdefault("resume", {})
@@ -2049,25 +2355,44 @@ def tailoring_workspace(root=None, key=None, today=None) -> dict:
 
 
 def _question_record(entry: dict, question: str) -> dict | None:
-    for record in entry.get("questions", []):
-        if record.get("question") == question:
+    records = entry.get("questions")
+    if not isinstance(records, list):
+        return None
+    for record in records:
+        if isinstance(record, dict) and record.get("question") == question:
             return record
     return None
 
 
 def _upsert_question(entry: dict, question: str, update: dict) -> dict:
+    if not isinstance(entry.get("questions"), list):
+        entry["questions"] = []
     record = _question_record(entry, question)
     if record is None:
         record = {"question": question, "created_at": _now()}
-        entry.setdefault("questions", []).append(record)
-    if question_confirmation_valid(entry, record) and update.get("status") not in (
-            "confirmed_for_job", "approved"):
-        # Do not silently downgrade an already explicitly confirmed per-job question.
-        for key, value in update.items():
-            record.setdefault(key, value)
+        entry["questions"].append(record)
+    update = dict(update)
+    confirming_for_job = update.get("confirmed_for_job") is True
+    approved_reuse = (
+        update.get("status") == "approved"
+        and update.get("requires_user_confirmation") is False
+        and update.get("auto_reusable") is True
+        and update.get("sensitive") is not True
+    )
+    if not confirming_for_job and not approved_reuse:
+        update["requires_user_confirmation"] = True
+        update["auto_reusable"] = False
+    record.update(update)
+    if confirming_for_job:
+        record["confirmed_for_job"] = True
+        record["jd_fingerprint"] = _entry_jd_fingerprint(entry)
     else:
-        record.update(update)
-    record["jd_fingerprint"] = _entry_jd_fingerprint(entry)
+        record["confirmed_for_job"] = False
+        record["confirmed_at"] = ""
+        if approved_reuse:
+            record["jd_fingerprint"] = _entry_jd_fingerprint(entry)
+        else:
+            record["jd_fingerprint"] = ""
     record["updated_at"] = _now()
     entry["questions_reviewed"] = False
     return record
@@ -2082,6 +2407,9 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
     entry = state["opportunities"].get(key)
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "review application questions")
+    if blocked:
+        return blocked
     existing = _question_record(entry, question)
     if existing and question_confirmation_valid(entry, existing):
         return {"ok": True, "job_key": key, "question": question,
@@ -2118,6 +2446,8 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
             "requires_user_confirmation": True,
             "auto_reusable": False,
             "sensitive": True,
+            "confirmed_for_job": False,
+            "confirmed_at": "",
             "reason": "legal/immigration/sensitive question requires explicit per-use confirmation",
         }
         message = ("restricted/legal question: ask the user and confirm explicitly for this job; "
@@ -2184,6 +2514,9 @@ def save_question_answer(root=None, key=None, question="", answer="", approve=Fa
     entry = state["opportunities"].get(key)
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "save an application answer")
+    if blocked:
+        return blocked
     sensitive = privacy.is_sensitive_question(question)
     bank_result = banks.confirm_new_answer(
         question, answer, approve=bool(approve) and not sensitive, root=root
@@ -2253,6 +2586,9 @@ def confirm_question_for_job(root=None, key=None, question="", approve=False,
     entry = state["opportunities"].get(key)
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "confirm an application answer")
+    if blocked:
+        return blocked
     answer_text = str(answer).strip() if isinstance(answer, str) and answer.strip() else None
     if answer_text is None:
         matches = banks.find_similar(question, limit=5, root=root)
@@ -2314,6 +2650,9 @@ def approve_question_answer(root=None, key=None, question="", approve=True) -> d
     entry = state["opportunities"].get(key)
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "change an answer approval")
+    if blocked:
+        return blocked
     result = (banks.approve_answer(question, root=root) if approve
               else banks.revoke_approval(question, root=root))
     if not result.get("ok"):
@@ -2340,6 +2679,9 @@ def edit_question_answer(root=None, key=None, question="", answer="") -> dict:
     entry = state["opportunities"].get(key)
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "edit an application answer")
+    if blocked:
+        return blocked
     result = banks.update_answer(question, answer, root=root)
     if not result.get("ok"):
         return result
@@ -2365,6 +2707,9 @@ def mark_questions_reviewed(root=None, key=None, confirm=False) -> dict:
     entry = state["opportunities"].get(key)
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "mark application questions reviewed")
+    if blocked:
+        return blocked
     blockers = []
     for record in entry.get("questions", []):
         if question_record_unresolved(entry, record):
@@ -2398,6 +2743,9 @@ def confirm_legal_constraint(root=None, key=None, category="", approve=False, no
     entry = state["opportunities"].get(key)
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "confirm a legal constraint")
+    if blocked:
+        return blocked
     entry.setdefault("legal_confirmations", {})[category] = {
         "confirmed": True, "at": _now(), "note": str(note or ""),
         "jd_fingerprint": _entry_jd_fingerprint(entry),
@@ -2509,6 +2857,13 @@ def submission_review(root=None, key=None) -> dict:
 def approve_submission(root=None, key=None, approve=False, note="") -> dict:
     if not approve:
         return {"ok": False, "error": "explicit human approval required before submission"}
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "approve submission")
+    if blocked:
+        return blocked
     review = submission_review(root, key)
     if not review.get("ok"):
         return review
@@ -2590,7 +2945,7 @@ def record_submission(root=None, key=None, confirm=False, confirmation_file=None
         return {"ok": False,
                 "error": "human approval is required before submission can be recorded",
                 "requires_human_approval": True, "workflow_state": entry.get("state")}
-    if entry.get("state") in (STAGE_SUBMITTED, STAGE_FOLLOW_UP):
+    if is_submission_protected(entry):
         tracker_result = _sync_tracker_for_submission(entry, root, note)
         state["opportunities"][key] = entry
         save_workflow_state(state, root)
@@ -2646,20 +3001,26 @@ def workflow_status(root=None) -> dict:
     state = load_workflow_state(root)
     items = []
     for key in state["order"]:
-        entry = state["opportunities"].get(key, {})
+        entry = state["opportunities"].get(key)
+        if not isinstance(entry, dict):
+            continue
+        job = entry.get("job") if isinstance(entry.get("job"), dict) else {}
+        match = entry.get("match") if isinstance(entry.get("match"), dict) else {}
+        resume = entry.get("resume") if isinstance(entry.get("resume"), dict) else {}
+        submission = entry.get("submission") if isinstance(entry.get("submission"), dict) else {}
         items.append({
             "workflow_key": key,
-            "title": entry.get("job", {}).get("title", ""),
-            "company": entry.get("job", {}).get("company", ""),
-            "url": entry.get("job", {}).get("url", ""),
-            "tier": entry.get("match", {}).get("tier"),
+            "title": job.get("title", ""),
+            "company": job.get("company", ""),
+            "url": job.get("url", ""),
+            "tier": match.get("tier"),
             "state": entry.get("state"),
             "selected": bool(entry.get("selected")),
-            "resume_prepared": bool(entry.get("resume", {}).get("prepared")),
-            "resume_reviewed": bool(entry.get("resume", {}).get("reviewed")),
+            "resume_prepared": bool(resume.get("prepared")),
+            "resume_reviewed": bool(resume.get("reviewed")),
             "questions_reviewed": bool(entry.get("questions_reviewed")),
-            "human_approved": bool(entry.get("submission", {}).get("approved")),
-            "submitted": bool(entry.get("submission", {}).get("submitted")),
+            "human_approved": bool(submission.get("approved")),
+            "submitted": bool(submission.get("submitted")),
         })
     return {"ok": True, "profile_root": str(profile_paths.profile_root(root)),
             "active_job": state.get("active_job"), "opportunities": items}

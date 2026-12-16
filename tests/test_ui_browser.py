@@ -398,6 +398,144 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["status"], "Interview")
 
+    def test_submitted_workspace_locks_mutations_and_stale_legal_ui(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, key = _seeded_profile(temp_dir)
+            selected = wf.select_opportunity(root, key)
+            self.assertTrue(selected["ok"], selected)
+            folder = Path(selected["folder"])
+            (folder / "tailoring.json").write_text(json.dumps({
+                "summary": "ADAS validation engineer with Python, CANoe and HIL testing.",
+                "skills": [["Tools", "Python, CANoe"]],
+                "project_order": [],
+                "cover_paras": ["Fixture cover letter based on verified experience."],
+                "cover_company": "Fixture Motors",
+                "cover_addr": "Detroit, MI",
+            }), encoding="utf-8")
+
+            def builder(folder_arg, root_arg):
+                folder_arg = Path(folder_arg)
+                resume = folder_arg / "Fixture_User_Resume.pdf"
+                cover = folder_arg / "Fixture_User_CoverLetter.pdf"
+                resume.write_bytes(b"%PDF-browser-resume")
+                cover.write_bytes(b"%PDF-browser-cover")
+                return {"ok": True, "generated_files": [str(resume), str(cover)]}
+
+            self.assertTrue(wf.prepare_resume(root, key, builder=builder)["ok"])
+            self.assertTrue(wf.approve_resume(root, key, approve=True)["ok"])
+            self.assertTrue(wf.mark_questions_reviewed(root, key, confirm=True)["ok"])
+            self.assertTrue(wf.approve_submission(root, key, approve=True)["ok"])
+            self.assertTrue(wf.record_submission(root, key, confirm=True)["ok"])
+            before_pdfs = {path.name: path.read_bytes() for path in folder.glob("*.pdf")}
+
+            state = wf.load_workflow_state(root)
+            other_key = next(order_key for order_key in state["order"]
+                             if order_key != key)
+            attached = wf.attach_job_description(root, other_key, jd_text=STRONG_JD)
+            self.assertTrue(attached["ok"], attached)
+            state = wf.load_workflow_state(root)
+            other = state["opportunities"][other_key]
+            other["match"].setdefault("constraint_evaluations", []).append({
+                "category": "work_authorization",
+                "section": "required",
+                "requirement": "Authorized to work in the US without sponsorship",
+                "status": "needs_confirmation",
+                "reason": "profile does not declare work authorization",
+            })
+            other["legal_confirmations"] = {
+                "work_authorization": {
+                    "confirmed": True,
+                    "at": "2020-01-01T00:00:00+00:00",
+                    "note": "old confirmation",
+                    "jd_fingerprint": "stale-fingerprint",
+                }
+            }
+            wf.save_workflow_state(state, root)
+
+            server = ui_server.create_server(root=root, port=0)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    try:
+                        browser = playwright.chromium.launch(headless=True)
+                    except Exception:
+                        self.skipTest("Chromium is not available for browser smoke test")
+                    page = browser.new_page()
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.on("console", lambda message: errors.append(message.text)
+                            if message.type == "error" else None)
+                    page.set_default_timeout(20000)
+                    page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
+                    page.wait_for_selector("text=Discovered opportunities")
+                    page.get_by_role("button", name="Find Jobs", exact=True).click()
+                    page.wait_for_selector("text=ADAS Test Engineer")
+                    page.locator(".opportunity-card", has_text="ADAS Test Engineer") \
+                        .first.get_by_role("button", name="Open opportunity").click()
+                    page.wait_for_selector("text=Match analysis")
+                    self.assertIn(
+                        "Previous confirmation was invalidated because the job description changed.",
+                        page.content(),
+                    )
+                    confirm_button = page.get_by_role(
+                        "button", name="Confirm for this application"
+                    )
+                    self.assertEqual(confirm_button.count(), 1)
+                    confirm_button.click()
+                    _accept_modal(page)
+                    page.wait_for_function(
+                        "() => !document.body.innerText.includes("
+                        "'Previous confirmation was invalidated')",
+                        timeout=15000,
+                    )
+                    state = wf.load_workflow_state(root)
+                    legal = state["opportunities"][other_key]["legal_confirmations"][
+                        "work_authorization"
+                    ]
+                    self.assertEqual(
+                        legal["jd_fingerprint"],
+                        state["opportunities"][other_key]["jd_meta"]["fingerprint"],
+                    )
+                    self.assertNotEqual(legal["jd_fingerprint"], "stale-fingerprint")
+
+                    page.get_by_role("button", name="Back to opportunities").click()
+                    page.wait_for_selector("text=Run job discovery")
+                    page.locator(".opportunity-card", has_text="ADAS Validation Engineer") \
+                        .first.get_by_role("button", name="Open opportunity").click()
+                    page.wait_for_selector("text=Opportunity workspace")
+                    page.wait_for_selector("text=Match analysis")
+                    content = page.content()
+                    self.assertIn("This application is already submitted", content)
+                    self.assertIn("Submitted by user", content)
+                    for hidden in (
+                        "Generate tailored documents",
+                        "Approve tailored resume",
+                        "Return to editing",
+                        "Check Answer Bank",
+                        "Mark application questions reviewed",
+                        "Approve submission (I will submit manually)",
+                        "Save to job workspace",
+                    ):
+                        self.assertEqual(
+                            page.get_by_role("button", name=hidden).count(), 0, hidden
+                        )
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+            self.assertEqual(
+                {path.name: path.read_bytes() for path in folder.glob("*.pdf")},
+                before_pdfs,
+            )
+
     def test_unsupported_scan_message_is_not_reported_as_no_postings(self):
         try:
             from playwright.sync_api import sync_playwright

@@ -243,9 +243,10 @@ def identity_match_kind(job_a: dict, job_b: dict) -> str:
     """Return how two records safely identify the same job, or '' when they must not merge.
 
     Reliable source job IDs take priority. Conflicting reliable IDs never merge. URL matches require
-    a sufficiently specific URL (not a shared generic careers/listing URL) and compatible titles.
-    Weak company+title+location fallback is only used when neither record carries conflicting
-    reliable identity data and titles are not clearly different.
+    a sufficiently specific URL (not a shared generic careers/listing URL) and compatible titles and
+    locations. A reliable ID present on only one record cannot degrade to weak company+title
+    matching. Weak company+title+location fallback is only used when neither record carries a
+    reliable ID and titles/locations are compatible.
     """
     if not isinstance(job_a, dict) or not isinstance(job_b, dict):
         return ""
@@ -261,19 +262,23 @@ def identity_match_kind(job_a: dict, job_b: dict) -> str:
     title_b = normalized_title(job_b.get("title"))
     if title_a and title_b and title_a != title_b:
         return ""
+    loc_a = normalized_location(job_a.get("location"))
+    loc_b = normalized_location(job_b.get("location"))
+    if loc_a and loc_b and loc_a != loc_b:
+        return ""
     url_a = canonical_url(job_a.get("url"))
     url_b = canonical_url(job_b.get("url"))
     specific_a = is_specific_job_url(job_a.get("url"))
     specific_b = is_specific_job_url(job_b.get("url"))
     if specific_a and specific_b:
         return "url" if url_a and url_a == url_b else ""
+    # A reliable source job ID on only one side must not degrade into weak company+title
+    # matching; only a matching specific URL (handled above) can confirm identity.
+    if id_a or id_b:
+        return ""
     if not company_a or not company_b or company_a != company_b:
         return ""
     if not title_a or not title_b or title_a != title_b:
-        return ""
-    loc_a = normalized_location(job_a.get("location"))
-    loc_b = normalized_location(job_b.get("location"))
-    if loc_a and loc_b and loc_a != loc_b:
         return ""
     return "company_title"
 

@@ -224,10 +224,12 @@ services and human approval gates as the terminal workflow.
   and explicit per-application legal confirmations, tailoring status, application workflow
   status/history, questions, and documents. Paste or upload a complete JD to re-evaluate or retry;
   a failed retrieval leaves the opportunity and existing JD unchanged, re-scans preserve a manually
-  attached JD, and changing the JD invalidates stale resume/question/legal/submission approvals
-  (confirmations are tied to the JD fingerprint). Submitted/follow-up opportunities are protected:
-  rescans and attachments never overwrite their historical job/JD/match snapshot, and any changed
-  JD is recorded separately as a post-submission review flag.
+  attached JD, and changing the JD (including the first empty-to-complete JD attachment) invalidates
+  stale resume/question/legal/submission approvals (confirmations are tied to the JD fingerprint).
+  Submitted/follow-up opportunities are locked: rescans and attachments never overwrite their
+  historical job/JD/match snapshot or tuned documents (service mutations return HTTP 409
+  `submission_locked`, the workspace hides mutation controls, and only follow-up notes/tracker sync
+  remain allowed), and any changed JD is recorded separately as a post-submission review flag.
 - **Resume tailoring:** generate a tailoring brief from verified profile evidence, review
   recommended emphasis and "do not add" unsupported gaps, edit the reviewable tailoring
   configuration form (summary, skill groups, project order, cover-letter paragraphs/company/
@@ -253,10 +255,12 @@ services and human approval gates as the terminal workflow.
 - **Security/privacy:** static files are allowlisted with path-traversal rejection; the API
   rejects browser-supplied filesystem paths/roots, validates all inputs server-side, checks
   same-origin requests for mutations, sends CSP/nosniff/frame-deny/no-store headers, redacts
-  secrets, strips local paths from API responses, serves generated PDFs only from approved profile
-  directories after an allowlist check, never exposes vault/credentials, and preserves the
-  Git-ignored profile root and `JOB_AGENT_PROFILE_DIR` isolation. Profile/resume content stays
-  local except for discovery requests to company career boards.
+  secrets, strips POSIX/Windows local paths, URL credentials, bearer tokens, and sensitive query
+  parameters (`token`, `key`, `api_key`, etc.) from API responses/diagnostics while preserving
+  actionable error suffixes, serves generated PDFs only from approved profile directories after an
+  allowlist check, never exposes vault/credentials, and preserves the Git-ignored profile root and
+  `JOB_AGENT_PROFILE_DIR` isolation. Profile/resume content stays local except for discovery
+  requests to company career boards.
 - **Limitations:** discovery requires network access to approved company boards; requests use
   bounded retries and failures are isolated per company, and companies without a scanner adapter
   are reported as unsearched. The existing workflow has no automatic JD fetcher, so JDs are
@@ -276,11 +280,12 @@ job artifacts in the existing job folder and generated files in the existing gen
 Stages are `Discovered` → `Analyzed` → `Ready for review` → `Resume prepared` →
 `Application questions reviewed` → `Ready for submission` → `Submitted by user` →
 `Follow-up / completed`. Failures keep completed work and return recovery guidance; resuming never
-duplicates tracker entries. Submitted/follow-up records are protected from rescan/attachment
-overwrite, with changed post-submission JDs recorded separately for review. A corrupt
-`workflow.json` is preserved beside the runtime file as `workflow.corrupt-<hash>.json` before a
-fresh state is written; confirmation records are bound to the current JD fingerprint so changing
-the JD revokes prior resume/question/legal/submission approval gates.
+duplicates tracker entries. Submitted/follow-up records are locked from workflow mutations and
+protected from rescan/attachment overwrite, with changed post-submission JDs recorded separately
+for review. A corrupt `workflow.json` is preserved beside the runtime file as
+`workflow.corrupt-<hash>.json` before recovery; malformed entries are isolated while valid sibling
+records and history stay active. Confirmation records are bound to the current JD fingerprint so
+changing the JD revokes prior resume/question/legal/submission approval gates.
 
 ```powershell
 python scripts/runtime/workflow.py discover --postings postings.json --include-adjacent
@@ -301,8 +306,9 @@ python scripts/runtime/workflow.py follow-up <key> --note "Recruiter screen book
 ```
 
 - **Discovery to ranking:** approved-company/exclusion/freshness/title/duplicate filters (safe
-  contextual identity: reliable job IDs, specific URLs, conflict/title checks; malformed/incomplete
-  record accounting; stale/unknown-date freshness labels at review time) → complete JD retrieval
+  contextual identity: reliable job IDs, specific URLs, conflict/title/location checks, no weak
+  fallback when only one side has a reliable ID; malformed/incomplete record accounting;
+  stale/unknown-date freshness labels at review time) → complete JD retrieval
   (`jd_text`/`jd_path`/fetcher or `attach-jd`) → full-JD analysis → candidate evidence → Tier
   A/B/C/Incomplete evaluation → ranking with explanations. Listing metadata alone is incomplete,
   not a completed JD evaluation; original URL/source metadata are preserved, manual JDs survive
@@ -320,7 +326,8 @@ python scripts/runtime/workflow.py follow-up <key> --note "Recruiter screen book
   relevant approved answers with source, and requires user confirmation for unapproved/low-relevance
   keyword overlaps or restricted/legal questions. New answers start `needs_review`; explicit
   approve/edit/revoke is supported; restricted legal questions require per-use confirmation and are
-  never auto-answered.
+  never auto-answered or auto-reused; stale confirmations tied to an older JD fingerprint stay
+  blocked until reconfirmed.
 - **Human approval and tracking:** `submission-review` lists blockers and application details;
   `approve-submission --approve` records explicit human approval; `record-submission --confirm`
   records the user's submission and idempotently writes the existing 12-column tracker row. The

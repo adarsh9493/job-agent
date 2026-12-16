@@ -72,13 +72,27 @@ _SECRET_KEY_RE = re.compile(
     r"password|passwd|secret|token|credential|api[\s_-]?key|apikey|authorization|cookie|session",
     re.IGNORECASE,
 )
+_NON_SECRET_DOMAIN_KEYS = {"work_authorization"}
 REDACTED = "[REDACTED]"
-_ABSOLUTE_PATH_RE = re.compile(
-    r"(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\r\n\"']*|(?<![\w:])/(?:Users|home)/[^\s\"']*"
+
+
+def _is_secret_key(key) -> bool:
+    text = str(key)
+    normalized = re.sub(r"[\s_-]+", "_", text.strip().lower())
+    if normalized in _NON_SECRET_DOMAIN_KEYS:
+        return False
+    return bool(_SECRET_KEY_RE.search(text))
+_WINDOWS_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9])[A-Za-z]:[\\/](?:[^\r\n\"'<>|:*?\\/]+[\\/])*[^\r\n\"'<>|:*?\\/\s]+"
+)
+_POSIX_PATH_RE = re.compile(
+    r"(?<![\w:/])/(?:Users|home|var|tmp|etc|opt|mnt|private|root|srv|usr|Volumes|"
+    r"workspace|data)(?:/[^\r\n\"'<>\s|]+)+"
 )
 _SENSITIVE_QUERY_RE = re.compile(
-    r"(?i)([?&](?:access_token|refresh_token|api[_-]?key|apikey|authorization|sessionid|"
-    r"session|password|passwd|secret|token|sig|signature|auth)=)[^&#\s\"']+"
+    r"(?i)([?&](?:access_token|refresh_token|id_token|access[_-]?key|secret[_-]?key|"
+    r"api[_-]?key|apikey|key|authorization|auth[_-]?token|sessionid|session|password|"
+    r"passwd|pwd|secret|client[_-]?secret|token|sig|signature|auth)=)[^&#\s\"']+"
 )
 _CREDENTIAL_URL_RE = re.compile(r"(?i)(https?://)[^/\s:@\"']+:[^/\s@\"']+@")
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
@@ -105,7 +119,8 @@ def redact_text(value, *, root=None) -> str:
         lambda match: f"{match.group(1)}{match.group(2)}{REDACTED}",
         text,
     )
-    return _ABSOLUTE_PATH_RE.sub("[local path]", text)
+    text = _WINDOWS_PATH_RE.sub("[local path]", text)
+    return _POSIX_PATH_RE.sub("[local path]", text)
 
 
 def redact_sensitive(payload, *, root=None):
@@ -113,7 +128,7 @@ def redact_sensitive(payload, *, root=None):
     if isinstance(payload, dict):
         redacted = {}
         for key, value in payload.items():
-            if _SECRET_KEY_RE.search(str(key)):
+            if _is_secret_key(key):
                 redacted[key] = REDACTED
             else:
                 redacted[key] = redact_sensitive(value, root=root)
@@ -163,7 +178,7 @@ def redact_secrets(payload):
     if isinstance(payload, dict):
         redacted = {}
         for key, value in payload.items():
-            if _SECRET_KEY_RE.search(str(key)):
+            if _is_secret_key(key):
                 redacted[key] = REDACTED
             else:
                 redacted[key] = redact_secrets(value)
