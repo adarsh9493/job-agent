@@ -213,6 +213,10 @@ def _fake_posix_user_path(*parts: str) -> str:
     return "/" + "Users" + "/" + "/".join(parts)
 
 
+def _fake_posix_path(root: str, *parts: str) -> str:
+    return "/" + root + "/" + "/".join(parts)
+
+
 class H2LockedRecordTests(unittest.TestCase):
     def _make_record(self, temp_dir: str, state: str):
         root, key, folder = ready_submitted(temp_dir, tracker=False)
@@ -1324,6 +1328,235 @@ class M3Phase93RedactionTests(unittest.TestCase):
                 self.assertNotIn("auth123", text)
                 self.assertIn("permission denied", text)
                 self.assertIn("&job=7", text)
+
+
+class M3Phase94RedactionBoundaryTests(unittest.TestCase):
+    def test_path_boundaries_remove_entire_paths_and_preserve_context(self):
+        user_docs = _fake_posix_user_path("alice", "My Documents")
+        board = _fake_posix_user_path("alice", "My Documents", "board.txt")
+        var_dir = _fake_posix_path("var", "tmp", "secret") + "/"
+        var_other = _fake_posix_path("var", "tmp", "other.txt")
+        windows_dir = _fake_windows_path("Program Files", "My App")
+        windows_one = _fake_windows_path("Program Files", "A", "one.txt")
+        windows_two = _fake_windows_path("Users", "bob", "two.txt")
+
+        exact_cases = [
+            (f"{user_docs}/ permission denied", "[local path] permission denied",
+             ("alice", "My Documents", "Documents", "folder")),
+            (f"{user_docs} permission denied", "[local path] permission denied",
+             ("alice", "My Documents", "Documents")),
+            (f"{user_docs}/", "[local path]", ("alice", "My Documents", "Documents")),
+            (f"{var_dir} permission denied", "[local path] permission denied",
+             ("var", "tmp", "secret")),
+            (f"{board} permission denied", "[local path] permission denied",
+             ("alice", "My Documents", "board.txt")),
+            (f"{board} failed and {var_other}", "[local path] failed and [local path]",
+             ("alice", "My Documents", "board.txt", "other.txt")),
+            (
+                f"{_fake_posix_user_path('alice', 'My Documents', 'a.txt')} copied to "
+                f"{_fake_posix_user_path('alice', 'My Documents', 'b.txt')}",
+                "[local path] copied to [local path]",
+                ("alice", "My Documents", "a.txt", "b.txt"),
+            ),
+            (
+                f"{_fake_posix_user_path('alice', 'board.txt')}; next {var_other} failed",
+                "[local path]; next [local path] failed",
+                ("alice", "board.txt", "other.txt"),
+            ),
+            (
+                f"{board}?token=hidden123&job=7",
+                "[local path]?token=[REDACTED]&job=7",
+                ("alice", "board.txt", "hidden123"),
+            ),
+            (f"{windows_one} failed and {windows_two}",
+             "[local path] failed and [local path]",
+             ("Program Files", "one.txt", "bob", "two.txt")),
+            (f"{windows_dir}\\ permission denied",
+             "[local path] permission denied", ("Program Files", "My App", "App\\")),
+            (f"{windows_dir} permission denied",
+             "[local path] permission denied", ("Program Files", "My App", "App")),
+            (
+                f"{windows_dir}\\out.txt?token=hidden123&job=7",
+                "[local path]?token=[REDACTED]&job=7",
+                ("Program Files", "My App", "out.txt", "hidden123"),
+            ),
+            (f"{_fake_posix_user_path('alice', 'my documents', 'board.txt')} permission denied",
+             "[local path] permission denied",
+             ("alice", "my documents", "board.txt")),
+        ]
+        for raw, expected, fragments in exact_cases:
+            with self.subTest(raw=raw):
+                output = privacy.redact_text(raw)
+                self.assertEqual(output, expected)
+                for fragment in fragments:
+                    self.assertNotIn(fragment, output)
+                self.assertEqual(privacy.redact_text(output), output)
+
+        punctuation_cases = [
+            (f"failed at {board}, retry", "failed at [local path], retry", ", retry"),
+            (f"({board}); next", "([local path]); next", "); next"),
+            (f"{board} (permission denied)", "[local path] (permission denied)",
+             "(permission denied)"),
+            (f"{windows_one}; retry", "[local path]; retry", "; retry"),
+        ]
+        for raw, expected, suffix in punctuation_cases:
+            with self.subTest(raw=raw):
+                output = privacy.redact_text(raw)
+                self.assertEqual(output, expected)
+                self.assertIn(suffix, output)
+                for fragment in ("alice", "My Documents", "board.txt", "Program Files",
+                                 "one.txt"):
+                    self.assertNotIn(fragment, output)
+
+        ordinary = "My Documents failed and copied to My App, permission denied"
+        self.assertEqual(privacy.redact_text(ordinary), ordinary)
+        url = f"https://example.com{_fake_posix_user_path('alice', 'file.html')}"
+        self.assertEqual(privacy.redact_text(f"{url}?token=abc&job=7"),
+                         f"{url}?token=[REDACTED]&job=7")
+
+    def test_credential_boundaries_remove_values_and_preserve_context(self):
+        exact_cases = [
+            (r'password = "two \"quoted\" words" trailing',
+             "password = [REDACTED] trailing", ("quoted", "words")),
+            ('password = "two words trailing', "password = [REDACTED]",
+             ("two", "words", "trailing")),
+            ("password = 'two words trailing", "password = [REDACTED]",
+             ("two", "words", "trailing")),
+            ('password = "two words"', "password = [REDACTED]",
+             ("two", "words")),
+            ("password = 'three four five'", "password = [REDACTED]",
+             ("three", "four", "five")),
+            ("password=abc123 more", "password=[REDACTED] more", ("abc123",)),
+            ("token=abc123 password=\"two words\" trailing",
+             "token=[REDACTED] password=[REDACTED] trailing",
+             ("abc123", "two", "words")),
+            ("password=\"two words\", token=abc123; secret=xyz789.",
+             "password=[REDACTED], token=[REDACTED]; secret=[REDACTED].",
+             ("two", "words", "abc123", "xyz789")),
+            ("(password=abc123) token=abc123, secret=abc123; api_key=abc123.",
+             "(password=[REDACTED]) token=[REDACTED], secret=[REDACTED]; "
+             "api_key=[REDACTED].",
+             ("abc123",)),
+        ]
+        for raw, expected, fragments in exact_cases:
+            with self.subTest(raw=raw):
+                output = privacy.redact_text(raw)
+                self.assertEqual(output, expected)
+                for fragment in fragments:
+                    self.assertNotIn(fragment, output)
+                self.assertEqual(privacy.redact_text(output), output)
+                self.assertEqual(privacy.redact_secrets({"text": raw})["text"],
+                                 privacy.redact_text(raw))
+
+        for name in ("token", "secret", "api_key", "key"):
+            with self.subTest(name=name):
+                escaped = f'{name} = "two \\"quoted\\" words" trailing'
+                self.assertEqual(privacy.redact_text(escaped),
+                                 f"{name} = [REDACTED] trailing")
+                quoted = f"{name} = 'three four five' trailing"
+                self.assertEqual(privacy.redact_text(quoted),
+                                 f"{name} = [REDACTED] trailing")
+                unquoted = f"{name}=abc123 more"
+                self.assertEqual(privacy.redact_text(unquoted),
+                                 f"{name}=[REDACTED] more")
+                unterminated = f'{name} = "two words trailing'
+                self.assertEqual(privacy.redact_text(unterminated),
+                                 f"{name} = [REDACTED]")
+                self.assertNotIn("words", privacy.redact_text(unterminated))
+
+        auth_cases = [
+            ("Authorization: Token abc123 more",
+             "Authorization: [REDACTED] more", ("abc123", "Token")),
+            ("Authorization: Bearer abc.def trailing",
+             "Authorization: [REDACTED] trailing", ("abc.def", "Bearer")),
+            ("Authorization: Basic dXNlcjpwYXNz more",
+             "Authorization: [REDACTED] more", ("dXNlcjpwYXNz", "Basic")),
+            ('Authorization = "two words" trailing',
+             "Authorization = [REDACTED] trailing", ("two", "words")),
+            ('Authorization: Token "two words" trailing',
+             "Authorization: [REDACTED] trailing", ("two", "words")),
+            ("Authorization: Custom abc123 more",
+             "Authorization: [REDACTED] more", ("abc123", "Custom")),
+        ]
+        for raw, expected, fragments in auth_cases:
+            with self.subTest(raw=raw):
+                output = privacy.redact_text(raw)
+                self.assertEqual(output, expected)
+                for fragment in fragments:
+                    self.assertNotIn(fragment, output)
+                self.assertEqual(privacy.redact_text(output), output)
+
+        legitimate = [
+            'work_authorization = "authorized to work"',
+            "work_authorization: US citizen",
+            "My Documents failed and copied to My App, permission denied",
+        ]
+        for raw in legitimate:
+            self.assertEqual(privacy.redact_text(raw), raw)
+        payload = {
+            "work_authorization": {"status": "US citizen"},
+            "nested": {"api_token": "FIXTURE_SECRET"},
+        }
+        redacted = privacy.redact_secrets(payload)
+        self.assertEqual(redacted["work_authorization"], payload["work_authorization"])
+        self.assertEqual(redacted["nested"]["api_token"], privacy.REDACTED)
+
+    def test_boundary_cases_through_api_and_persisted_diagnostics(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            companies = (
+                "# Target Companies\n\n"
+                "| # | Company | Sector | Careers URL | ATS |\n"
+                "|---|---|---|---|---|\n"
+                "| 1 | Lucid Motors | Automotive | https://example.com | Greenhouse |\n"
+            )
+            root = make_root(temp_dir, companies=companies, tracker=False)
+            board = _fake_posix_user_path("alice", "My Documents", "board.txt")
+            other = _fake_posix_path("var", "tmp", "other.txt")
+
+            def failing_fetcher(spec, diagnostics=None):
+                raise RuntimeError(
+                    f"failed at {board}?token=SECRETTOKEN123&job=7 permission denied; "
+                    r'password = "two \"quoted\" words" trailing'
+                )
+
+            status, response = call(
+                root, "POST", "/api/discovery/run", {}, scan_fetcher=failing_fetcher
+            )
+            self.assertEqual(status, 200, response)
+            api_text = json.dumps(response, ensure_ascii=False)
+            scan_file = profile_paths.runtime_dir(root) / "scan_status.json"
+            persisted = scan_file.read_text(encoding="utf-8")
+            for text in (api_text, persisted):
+                for fragment in ("alice", "My Documents", "board.txt",
+                                 "SECRETTOKEN123", "quoted", "words"):
+                    self.assertNotIn(fragment, text)
+                self.assertIn("permission denied", text)
+                self.assertIn("&job=7", text)
+                self.assertIn("trailing", text)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir, tracker=False)
+            board = _fake_posix_user_path("alice", "My Documents", "board.txt")
+            other = _fake_posix_path("var", "tmp", "other.txt")
+            warnings = [
+                f"{board} failed and {other}",
+                'secret = "unterminated secret value',
+            ]
+            result = wf.discover_jobs(
+                root, [posting(jd_text="")], today=TODAY,
+                scan_report={"status": "partial", "warnings": warnings,
+                             "companies": [{"company": "Fixture Motors",
+                                            "warnings": list(warnings)}]},
+            )
+            self.assertTrue(result["ok"], result)
+            combined = json.dumps(result, ensure_ascii=False)
+            persisted = profile_paths.workflow_path(root).read_text(encoding="utf-8")
+            for text in (combined, persisted):
+                for fragment in ("alice", "My Documents", "board.txt", "other.txt",
+                                 "unterminated", "secret value"):
+                    self.assertNotIn(fragment, text)
+                self.assertIn("[local path] failed and [local path]", text)
+                self.assertIn("secret = [REDACTED]", text)
 
 
 if __name__ == "__main__":

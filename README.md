@@ -255,10 +255,12 @@ services and human approval gates as the terminal workflow.
 - **Security/privacy:** static files are allowlisted with path-traversal rejection; the API
   rejects browser-supplied filesystem paths/roots, validates all inputs server-side, checks
   same-origin requests for mutations, sends CSP/nosniff/frame-deny/no-store headers, redacts
-  secrets, strips POSIX/Windows local paths (including paths containing spaces and `/var/tmp/...`),
-  URL credentials, bearer/non-Bearer authorization tokens, quoted credential values, and sensitive
-  query parameters (`token`, `key`, `api_key`, etc.) from API responses/diagnostics while preserving
-  actionable error suffixes and unrelated trailing query parameters, serves generated PDFs only from
+  secrets, strips POSIX/Windows local paths (including directory paths containing spaces, trailing
+  separators, `/var/tmp/...`, and multiple paths per diagnostic while keeping text between them),
+  URL credentials, bearer/non-Bearer authorization tokens, quoted/escaped/unterminated credential
+  values, and sensitive query parameters (`token`, `key`, `api_key`, etc.) from API
+  responses/diagnostics while preserving actionable error suffixes, punctuation, and unrelated
+  trailing query parameters, serves generated PDFs only from
   approved profile directories after an allowlist check, never exposes vault/credentials, and
   preserves the Git-ignored profile root and `JOB_AGENT_PROFILE_DIR` isolation. Profile/resume
   content stays local except for discovery requests to company career boards.

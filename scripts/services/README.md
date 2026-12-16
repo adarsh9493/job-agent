@@ -125,12 +125,14 @@ Delegates workbook creation/schema to the existing `scripts/runtime/tracker.py` 
 - `find_forbidden_keys(payload)` — forbidden SSN/ID/bank/card key paths (paths only, never values).
 - `redact_secrets(payload)` — recursive redaction of secret-looking keys/strings for safe logging
   (preserves the non-secret domain key `work_authorization`).
-- `redact_text(value, root=None)` — redacts profile/POSIX/Windows absolute paths including paths
-  with spaces (preserving trailing diagnostic text such as `permission denied`), embedded URL
-  credentials, bearer/non-Bearer authorization tokens, quoted credential values, plain secret
-  assignments, and sensitive query parameters including `?key=` while preserving unrelated trailing
-  query parameters and actionable diagnostic text.
-- `redact_sensitive(payload, root=None)` — recursive redaction for diagnostic payloads/responses.
+- `redact_text(value, root=None)` — scans and redacts profile/POSIX/Windows absolute paths by
+  component (including directory paths with spaces, trailing separators, multiple paths per line
+  with intervening diagnostics preserved, and paths immediately followed by query parameters),
+  embedded URL credentials, bearer/non-Bearer authorization tokens, quoted/escaped/unterminated
+  credential values, plain secret assignments, and sensitive query parameters while preserving
+  unrelated trailing query parameters, punctuation, and actionable diagnostic text.
+- `redact_sensitive(payload, root=None)` — recursive redaction for diagnostic payloads/responses;
+  `redact_secrets` shares the quote-aware credential assignment and sensitive-query handling.
 
 ## Full-JD matching services (Phase 5)
 

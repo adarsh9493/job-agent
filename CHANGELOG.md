@@ -5,6 +5,27 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 9.4 - privacy redaction boundary remediation (2026-12-16)
+
+- **M3 path boundaries:** replaced greedy path regexes with a dedicated path-start scanner and
+  component parser. POSIX/Windows directory paths with spaces, filenames, and trailing separators
+  are redacted completely without leaking trailing fragments; multiple paths on the same line are
+  replaced independently while preserving intervening diagnostic text (`failed and`, `copied to`,
+  punctuation); paths immediately followed by query parameters preserve the query for normal
+  secret redaction; ordinary prose and URL paths are not over-consumed.
+- **M3 credential boundaries:** replaced credential assignment regexes with a quote/escape-aware
+  scanner. Valid single/double quoted values, escaped quotes, unterminated quotes (conservatively
+  redacted to line end), unquoted values, multiple credentials per line, punctuation adjacency,
+  plain `key=`, and `Authorization`/non-Bearer schemes redact entire values while preserving
+  surrounding diagnostic text and punctuation. `redact_secrets` shares the safer assignment and
+  sensitive-query handling; non-secret `work_authorization` remains preserved.
+- **Regression coverage/validation:** added Phase 9.4 path-boundary, credential-boundary, API and
+  persisted-diagnostic tests in `tests/test_phase9_2_remediation.py` (24 tests in that module;
+  56 focused tests across Phase 9.1/9.2). Full suite in a disposable isolated copy (with `.git`
+  included; real `my_profile/` and legacy `data/` excluded): **310 tests / 0 failures / 1 skipped**
+  (optional personal-name privacy scan); all 5 Chromium browser tests passed; `validate_all.py`
+  green in the isolated copy. No live network validation was run.
+
 ### Phase 9.3 - targeted audit remediation (2026-12-16)
 
 - **M5 nested-state validation and recovery:** strengthened `_valid_top_level_workflow_state`,
