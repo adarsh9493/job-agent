@@ -125,10 +125,11 @@ Delegates workbook creation/schema to the existing `scripts/runtime/tracker.py` 
 - `find_forbidden_keys(payload)` — forbidden SSN/ID/bank/card key paths (paths only, never values).
 - `redact_secrets(payload)` — recursive redaction of secret-looking keys/strings for safe logging
   (preserves the non-secret domain key `work_authorization`).
-- `redact_text(value, root=None)` — redacts profile/POSIX/Windows absolute paths (preserving trailing
-  diagnostic text such as `permission denied`), embedded URL credentials, bearer tokens,
-  secret-looking assignment values, and sensitive query parameters including `?key=` while keeping
-  actionable diagnostic text.
+- `redact_text(value, root=None)` — redacts profile/POSIX/Windows absolute paths including paths
+  with spaces (preserving trailing diagnostic text such as `permission denied`), embedded URL
+  credentials, bearer/non-Bearer authorization tokens, quoted credential values, plain secret
+  assignments, and sensitive query parameters including `?key=` while preserving unrelated trailing
+  query parameters and actionable diagnostic text.
 - `redact_sensitive(payload, root=None)` — recursive redaction for diagnostic payloads/responses.
 
 ## Full-JD matching services (Phase 5)
@@ -292,15 +293,17 @@ Main functions:
   invalidates resume, per-question, legal-confirmation, and submission approval gates (confirmation
   records are tied to the JD fingerprint). On submitted/follow-up opportunities the historical
   snapshot is preserved and the change is recorded separately with `snapshot_preserved: true`.
-- `load_workflow_state` validates the complete state structure strictly (`order`, `opportunities`,
-  nested dict/list/scalar types for resume, submission, questions, history, legal confirmations,
-  match/ranking/constraint structures, job, and JD metadata; `null` nested containers are invalid).
-  Unreadable or top-level invalid `runtime/workflow.json` is preserved as a hash-named
-  `workflow.corrupt-<hash>.json` backup using lock-protected unique temp files before returning an
-  empty recovery state. If one opportunity entry is malformed, the original file is preserved but
-  valid sibling entries, order, and history remain active; malformed keys return controlled
+- `load_workflow_state` validates the complete state structure strictly: `order`, `opportunities`,
+  `filtered`/`omitted` dictionary items, `last_discovery` nested filters/warnings/quality/scan-report
+  fields, required match keys (`job`, `tier`, `match_score`, `preference_mismatches`), nested
+  job/ranking/score-breakdown/constraint-evaluation types, resume, submission, questions, history,
+  legal confirmations, and JD metadata. `null` nested containers and malformed top-level structures
+  are invalid. The original `runtime/workflow.json` is preserved as a hash-named
+  `workflow.corrupt-<hash>.json` backup using lock-protected unique temp files; valid sibling
+  entries, order, and history remain active when a malformed top-level field or entry is recovered,
+  malformed top-level fields reset safely, and malformed keys return controlled
   unknown-opportunity errors. `is_submission_protected(entry)` is the single canonical
-  submitted/follow-up check.
+  submitted/follow-up check (including `submission_review` transition protection).
 - `review_opportunities(root, tiers=None, min_score=None, include_incomplete=True,
   show_omitted=True)` / `render_review_text` / `inspect_opportunity` — structured + terminal review
   with title/company, location/work mode, URL, tier/score, completeness, strong/transferable/

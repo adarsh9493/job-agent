@@ -255,12 +255,13 @@ services and human approval gates as the terminal workflow.
 - **Security/privacy:** static files are allowlisted with path-traversal rejection; the API
   rejects browser-supplied filesystem paths/roots, validates all inputs server-side, checks
   same-origin requests for mutations, sends CSP/nosniff/frame-deny/no-store headers, redacts
-  secrets, strips POSIX/Windows local paths, URL credentials, bearer tokens, and sensitive query
-  parameters (`token`, `key`, `api_key`, etc.) from API responses/diagnostics while preserving
-  actionable error suffixes, serves generated PDFs only from approved profile directories after an
-  allowlist check, never exposes vault/credentials, and preserves the Git-ignored profile root and
-  `JOB_AGENT_PROFILE_DIR` isolation. Profile/resume content stays local except for discovery
-  requests to company career boards.
+  secrets, strips POSIX/Windows local paths (including paths containing spaces and `/var/tmp/...`),
+  URL credentials, bearer/non-Bearer authorization tokens, quoted credential values, and sensitive
+  query parameters (`token`, `key`, `api_key`, etc.) from API responses/diagnostics while preserving
+  actionable error suffixes and unrelated trailing query parameters, serves generated PDFs only from
+  approved profile directories after an allowlist check, never exposes vault/credentials, and
+  preserves the Git-ignored profile root and `JOB_AGENT_PROFILE_DIR` isolation. Profile/resume
+  content stays local except for discovery requests to company career boards.
 - **Limitations:** discovery requires network access to approved company boards; requests use
   bounded retries and failures are isolated per company, and companies without a scanner adapter
   are reported as unsearched. The existing workflow has no automatic JD fetcher, so JDs are
@@ -283,9 +284,11 @@ Stages are `Discovered` → `Analyzed` → `Ready for review` → `Resume prepar
 duplicates tracker entries. Submitted/follow-up records are locked from workflow mutations and
 protected from rescan/attachment overwrite, with changed post-submission JDs recorded separately
 for review. A corrupt `workflow.json` is preserved beside the runtime file as
-`workflow.corrupt-<hash>.json` before recovery; malformed entries are isolated while valid sibling
-records and history stay active. Confirmation records are bound to the current JD fingerprint so
-changing the JD revokes prior resume/question/legal/submission approval gates.
+`workflow.corrupt-<hash>.json` before recovery; malformed top-level fields and entries are validated
+and isolated while valid sibling records/order/history stay active, with malformed nested match,
+filtered, and discovery metadata rejected before list/ranking consumers run. Confirmation records
+are bound to the current JD fingerprint so changing the JD revokes prior
+resume/question/legal/submission approval gates.
 
 ```powershell
 python scripts/runtime/workflow.py discover --postings postings.json --include-adjacent

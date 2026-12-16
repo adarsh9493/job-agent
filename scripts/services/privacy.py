@@ -82,12 +82,14 @@ def _is_secret_key(key) -> bool:
     if normalized in _NON_SECRET_DOMAIN_KEYS:
         return False
     return bool(_SECRET_KEY_RE.search(text))
+
+
 _WINDOWS_PATH_RE = re.compile(
     r"(?<![A-Za-z0-9])[A-Za-z]:[\\/](?:[^\r\n\"'<>|:*?\\/]+[\\/])*[^\r\n\"'<>|:*?\\/\s]+"
 )
 _POSIX_PATH_RE = re.compile(
     r"(?<![\w:/])/(?:Users|home|var|tmp|etc|opt|mnt|private|root|srv|usr|Volumes|"
-    r"workspace|data)(?:/[^\r\n\"'<>\s|]+)+"
+    r"workspace|data)(?:/[^\r\n\"'<>|/]+)*/[^\r\n\"'<>|\s/]+"
 )
 _SENSITIVE_QUERY_RE = re.compile(
     r"(?i)([?&](?:access_token|refresh_token|id_token|access[_-]?key|secret[_-]?key|"
@@ -96,6 +98,30 @@ _SENSITIVE_QUERY_RE = re.compile(
 )
 _CREDENTIAL_URL_RE = re.compile(r"(?i)(https?://)[^/\s:@\"']+:[^/\s@\"']+@")
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
+_AUTH_HEADER_RE = re.compile(
+    r"(?i)(\bauthorization\b)(\s*[:=]\s*)"
+    r"(?:(?:bearer|token|basic|digest|negotiate|oauth|apikey|api[_-]?key|ssws|ntlm|hmac)\s+)?"
+    r"(\"[^\"\r\n]*\"|'[^'\r\n]*'|[^\s&;,]+)"
+)
+_CREDENTIAL_ASSIGNMENT_RE = re.compile(
+    r"(?i)(\b(?:password|passwd|secret|token|api[_-]?key|apikey|access[_-]?token|"
+    r"refresh[_-]?token|auth[_-]?token|client[_-]?secret)\b)"
+    r"(\s*[:=]\s*)"
+    r"(\"[^\"\r\n]*\"|'[^'\r\n]*'|[^\s&;,]+)"
+)
+_PLAIN_KEY_ASSIGNMENT_RE = re.compile(
+    r"(?i)(\bkey\b)(\s*=\s*)(\"[^\"\r\n]*\"|'[^'\r\n]*'|[^\s&;,]+)"
+)
+
+
+def _redact_assignment(match) -> str:
+    return f"{match.group(1)}{match.group(2)}{REDACTED}"
+
+
+def _redact_assignment_strings(text: str) -> str:
+    text = _AUTH_HEADER_RE.sub(_redact_assignment, text)
+    text = _CREDENTIAL_ASSIGNMENT_RE.sub(_redact_assignment, text)
+    return _PLAIN_KEY_ASSIGNMENT_RE.sub(_redact_assignment, text)
 
 
 def redact_text(value, *, root=None) -> str:
@@ -114,11 +140,7 @@ def redact_text(value, *, root=None) -> str:
     text = _CREDENTIAL_URL_RE.sub(lambda match: f"{match.group(1)}{REDACTED}@", text)
     text = _BEARER_RE.sub(f"Bearer {REDACTED}", text)
     text = _SENSITIVE_QUERY_RE.sub(lambda match: f"{match.group(1)}{REDACTED}", text)
-    text = re.sub(
-        r"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*([=:])\s*(\S+)",
-        lambda match: f"{match.group(1)}{match.group(2)}{REDACTED}",
-        text,
-    )
+    text = _redact_assignment_strings(text)
     text = _WINDOWS_PATH_RE.sub("[local path]", text)
     return _POSIX_PATH_RE.sub("[local path]", text)
 
@@ -186,9 +208,6 @@ def redact_secrets(payload):
     if isinstance(payload, list):
         return [redact_secrets(item) for item in payload]
     if isinstance(payload, str):
-        return re.sub(
-            r"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*([=:])\s*(\S+)",
-            lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}",
-            payload,
-        )
+        text = _BEARER_RE.sub(f"Bearer {REDACTED}", payload)
+        return _redact_assignment_strings(text)
     return payload

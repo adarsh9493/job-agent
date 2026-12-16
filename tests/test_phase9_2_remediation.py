@@ -209,6 +209,10 @@ def _fake_windows_path(*parts: str) -> str:
     return "C:" + chr(92) + chr(92).join(parts)
 
 
+def _fake_posix_user_path(*parts: str) -> str:
+    return "/" + "Users" + "/" + "/".join(parts)
+
+
 class H2LockedRecordTests(unittest.TestCase):
     def _make_record(self, temp_dir: str, state: str):
         root, key, folder = ready_submitted(temp_dir, tracker=False)
@@ -386,12 +390,51 @@ class H2LockedRecordTests(unittest.TestCase):
             before = copy.deepcopy(
                 wf.load_workflow_state(root)["opportunities"][key1]
             )
+            before_pdf = protected_pdf_bytes(root, folder)
             selected = wf.select_opportunity(root, key2)
             self.assertTrue(selected["ok"], selected)
             after = wf.load_workflow_state(root)["opportunities"][key1]
             self.assertEqual(after, before)
-            self.assertEqual(protected_pdf_bytes(root, folder),
-                             protected_pdf_bytes(root, folder))
+            self.assertEqual(protected_pdf_bytes(root, folder), before_pdf)
+
+    def test_submission_review_blocks_inconsistent_protected_record_transition(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, key, folder = ready_submitted(temp_dir, tracker=False)
+            state = wf.load_workflow_state(root)
+            entry = state["opportunities"][key]
+            entry["state"] = wf.STAGE_READY_REVIEW
+            wf.save_workflow_state(state, root)
+            path = profile_paths.workflow_path(root)
+            before_raw = path.read_bytes()
+            before_pdf = protected_pdf_bytes(root, folder)
+
+            review = wf.submission_review(root, key)
+            self.assertTrue(review["ok"], review)
+            self.assertEqual(review["workflow_state"], wf.STAGE_READY_REVIEW)
+            self.assertEqual(path.read_bytes(), before_raw)
+            self.assertEqual(protected_pdf_bytes(root, folder), before_pdf)
+            entry = wf.load_workflow_state(root)["opportunities"][key]
+            self.assertTrue(wf.is_submission_protected(entry))
+            self.assertNotEqual(entry["state"], wf.STAGE_READY_SUBMISSION)
+            self.assertTrue(wf.approve_submission(root, key, approve=True)["locked"])
+
+            status, detail = call(root, "GET", f"/api/opportunities/{key}/submission")
+            self.assertEqual(status, 200, detail)
+            self.assertEqual(detail["workflow_state"], wf.STAGE_READY_REVIEW)
+            self.assertEqual(path.read_bytes(), before_raw)
+
+            followed = wf.follow_up(root, key, note="Inconsistent state screen")
+            self.assertTrue(followed["ok"], followed)
+            self.assertEqual(followed["workflow_state"], wf.STAGE_FOLLOW_UP)
+            tracker_service.initialize_tracker(root)
+            synced = wf.record_submission(root, key, confirm=True)
+            self.assertTrue(synced["ok"], synced)
+            self.assertTrue(synced.get("already_recorded"))
+            self.assertTrue(synced.get("tracker_recorded"))
+            self.assertEqual(
+                wf.inspect_opportunity(root, key)["workflow_state"], wf.STAGE_FOLLOW_UP
+            )
+            self.assertEqual(protected_pdf_bytes(root, folder), before_pdf)
 
 
 class H3ConfirmationLifecycleTests(unittest.TestCase):
@@ -1010,6 +1053,277 @@ class M4CrossProcessLockTests(unittest.TestCase):
             self.assertEqual(
                 persisted["companies"]["motional"]["last_success_state"], "success"
             )
+
+
+class M5Phase93StrictNestedStateTests(unittest.TestCase):
+    def _base_state(self, root):
+        discovered = wf.discover_jobs(root, [
+            posting(job_id="J1", url="https://example.com/job/1"),
+            posting(job_id="J2", url="https://example.com/job/2",
+                    location="Austin, TX"),
+        ], today=TODAY)
+        self.assertTrue(discovered["ok"], discovered)
+        state = wf.load_workflow_state(root)
+        self.assertEqual(len(state["order"]), 2)
+        return state, state["order"][0], state["order"][1]
+
+    def _assert_recovered_state(self, root, path, tampered, expected_order,
+                                good_keys, histories, bad_key=None):
+        path.write_bytes(tampered)
+        loaded = wf.load_workflow_state(root)
+        self.assertEqual(loaded["order"], list(expected_order))
+        for key in good_keys:
+            self.assertIn(key, loaded["opportunities"])
+            self.assertEqual(loaded["opportunities"][key]["history"], histories[key])
+        if bad_key:
+            self.assertNotIn(bad_key, loaded["opportunities"])
+            self.assertNotIn(bad_key, loaded["order"])
+
+        backups = list(path.parent.glob("workflow.corrupt-*.json"))
+        self.assertTrue(any(backup.read_bytes() == tampered for backup in backups))
+        backup_count = len(backups)
+        loaded_again = wf.load_workflow_state(root)
+        self.assertEqual(loaded_again, loaded)
+        self.assertEqual(
+            len(list(path.parent.glob("workflow.corrupt-*.json"))), backup_count
+        )
+        self.assertEqual(path.read_bytes(), tampered)
+
+        status, listing = call(root, "GET", "/api/opportunities")
+        self.assertEqual(status, 200, listing)
+        self.assertTrue(listing["ok"])
+        ranked_keys = {item.get("workflow_key") for item in listing.get("ranked", [])}
+        for key in good_keys:
+            self.assertIn(key, ranked_keys)
+        status, dashboard = call(root, "GET", "/api/dashboard")
+        self.assertEqual(status, 200, dashboard)
+        self.assertTrue(dashboard["ok"])
+        for key in good_keys:
+            status, detail = call(root, "GET", f"/api/opportunities/{key}")
+            self.assertEqual(status, 200, detail)
+            self.assertEqual(detail["workflow_key"], key)
+            self.assertEqual(detail["history"], histories[key])
+        if bad_key:
+            status, detail = call(root, "GET", f"/api/opportunities/{bad_key}")
+            self.assertEqual(status, 404, detail)
+            self.assertEqual(detail.get("code"), "not_found")
+            unknown = wf.review_question(root, bad_key, "Do you require visa sponsorship?")
+            self.assertFalse(unknown["ok"])
+            self.assertIn("unknown opportunity", unknown["error"])
+            status, detail = call(
+                root, "GET", f"/api/opportunities/{bad_key}/submission"
+            )
+            self.assertEqual(status, 404, detail)
+            self.assertEqual(detail.get("code"), "not_found")
+        self.assertTrue(wf.workflow_status(root)["ok"])
+        review = wf.review_opportunities(root)
+        self.assertTrue(review["ok"])
+        self.assertTrue({item["workflow_key"] for item in review["ranked"]}
+                        >= set(good_keys))
+
+    def test_malformed_top_level_and_entry_structures_recover_safely(self):
+        top_level_mutations = [
+            ("filtered_string_item", lambda r: r.__setitem__("filtered", ["bad"])),
+            ("filtered_int_item", lambda r: r.__setitem__("filtered", [1])),
+            ("filtered_bad_job", lambda r: r.__setitem__(
+                "filtered", [{"job": "not-a-dict", "reason": "bad"}]
+            )),
+            ("filtered_bad_reason", lambda r: r.__setitem__(
+                "filtered", [{"job": {}, "reason": ["bad"]}]
+            )),
+            ("omitted_non_dict_item", lambda r: r.__setitem__("omitted", ["bad"])),
+            ("omitted_bad_job", lambda r: r.__setitem__("omitted", [{"job": []}])),
+            ("last_filters_str", lambda r: r["last_discovery"].__setitem__("filters", "bad")),
+            ("last_filters_list", lambda r: r["last_discovery"].__setitem__("filters", [1])),
+            ("last_filters_max_days_str", lambda r: r["last_discovery"].__setitem__(
+                "filters", {"max_days": "seven"}
+            )),
+            ("last_warnings_str", lambda r: r["last_discovery"].__setitem__("warnings", "bad")),
+            ("last_warnings_item_int", lambda r: r["last_discovery"].__setitem__(
+                "warnings", [1]
+            )),
+            ("last_quality_str", lambda r: r["last_discovery"].__setitem__("quality", "bad")),
+            ("last_quality_issues_item", lambda r: r["last_discovery"].__setitem__(
+                "quality", {"issues": [1]}
+            )),
+            ("last_scan_report_list", lambda r: r["last_discovery"].__setitem__(
+                "scan_report", []
+            )),
+            ("last_scan_report_warnings_str", lambda r: r["last_discovery"].__setitem__(
+                "scan_report", {"warnings": "bad"}
+            )),
+            ("last_scan_report_companies_bad", lambda r: r["last_discovery"].__setitem__(
+                "scan_report", {"companies": ["bad"]}
+            )),
+            ("last_scan_report_outcomes_bad", lambda r: r["last_discovery"].__setitem__(
+                "scan_report", {"outcomes": {"success": "yes"}}
+            )),
+            ("last_reviewed_str", lambda r: r["last_discovery"].__setitem__(
+                "reviewed", "bad"
+            )),
+            ("last_reviewed_bool", lambda r: r["last_discovery"].__setitem__(
+                "reviewed", True
+            )),
+            ("order_null", lambda r: r.__setitem__("order", None)),
+        ]
+        match_mutations = [
+            ("match_empty", lambda e: e.__setitem__("match", {})),
+            ("missing_job", lambda e: e["match"].pop("job")),
+            ("missing_tier", lambda e: e["match"].pop("tier")),
+            ("missing_match_score", lambda e: e["match"].pop("match_score")),
+            ("missing_preference_mismatches", lambda e: e["match"].pop(
+                "preference_mismatches"
+            )),
+            ("job_company_list", lambda e: e["match"]["job"].__setitem__(
+                "company", ["x"]
+            )),
+            ("job_title_int", lambda e: e["match"]["job"].__setitem__("title", 5)),
+            ("job_url_dict", lambda e: e["match"]["job"].__setitem__(
+                "url", {"x": 1}
+            )),
+            ("tier_list", lambda e: e["match"].__setitem__("tier", ["A"])),
+            ("match_score_str", lambda e: e["match"].__setitem__("match_score", "90")),
+            ("preference_mismatches_none", lambda e: e["match"].__setitem__(
+                "preference_mismatches", None
+            )),
+            ("preference_mismatches_str", lambda e: e["match"].__setitem__(
+                "preference_mismatches", "bad"
+            )),
+            ("constraint_eval_bad_inner", lambda e: e["match"].__setitem__(
+                "constraint_evaluations", [{"status": ["bad"]}]
+            )),
+            ("ranking_bad_inner", lambda e: e["match"].__setitem__(
+                "ranking", {"tier_rank": "1"}
+            )),
+            ("score_breakdown_list", lambda e: e["match"].__setitem__(
+                "score_breakdown", []
+            )),
+            ("jd_analysis_str", lambda e: e["match"].__setitem__("jd_analysis", "bad")),
+            ("candidate_warnings_str", lambda e: e["match"].__setitem__(
+                "candidate_warnings", "bad"
+            )),
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir, tracker=False)
+            base_state, good_one, good_two = self._base_state(root)
+            good_keys = [good_one, good_two]
+            histories = {
+                key: copy.deepcopy(base_state["opportunities"][key]["history"])
+                for key in good_keys
+            }
+            path = profile_paths.workflow_path(root)
+            for index, (name, mutate) in enumerate(top_level_mutations):
+                with self.subTest(kind="top-level", name=name):
+                    raw = copy.deepcopy(base_state)
+                    raw["audit_case"] = f"top-{index}"
+                    mutate(raw)
+                    tampered = json.dumps(raw).encode("utf-8")
+                    self.assertFalse(wf._valid_workflow_state(raw))
+                    self._assert_recovered_state(
+                        root, path, tampered, good_keys, good_keys, histories
+                    )
+            for index, (name, mutate) in enumerate(match_mutations):
+                with self.subTest(kind="match", name=name):
+                    raw = copy.deepcopy(base_state)
+                    raw["audit_case"] = f"entry-{index}"
+                    bad_key = f"bad-match-{index}"
+                    bad_entry = copy.deepcopy(raw["opportunities"][good_one])
+                    bad_entry["key"] = bad_key
+                    mutate(bad_entry)
+                    raw["opportunities"][bad_key] = bad_entry
+                    raw["order"] = [good_one, bad_key, good_two]
+                    tampered = json.dumps(raw).encode("utf-8")
+                    self.assertFalse(wf._valid_workflow_state(raw))
+                    self._assert_recovered_state(
+                        root, path, tampered, good_keys, good_keys, histories,
+                        bad_key=bad_key,
+                    )
+
+
+class M3Phase93RedactionTests(unittest.TestCase):
+    def test_redaction_edges_for_paths_queries_and_credentials(self):
+        posix_path = _fake_posix_user_path("alice", "My Documents", "board.txt")
+        posix = privacy.redact_text(f"{posix_path} permission denied")
+        self.assertIn("[local path]", posix)
+        self.assertIn("permission denied", posix)
+        self.assertNotIn("alice", posix)
+        self.assertNotIn("My Documents", posix)
+        self.assertNotIn("board.txt", posix)
+
+        for param in ("token", "secret", "password", "api_key", "key"):
+            with self.subTest(param=param):
+                out = privacy.redact_text(
+                    f"https://example.com/job?{param}=hiddenvalue&job=7"
+                )
+                self.assertIn(f"{param}=[REDACTED]", out)
+                self.assertIn("&job=7", out)
+                self.assertNotIn("hiddenvalue", out)
+
+        quoted = privacy.redact_text('password = "two words"')
+        self.assertIn("[REDACTED]", quoted)
+        self.assertNotIn("two", quoted)
+        self.assertNotIn("words", quoted)
+        single_quoted = privacy.redact_text("secret: 'three four five'")
+        self.assertIn("[REDACTED]", single_quoted)
+        self.assertNotIn("three", single_quoted)
+        self.assertNotIn("four", single_quoted)
+
+        plain_key = privacy.redact_text("plain key=hiddenvalue done")
+        self.assertIn("key=[REDACTED]", plain_key)
+        self.assertIn("done", plain_key)
+        self.assertNotIn("hiddenvalue", plain_key)
+
+        auth = privacy.redact_text("Authorization: Token abc123 more")
+        self.assertIn("[REDACTED]", auth)
+        self.assertIn("more", auth)
+        self.assertNotIn("abc123", auth)
+        self.assertNotIn("Token", auth)
+
+        payload = privacy.redact_secrets({
+            "work_authorization": {"status": "US citizen"},
+            "text": 'password = "two words"',
+            "query": "?token=abc&job=7",
+            "auth": "Authorization: Token abc123 more",
+        })
+        self.assertEqual(payload["work_authorization"], {"status": "US citizen"})
+        self.assertNotIn("two", payload["text"])
+        self.assertNotIn("abc", payload["query"])
+        self.assertIn("&job=7", payload["query"])
+        self.assertNotIn("abc123", payload["auth"])
+
+    def test_nested_scan_warning_redaction_preserves_diagnostics(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir, tracker=False)
+            posix_path = _fake_posix_user_path("alice", "My Documents", "board.txt")
+            scan_report = {
+                "status": "partial",
+                "warnings": [
+                    f"{posix_path} permission denied",
+                    "https://example.com/job?token=abc123&job=7",
+                    'password = "two words"',
+                    "Authorization: Token auth123",
+                ],
+                "companies": [{
+                    "company": "Fixture Motors",
+                    "warnings": [
+                        f"nested {posix_path} permission denied",
+                    ],
+                }],
+            }
+            result = wf.discover_jobs(
+                root, [posting(jd_text="")], today=TODAY, scan_report=scan_report
+            )
+            self.assertTrue(result["ok"], result)
+            combined = json.dumps(result, ensure_ascii=False)
+            persisted = profile_paths.workflow_path(root).read_text(encoding="utf-8")
+            for text in (combined, persisted):
+                self.assertNotIn("My Documents", text)
+                self.assertNotIn("board.txt", text)
+                self.assertNotIn("abc123", text)
+                self.assertNotIn("two words", text)
+                self.assertNotIn("auth123", text)
+                self.assertIn("permission denied", text)
+                self.assertIn("&job=7", text)
 
 
 if __name__ == "__main__":

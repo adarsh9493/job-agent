@@ -189,14 +189,69 @@ def _valid_post_submission_change(change) -> bool:
     return True
 
 
+def _valid_number(value) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float))
+
+
+def _valid_constraint_evaluation(item) -> bool:
+    if not isinstance(item, dict):
+        return False
+    if not isinstance(item.get("category"), str) or not isinstance(item.get("status"), str):
+        return False
+    for field in ("requirement", "reason", "section"):
+        if field in item and not isinstance(item.get(field), str):
+            return False
+    return True
+
+
 def _valid_match_data(match) -> bool:
     if not isinstance(match, dict):
         return False
-    if "job" in match and not isinstance(match.get("job"), dict):
+    if "job" not in match or not _valid_job_data(match.get("job")):
         return False
-    for field in ("ranking", "score_breakdown", "candidate_sources"):
+    if "tier" not in match or (match.get("tier") is not None
+                               and not isinstance(match.get("tier"), str)):
+        return False
+    if "match_score" not in match or not (
+            match.get("match_score") is None or _valid_number(match.get("match_score"))
+    ):
+        return False
+    if "preference_mismatches" not in match \
+            or not _valid_string_list(match.get("preference_mismatches")):
+        return False
+    for field in ("ranking", "score_breakdown", "candidate_sources", "jd_analysis"):
         if field in match and not isinstance(match.get(field), dict):
             return False
+    ranking = match.get("ranking")
+    if isinstance(ranking, dict):
+        if "tier_rank" in ranking and (
+                isinstance(ranking.get("tier_rank"), bool)
+                or not isinstance(ranking.get("tier_rank"), int)):
+            return False
+        if "match_score" in ranking and ranking.get("match_score") is not None \
+                and not _valid_number(ranking.get("match_score")):
+            return False
+        if "preference_mismatches" in ranking and (
+                isinstance(ranking.get("preference_mismatches"), bool)
+                or not isinstance(ranking.get("preference_mismatches"), int)):
+            return False
+        for field in ("job_url", "reason"):
+            if field in ranking and not isinstance(ranking.get(field), str):
+                return False
+    breakdown = match.get("score_breakdown")
+    if isinstance(breakdown, dict):
+        for field in ("required", "preferred", "weights", "evidence_weights"):
+            if field in breakdown and not isinstance(breakdown.get(field), dict):
+                return False
+        for field in ("required_coverage", "preferred_coverage", "base_score",
+                      "preference_penalty", "final_score"):
+            if field in breakdown and breakdown.get(field) is not None \
+                    and not _valid_number(breakdown.get(field)):
+                return False
+    if "schema_version" in match and (
+            isinstance(match.get("schema_version"), bool)
+            or not isinstance(match.get("schema_version"), int)):
+        return False
     for field in ("workflow_key", "workflow_state", "tier", "tier_label", "status",
                   "analysis_completeness", "confidence", "explanation"):
         if field in match and match.get(field) is not None \
@@ -205,18 +260,16 @@ def _valid_match_data(match) -> bool:
     for field in ("needs_confirmation", "hard_constraint"):
         if field in match and not isinstance(match.get(field), bool):
             return False
-    if "match_score" in match:
-        score = match.get("match_score")
-        if score is not None and (isinstance(score, bool)
-                                  or not isinstance(score, (int, float))):
-            return False
     if "constraint_evaluations" in match:
         evaluations = match.get("constraint_evaluations")
         if not isinstance(evaluations, list) or any(
-                not isinstance(item, dict) for item in evaluations):
+                not _valid_constraint_evaluation(item) for item in evaluations):
             return False
+    if "candidate_warnings" in match \
+            and not _valid_string_list(match.get("candidate_warnings")):
+        return False
     for field in ("items_requiring_confirmation", *REVIEW_FIELDS):
-        if field in match and not isinstance(match.get(field), list):
+        if field in match and not _valid_string_list(match.get(field)):
             return False
     return True
 
@@ -225,8 +278,8 @@ def _valid_job_data(job) -> bool:
     if not isinstance(job, dict):
         return False
     for field in ("key", "title", "company", "location", "url", "job_id", "posted",
-                  "source", "work_mode", "jd_text", "description", "folder", "job_folder",
-                  "jd_path"):
+                  "source", "work_mode", "employment_type", "seniority", "jd_text",
+                  "description", "folder", "job_folder", "jd_path"):
         if field in job and not isinstance(job.get(field), str):
             return False
     return True
@@ -243,6 +296,113 @@ def _valid_jd_meta(meta) -> bool:
         value = meta.get("chars")
         if isinstance(value, bool) or not isinstance(value, int):
             return False
+    return True
+
+
+def _valid_filtered_items(items) -> bool:
+    if not isinstance(items, list):
+        return False
+    for item in items:
+        if not isinstance(item, dict):
+            return False
+        if "job" in item and not _valid_job_data(item.get("job")):
+            return False
+        if "reason" in item and not isinstance(item.get("reason"), str):
+            return False
+    return True
+
+
+def _valid_omitted_items(items) -> bool:
+    if not isinstance(items, list):
+        return False
+    for item in items:
+        if not isinstance(item, dict):
+            return False
+        if "job" in item and not _valid_job_data(item.get("job")):
+            return False
+        for field in ("tier", "status"):
+            if field in item and item.get(field) is not None \
+                    and not isinstance(item.get(field), str):
+                return False
+        if "reason" in item and not isinstance(item.get("reason"), str):
+            return False
+    return True
+
+
+def _valid_last_discovery_data(last) -> bool:
+    if not isinstance(last, dict):
+        return False
+    if "filters" in last:
+        filters = last.get("filters")
+        if not isinstance(filters, dict):
+            return False
+        if "include_adjacent" in filters and not isinstance(filters.get("include_adjacent"), bool):
+            return False
+        if "require_fresh" in filters and not isinstance(filters.get("require_fresh"), bool):
+            return False
+        if "max_days" in filters:
+            value = filters.get("max_days")
+            if isinstance(value, bool) or not isinstance(value, int):
+                return False
+    if "warnings" in last and not _valid_string_list(last.get("warnings")):
+        return False
+    if "quality" in last:
+        quality = last.get("quality")
+        if not isinstance(quality, dict):
+            return False
+        for field in ("malformed", "incomplete", "duplicates", "unknown_date",
+                      "invalid_url"):
+            if field in quality:
+                value = quality.get(field)
+                if isinstance(value, bool) or not isinstance(value, int):
+                    return False
+        if "issues" in quality:
+            issues = quality.get("issues")
+            if not isinstance(issues, dict) or any(
+                    isinstance(value, bool) or not isinstance(value, int)
+                    for value in issues.values()):
+                return False
+    if "scan_report" in last:
+        report = last.get("scan_report")
+        if not isinstance(report, dict):
+            return False
+        if "status" in report and report.get("status") is not None \
+                and not isinstance(report.get("status"), str):
+            return False
+        if "outcome" in report:
+            outcome = report.get("outcome")
+            if not isinstance(outcome, dict) or any(
+                    not isinstance(value, bool) for value in outcome.values()):
+                return False
+        if "outcomes" in report:
+            outcomes = report.get("outcomes")
+            if not isinstance(outcomes, dict) or any(
+                    isinstance(value, bool) or not isinstance(value, int)
+                    for value in outcomes.values()):
+                return False
+        for field in ("approved_company_count", "scanned_count", "unscanned_count",
+                      "failed_count", "empty_count", "malformed_count",
+                      "incomplete_count", "posting_count"):
+            if field in report:
+                value = report.get(field)
+                if isinstance(value, bool) or not isinstance(value, int):
+                    return False
+        if "companies" in report:
+            companies = report.get("companies")
+            if not isinstance(companies, list) or any(
+                    not isinstance(company, dict) for company in companies):
+                return False
+        if "warnings" in report and not _valid_string_list(report.get("warnings")):
+            return False
+    for field in ("reviewed", "filtered", "omitted"):
+        if field in last:
+            value = last.get(field)
+            if isinstance(value, bool) or not isinstance(value, int):
+                return False
+    if "tracker_missing" in last and not isinstance(last.get("tracker_missing"), bool):
+        return False
+    if "generated_at" in last and not isinstance(last.get("generated_at"), str):
+        return False
     return True
 
 
@@ -292,10 +452,11 @@ def _valid_top_level_workflow_state(data) -> bool:
         return False
     if "order" in data and not _valid_string_list(data.get("order")):
         return False
-    for field in ("filtered", "omitted"):
-        if field in data and not isinstance(data.get(field), list):
-            return False
-    if "last_discovery" in data and not isinstance(data.get("last_discovery"), dict):
+    if "filtered" in data and not _valid_filtered_items(data.get("filtered")):
+        return False
+    if "omitted" in data and not _valid_omitted_items(data.get("omitted")):
+        return False
+    if "last_discovery" in data and not _valid_last_discovery_data(data.get("last_discovery")):
         return False
     if "active_job" in data and data.get("active_job") is not None \
             and not isinstance(data.get("active_job"), str):
@@ -371,13 +532,14 @@ def _preserve_corrupt_workflow(path: Path) -> str:
 def load_workflow_state(root=None) -> dict:
     path = profile_paths.workflow_path(root)
     data = storage.read_json(path, default=None)
-    if not _valid_top_level_workflow_state(data):
+    if not isinstance(data, dict) or not isinstance(data.get("opportunities"), dict):
         if path.is_file():
             _preserve_corrupt_workflow(path)
         return _default_state()
+    top_level_valid = _valid_top_level_workflow_state(data)
     opportunities = data.get("opportunities") or {}
     valid_opportunities = {}
-    salvaged = False
+    salvaged = not top_level_valid
     for key, entry in opportunities.items():
         if isinstance(key, str) and _valid_opportunity_entry(entry):
             valid_opportunities[key] = entry
@@ -385,14 +547,35 @@ def load_workflow_state(root=None) -> dict:
             salvaged = True
     if salvaged:
         # Preserve the original file intact for recovery, but keep valid sibling entries active
-        # instead of hiding the whole workflow because of one malformed record.
+        # instead of hiding the whole workflow because of a malformed top-level or entry value.
         if path.is_file():
             _preserve_corrupt_workflow(path)
-        data = dict(data)
-        data["opportunities"] = valid_opportunities
-    state = _default_state()
-    state.update(data)
-    state["order"] = [key for key in data.get("order", []) if key in state["opportunities"]]
+    if top_level_valid:
+        state = _default_state()
+        state.update(data)
+        state["opportunities"] = valid_opportunities
+        order_source = data.get("order") if _valid_string_list(data.get("order")) \
+            else list(valid_opportunities)
+    else:
+        state = _default_state()
+        if isinstance(data.get("schema_version"), int) \
+                and not isinstance(data.get("schema_version"), bool):
+            state["schema_version"] = data["schema_version"]
+        if isinstance(data.get("updated_at"), str):
+            state["updated_at"] = data["updated_at"]
+        state["opportunities"] = valid_opportunities
+        order_source = data.get("order") if _valid_string_list(data.get("order")) \
+            else list(valid_opportunities)
+        if _valid_filtered_items(data.get("filtered")):
+            state["filtered"] = data.get("filtered") or []
+        if _valid_omitted_items(data.get("omitted")):
+            state["omitted"] = data.get("omitted") or []
+        if _valid_last_discovery_data(data.get("last_discovery")):
+            state["last_discovery"] = data.get("last_discovery") or {}
+        active_job = data.get("active_job")
+        if isinstance(active_job, str) and active_job in valid_opportunities:
+            state["active_job"] = active_job
+    state["order"] = [key for key in order_source if key in state["opportunities"]]
     for key in state["opportunities"]:
         if key not in state["order"]:
             state["order"].append(key)
@@ -1415,6 +1598,8 @@ def review_opportunities(root=None, *, tiers=None, min_score=None, include_incom
     )
     summaries = []
     discovery_filters = (state.get("last_discovery") or {}).get("filters") or {}
+    if not isinstance(discovery_filters, dict):
+        discovery_filters = {}
     max_days = discovery_filters.get("max_days", 7)
     try:
         max_days = int(max_days)
@@ -1490,7 +1675,9 @@ def render_review_text(report: dict) -> str:
     if filtered:
         lines.append(f"Filtered during discovery ({len(filtered)}):")
         for item in filtered[:20]:
-            job = item.get("job", {})
+            if not isinstance(item, dict):
+                continue
+            job = item.get("job") if isinstance(item.get("job"), dict) else {}
             lines.append(f"  - {job.get('title', '?')} @ {job.get('company', '?')}: "
                          f"{item.get('reason')}")
     return "\n".join(lines)
@@ -2813,7 +3000,7 @@ def submission_review(root=None, key=None) -> dict:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
     blockers = _submission_blockers(entry, root)
     ready = not blockers
-    if ready and entry.get("state") not in (STAGE_SUBMITTED, STAGE_FOLLOW_UP):
+    if ready and not is_submission_protected(entry):
         if entry.get("state") != STAGE_READY_SUBMISSION:
             _transition(entry, STAGE_READY_SUBMISSION, "submission review passed")
             state["opportunities"][key] = entry

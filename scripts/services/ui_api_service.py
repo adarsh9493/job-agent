@@ -729,6 +729,8 @@ def get_opportunity(key: str, root=None) -> dict:
         submission_view["tracker_error"] = _redact_paths(submission_view["tracker_error"], root)
     state = workflow_service.load_workflow_state(root)
     discovery_filters = (state.get("last_discovery") or {}).get("filters") or {}
+    if not isinstance(discovery_filters, dict):
+        discovery_filters = {}
     try:
         max_days = int(discovery_filters.get("max_days", 7))
     except (TypeError, ValueError):

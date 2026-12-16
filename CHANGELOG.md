@@ -5,6 +5,38 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 9.3 - targeted audit remediation (2026-12-16)
+
+- **M5 nested-state validation and recovery:** strengthened `_valid_top_level_workflow_state`,
+  `_valid_match_data`, `_valid_opportunity_entry`, and `_valid_workflow_state` to validate
+  `filtered`/`omitted` dictionary items, `last_discovery` nested filters/warnings/quality/
+  scan-report/count fields, required match keys (`job`, `tier`, `match_score`,
+  `preference_mismatches`), nested job/ranking/score-breakdown/constraint-evaluation types, and
+  related nested fields. `load_workflow_state` now salvages valid sibling entries, order, and
+  history for both malformed entries and malformed top-level fields while preserving the original
+  file as the hashed corrupt backup; malformed top-level fields reset safely instead of hiding
+  siblings or producing API 500s. Added defensive filter checks in review/detail consumers and
+  render-review filtering.
+- **M3 redaction edge cases:** POSIX paths containing spaces are redacted as a whole while keeping
+  trailing diagnostics; sensitive query parameter assignment redaction preserves trailing unrelated
+  query parameters after `token=`, `secret=`, `password=`, `api_key=`, and `key=`; quoted credential
+  values with spaces redact completely; plain `key=` assignments and non-Bearer authorization schemes
+  (for example `Authorization: Token ...`) are redacted; `redact_secrets` shares the safer
+  assignment handling. Non-secret `work_authorization` remains preserved.
+- **H2 consistency and test quality:** `submission_review` now uses centralized
+  `is_submission_protected(entry)` before any transition, preventing hand-edited submitted records
+  with an inconsistent stage from transitioning to `Ready for submission` while keeping follow-up
+  notes and idempotent tracker sync available. Corrected the tautological PDF assertion in
+  `test_selecting_other_opportunity_does_not_touch_submitted_record` to compare real before/after
+  bytes.
+- **Regression coverage/validation:** extended `tests/test_phase9_2_remediation.py` with Phase 9.3
+  M5 malformed top-level/entry-match fixtures through API list/detail/ranking paths, M3 redaction
+  edge and nested persisted warning tests, and H2 inconsistent-state protection tests (21 focused
+  tests). Full suite in a disposable isolated repository copy (with `.git` included, real
+  `my_profile/` and legacy `data/` excluded): **307 tests / 0 failures / 1 skipped** (optional
+  personal-name privacy scan); all 5 Chromium browser tests passed; `validate_all.py` green in the
+  isolated copy. No live network validation was run.
+
 ### Phase 9.2 - follow-up audit remediation (2026-12-16)
 
 - **H2 centralized submitted/follow-up lock:** `workflow_service.is_submission_protected` is now the

@@ -323,9 +323,10 @@ unsupported companies, successful empty boards, malformed/incomplete records, an
 checks distinctly; the existing workflow has no automatic JD fetcher, so attach, paste, or replace
 the JD for evaluated roles (failed attaches preserve existing data). Invalid profiles route to a
 recovery screen with guidance and are never overwritten; a corrupt workflow state file is preserved
-as a `.corrupt-<hash>.json` backup before recovery, and a single malformed opportunity entry is
-isolated while valid sibling entries/order/history remain active with controlled errors for the
-malformed key. The local API adapter and security behavior are documented in
+as a `.corrupt-<hash>.json` backup before recovery; malformed top-level workflow fields (filtered,
+omitted, last-discovery metadata) and malformed match entries are detected before consumers run,
+while valid sibling entries/order/history remain active with controlled errors for malformed keys.
+The local API adapter and security behavior are documented in
 [scripts/services/README.md](scripts/services/README.md) and [README.md](README.md).
 
 ## End-to-end workflow commands
