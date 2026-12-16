@@ -47,6 +47,10 @@ def _emit(payload) -> None:
                      separators=(",", ":")))
 
 
+def _emit_text(text) -> None:
+    print(privacy.redact_text(text))
+
+
 def _load_postings(args) -> list:
     if args.postings:
         data = json.loads(Path(args.postings).read_text(encoding="utf-8-sig"))
@@ -191,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
             include_incomplete=not args.no_incomplete, show_omitted=True,
         )
         if args.text:
-            print(result["text"])
+            _emit_text(result["text"])
         else:
             _emit(result)
         return 0

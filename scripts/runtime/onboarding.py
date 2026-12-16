@@ -43,6 +43,10 @@ def _emit(payload) -> None:
                      separators=(",", ":")))
 
 
+def _emit_text(text) -> None:
+    print(privacy.redact_text(text))
+
+
 def _parse_value(text: str):
     try:
         return json.loads(text)
@@ -98,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "status":
         report = readiness.build_readiness_report()
         if args.text:
-            print(readiness.render_report_text(report))
+            _emit_text(readiness.render_report_text(report))
         else:
             _emit(report)
         return 0

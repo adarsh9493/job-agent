@@ -40,6 +40,13 @@ from services import (  # noqa: E402
 
 TODAY = date.today()
 
+
+def run_cli(script: str, *args: str, env: dict):
+    return subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "runtime" / script), *args],
+        cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+    )
+
 STRONG_PROFILE = {
     "schema_version": 1,
     "identity": {
@@ -1343,7 +1350,7 @@ class M3Phase94RedactionBoundaryTests(unittest.TestCase):
         exact_cases = [
             (f"{user_docs}/ permission denied", "[local path] permission denied",
              ("alice", "My Documents", "Documents", "folder")),
-            (f"{user_docs} permission denied", "[local path] permission denied",
+            (f"{user_docs} permission denied", "[local path]",
              ("alice", "My Documents", "Documents")),
             (f"{user_docs}/", "[local path]", ("alice", "My Documents", "Documents")),
             (f"{var_dir} permission denied", "[local path] permission denied",
@@ -1374,7 +1381,7 @@ class M3Phase94RedactionBoundaryTests(unittest.TestCase):
             (f"{windows_dir}\\ permission denied",
              "[local path] permission denied", ("Program Files", "My App", "App\\")),
             (f"{windows_dir} permission denied",
-             "[local path] permission denied", ("Program Files", "My App", "App")),
+             "[local path]", ("Program Files", "My App", "App")),
             (
                 f"{windows_dir}\\out.txt?token=hidden123&job=7",
                 "[local path]?token=[REDACTED]&job=7",
@@ -1566,23 +1573,23 @@ class M3Phase95RedactionBoundaryTests(unittest.TestCase):
         lower_win_dir = _fake_windows_path("Program Files", "my app")
         lower_win_other = _fake_windows_path("Users", "bob", "two.txt")
         exact_cases = [
-            (f"{lower_docs} permission denied", "[local path] permission denied",
+            (f"{lower_docs} permission denied", "[local path]",
              ("alice", "my documents", "documents")),
-            (f"{lower_docs} failed and {other}", "[local path] failed and [local path]",
+            (f"{lower_docs} failed and {other}", "[local path] [local path]",
              ("alice", "my documents", "documents")),
             (f"{_fake_posix_user_path('alice', 'my  documents')} permission denied",
-             "[local path] permission denied",
+             "[local path]",
              ("alice", "my  documents", "documents")),
-            (f"{lower_win_dir} permission denied", "[local path] permission denied",
+            (f"{lower_win_dir} permission denied", "[local path]",
              ("Program Files", "my app", "app")),
             (f"{lower_win_dir} failed and {lower_win_other}",
-             "[local path] failed and [local path]",
+             "[local path] [local path]",
              ("my app", "app", "bob", "two.txt")),
             (f"{_fake_posix_user_path('alice', 'my Documents')} permission denied",
-             "[local path] permission denied",
+             "[local path]",
              ("alice", "my Documents", "Documents")),
             (f"{_fake_posix_user_path('alice', 'MY DOCUMENTS')} permission denied",
-             "[local path] permission denied",
+             "[local path]",
              ("alice", "MY DOCUMENTS", "DOCUMENTS")),
             (f"{_fake_posix_user_path('alice', 'my documents')}/ permission denied",
              "[local path] permission denied",
@@ -1608,7 +1615,7 @@ class M3Phase95RedactionBoundaryTests(unittest.TestCase):
         self.assertEqual(privacy.redact_text(ordinary), ordinary)
         self.assertEqual(
             privacy.redact_text(f"error:{lower_docs} permission denied"),
-            "error:[local path] permission denied",
+            "error:[local path]",
         )
 
     def test_local_file_urls_and_remote_url_boundaries(self):
@@ -1803,7 +1810,8 @@ class M3Phase95RedactionBoundaryTests(unittest.TestCase):
                 for fragment in ("alice", "my documents", "documents", "other.txt",
                                  "SECRETRESP", "NONCE123"):
                     self.assertNotIn(fragment, text)
-                self.assertIn("failed and", text)
+                self.assertIn("[local path] [local path]; Authorization: [REDACTED]",
+                              text)
                 self.assertIn("permission denied", text)
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1829,9 +1837,241 @@ class M3Phase95RedactionBoundaryTests(unittest.TestCase):
                 for fragment in ("alice", "my documents", "documents", "board.txt",
                                  "other.txt", "RESPONSE123", "NONCE123"):
                     self.assertNotIn(fragment, text)
-                self.assertIn("[local path] failed and [local path]", text)
+                self.assertIn("[local path] [local path]", text)
                 self.assertIn("file:///[local path] permission denied", text)
                 self.assertIn("Authorization: [REDACTED] trailing", text)
+
+
+class M3Phase96PrivacyBoundaryTests(unittest.TestCase):
+    def test_structural_path_spans_and_unquoted_ambiguity(self):
+        win_sep = chr(92)
+        cases = [
+            (f"{_fake_posix_user_path('alice', 'my failed project')} permission denied",
+             "[local path]", ("alice", "my failed project")),
+            (_fake_posix_user_path("alice", "failed projects archive"),
+             "[local path]", ("alice", "failed projects archive")),
+            (_fake_posix_user_path("alice", "permission denied documents"),
+             "[local path]", ("alice", "permission denied documents")),
+            (_fake_posix_user_path("alice", "copied to archive"),
+             "[local path]", ("alice", "copied to archive")),
+            (_fake_posix_user_path("alice", "and another folder"),
+             "[local path]", ("alice", "and another folder")),
+            (_fake_windows_path("Users", "alice", "my failed project", "resume.pdf"),
+             "[local path]", ("alice", "my failed project", "resume.pdf")),
+            (_fake_windows_path("Users", "alice", "permission denied documents",
+                                "resume.pdf"),
+             "[local path]", ("alice", "permission denied documents", "resume.pdf")),
+            (_fake_windows_path("Users", "alice", "next generation tools", "resume.pdf"),
+             "[local path]", ("alice", "next generation tools", "resume.pdf")),
+            (f"file://{_fake_posix_user_path('alice', 'my failed project', 'board.txt')} "
+             "permission denied",
+             "file:///[local path] permission denied",
+             ("alice", "my failed project", "board.txt")),
+            ("file:///"
+             + _fake_windows_path("Users", "alice", "my failed project", "resume.pdf")
+             .replace(win_sep, "/") + " permission denied",
+             "file:///[local path] permission denied",
+             ("alice", "my failed project", "resume.pdf")),
+            (f'"{_fake_posix_user_path("alice", "My Documents", "board.txt")}" '
+             "permission denied",
+             '"[local path]" permission denied',
+             ("alice", "My Documents", "board.txt")),
+            (f"Could not open {_fake_posix_user_path('alice', 'My Documents')}: "
+             "permission denied",
+             "Could not open [local path]: permission denied",
+             ("alice", "My Documents")),
+            (f"failed at {_fake_posix_user_path('alice', 'My Documents', 'board.txt')}. "
+             "Next step",
+             "failed at [local path]. Next step", ("alice", "board.txt")),
+            (f"{_fake_posix_user_path('alice', 'my  repeated  spaces_2')} and "
+             f"{_fake_posix_path('var', 'tmp', 'another-folder', 'v3.txt')} failed",
+             "[local path] [local path] failed",
+             ("alice", "repeated", "spaces_2", "another-folder", "v3.txt")),
+            (f"error: {_fake_windows_path('Users', 'alice', 'Fixture Folder', 'resume_v2.pdf')}"
+             "; retry",
+             "error: [local path]; retry",
+             ("alice", "Fixture Folder", "resume_v2.pdf")),
+            (f"file: {_fake_posix_user_path('alice', 'My Documents', 'report.txt')} "
+             "(permission denied)",
+             "file: [local path] (permission denied)",
+             ("alice", "My Documents", "report.txt")),
+        ]
+        for raw, expected, fragments in cases:
+            with self.subTest(raw=raw):
+                output = privacy.redact_text(raw)
+                self.assertEqual(output, expected)
+                for fragment in fragments:
+                    self.assertNotIn(fragment, output)
+                self.assertEqual(privacy.redact_text(output), output)
+
+        # With unquoted whitespace after a directory-like path and no structural
+        # delimiter, the scanner cannot know whether remaining words are directories
+        # or prose; it consumes them (privacy over prose) rather than guessing.
+        for raw, expected in (
+            (f"Path {_fake_posix_user_path('alice', 'My Documents')} caused an exception",
+             "Path [local path]"),
+            (f"Could not open {_fake_posix_user_path('alice', 'My Documents')} today",
+             "Could not open [local path]"),
+            (f"Path {_fake_posix_user_path('alice', 'My Documents')} needs attention",
+             "Path [local path]"),
+            (f"{_fake_posix_user_path('alice', 'My Documents')} permission denied",
+             "[local path]"),
+            (f"{_fake_windows_path('Program Files', 'My App')} permission denied",
+             "[local path]"),
+            (f"{_fake_posix_user_path('alice', 'my documents')} permission denied",
+             "[local path]"),
+        ):
+            with self.subTest(ambiguous=raw):
+                output = privacy.redact_text(raw)
+                self.assertEqual(output, expected)
+                for fragment in ("alice", "My Documents", "my documents", "Program Files",
+                                 "My App"):
+                    self.assertNotIn(fragment, output)
+                self.assertEqual(privacy.redact_text(output), output)
+
+        # A trailing separator or a file-like final component is a reliable
+        # boundary, so following diagnostic prose is preserved.
+        for raw, expected in (
+            (f"{_fake_posix_user_path('alice', 'My Documents')}/ permission denied",
+             "[local path] permission denied"),
+            (f"{_fake_windows_path('Program Files', 'My App')}{win_sep} permission denied",
+             "[local path] permission denied"),
+            (f"{_fake_posix_user_path('alice', 'My Documents', 'board.txt')} permission denied",
+             "[local path] permission denied"),
+        ):
+            with self.subTest(delimited=raw):
+                output = privacy.redact_text(raw)
+                self.assertEqual(output, expected)
+                self.assertEqual(privacy.redact_text(output), output)
+
+    def test_remote_file_urls_unc_and_https_boundary(self):
+        win_sep = chr(92)
+        unc_path = win_sep * 2 + win_sep.join(
+            ("server", "share", "Users", "alice", "file.txt")
+        )
+        https_path = ("https://example.com"
+                      f"{_fake_posix_user_path('alice', 'file.txt')}"
+                      "?token=secret&job=7")
+        expected_https = ("https://example.com"
+                          f"{_fake_posix_user_path('alice', 'file.txt')}"
+                          "?token=[REDACTED]&job=7")
+        cases = [
+            (f"file://server/share{_fake_posix_user_path('alice', 'file.txt')} "
+             "permission denied",
+             "file://[remote]/[local path] permission denied",
+             ("server", "share", "alice", "file.txt")),
+            ('"file://nas.example/private share/department/resume.pdf" failed',
+             '"file://[remote]/[local path]" failed',
+             ("nas.example", "private share", "department", "resume.pdf")),
+            (f"{unc_path} permission denied",
+             "[local path] permission denied",
+             ("server", "share", "alice", "file.txt")),
+            (https_path, expected_https, ("secret",)),
+        ]
+        for raw, expected, fragments in cases:
+            with self.subTest(raw=raw):
+                output = privacy.redact_text(raw)
+                self.assertEqual(output, expected)
+                for fragment in fragments:
+                    self.assertNotIn(fragment, output)
+                self.assertEqual(privacy.redact_text(output), output)
+        for already_redacted in ("file://[remote]/[local path] permission denied",
+                                 "file:///[local path] permission denied"):
+            self.assertEqual(privacy.redact_text(already_redacted), already_redacted)
+
+    def test_submission_tracker_errors_redacted_before_persistence_and_api(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+            key = discovered["opportunities"][0]["workflow_key"]
+            folder = write_tailoring_config(root, key)
+            self.assertTrue(wf.prepare_resume(root, key, builder=fake_builder)["ok"])
+            self.assertTrue(wf.approve_resume(root, key, approve=True)["ok"])
+            self.assertTrue(wf.mark_questions_reviewed(root, key, confirm=True)["ok"])
+            self.assertTrue(wf.approve_submission(root, key, approve=True)["ok"])
+
+            tracker_file = _fake_posix_user_path("alice", "My Documents", "tracker.xlsx")
+            error = (
+                "PermissionError: [Errno 13] Permission denied: "
+                f"'{tracker_file}'; token=TRACKER_SECRET"
+            )
+            with mock.patch.object(
+                tracker_service, "add_application",
+                return_value={"ok": False, "error": error,
+                              "details": [{"message": error}]},
+            ):
+                status, response = call(
+                    root, "POST", f"/api/opportunities/{key}/submission/record",
+                    {"confirm": True},
+                )
+            self.assertEqual(status, 200, response)
+            response_text = json.dumps(response, ensure_ascii=False)
+            persisted_text = profile_paths.workflow_path(root).read_text(encoding="utf-8")
+            for text in (response_text, persisted_text):
+                for fragment in ("alice", "My Documents", "tracker.xlsx", "TRACKER_SECRET"):
+                    self.assertNotIn(fragment, text)
+                self.assertIn("PermissionError", text)
+                self.assertIn("Permission denied", text)
+                self.assertIn("[local path]", text)
+                self.assertIn("[REDACTED]", text)
+            self.assertEqual(response["tracker_warning"],
+                             "PermissionError: [Errno 13] Permission denied: "
+                             "'[local path]'; token=[REDACTED]")
+            state = wf.load_workflow_state(root)
+            entry = state["opportunities"][key]
+            self.assertEqual(entry["submission"]["tracker_error"],
+                             response["tracker_warning"])
+            self.assertFalse(any(fragment in str(entry["submission"].get("tracker", ""))
+                                 for fragment in ("alice", "TRACKER_SECRET")))
+            self.assertTrue(folder.is_dir())
+            self.assertEqual(
+                privacy.redact_sensitive({
+                    "work_authorization": {"status": "US citizen"},
+                    "errors": [{"message": error}, error],
+                })["work_authorization"],
+                {"status": "US citizen"},
+            )
+
+    def test_cli_text_adapters_redact_paths_and_preserve_useful_output(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir, tracker=True)
+            marker = _fake_posix_user_path("alice", "My Documents", "private marker")
+            unsafe_title = f"ADAS Validation Engineer {marker}"
+            discovered = wf.discover_jobs(
+                root, [posting(title=unsafe_title)], today=TODAY
+            )
+            self.assertTrue(discovered["ok"], discovered)
+            folder = Path(wf.select_opportunity(
+                root, discovered["opportunities"][0]["workflow_key"]
+            )["folder"])
+            env = {**os.environ, profile_paths.ENV_VAR: str(root),
+                   "PYTHONDONTWRITEBYTECODE": "1"}
+
+            review = run_cli("workflow.py", "review", "--text", env=env)
+            self.assertEqual(review.returncode, 0, review.stderr)
+            self.assertIn("ADAS Validation Engineer", review.stdout)
+            self.assertIn("Tier: A", review.stdout)
+            self.assertNotIn(marker, review.stdout)
+            self.assertNotIn(_fake_posix_path("Users", "alice"), review.stdout)
+            self.assertIn("[local path]", review.stdout)
+
+            ranked = run_cli(
+                "match_job.py", "rank", "--job-folder", str(folder), "--text", env=env
+            )
+            self.assertEqual(ranked.returncode, 0, ranked.stderr)
+            self.assertNotIn(marker, ranked.stdout)
+            self.assertNotIn(str(root), ranked.stdout)
+
+            status = run_cli("onboarding.py", "status", "--text", env=env)
+            self.assertEqual(status.returncode, 0, status.stderr)
+            self.assertIn("Profile root:", status.stdout)
+            self.assertIn("Overall:", status.stdout)
+            self.assertNotIn(str(root), status.stdout)
+            self.assertNotIn("alice", status.stdout)
+
+            structured = run_cli("onboarding.py", "status", env=env)
+            self.assertEqual(structured.returncode, 0, structured.stderr)
+            self.assertNotIn(str(root), structured.stdout)
 
 
 if __name__ == "__main__":

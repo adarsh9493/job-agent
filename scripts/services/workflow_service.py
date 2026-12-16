@@ -3111,12 +3111,16 @@ def _sync_tracker_for_submission(entry: dict, root=None, note="") -> dict:
         if added.get("ok"):
             submission["tracker_recorded"] = True
             submission["tracker_error"] = ""
-            return added
-        submission["tracker_error"] = str(added.get("error", "tracker update failed"))
-        return added
+            return privacy.redact_sensitive(added, root=root)
+        safe_added = privacy.redact_sensitive(added, root=root)
+        submission["tracker_error"] = privacy.redact_text(
+            str(added.get("error", "tracker update failed")), root=root
+        )
+        return safe_added
     except Exception as error:
-        submission["tracker_error"] = str(error)
-        return {"ok": False, "status": "error", "error": str(error)}
+        safe_error = privacy.redact_text(str(error), root=root)
+        submission["tracker_error"] = safe_error
+        return {"ok": False, "status": "error", "error": safe_error}
 
 
 def record_submission(root=None, key=None, confirm=False, confirmation_file=None,
@@ -3144,9 +3148,10 @@ def record_submission(root=None, key=None, confirm=False, confirmation_file=None
     if confirmation_file is not None:
         path = Path(confirmation_file)
         if not path.is_file():
-            return {"ok": False, "error": f"confirmation file not found: {confirmation_file}",
+            return {"ok": False, "error": privacy.redact_text(
+                        f"confirmation file not found: {confirmation_file}", root=root),
                     "workflow_state": entry.get("state")}
-        submission["confirmation_file"] = str(path)
+        submission["confirmation_file"] = privacy.redact_text(str(path), root=root)
     tracker_result = _sync_tracker_for_submission(entry, root, note)
     submission.update({
         "submitted": True,

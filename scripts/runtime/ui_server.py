@@ -61,7 +61,7 @@ class UIHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", CSP)
 
     def _send_json(self, status: int, payload: dict) -> None:
-        body = json.dumps(privacy.redact_secrets(payload), ensure_ascii=False,
+        body = json.dumps(privacy.redact_sensitive(payload), ensure_ascii=False,
                           separators=(",", ":")).encode("utf-8")
         try:
             self.send_response(status)

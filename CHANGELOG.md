@@ -5,6 +5,24 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 9.6 - privacy output-boundary remediation
+
+- Replaced English diagnostic-word path endings with structural scanning. A path span ends at a
+  closing quote or bracket, sentence/structural punctuation followed by whitespace, a
+  query/fragment delimiter, whitespace after a dotted final component or trailing separator,
+  whitespace before another recognized absolute path, or the line ending. Ambiguous unquoted
+  directory paths containing spaces consume adjacent prose rather than risk a path-fragment
+  leak; quoting or separating the path preserves the prose. Phase 9.4/9.5 expectations for those
+  ambiguous directory paths were updated to the conservative rule.
+- Redacted UNC paths and remote `file://` authorities/paths. Ordinary HTTPS URL paths remain
+  intact, and sensitive query parameters continue to be masked.
+- Sanitized tracker errors before workflow-state persistence and independently at API and HTTP
+  serialization boundaries. Error context remains available in redacted form.
+- Routed workflow review, match ranking, and onboarding readiness text output through shared
+  redaction, in addition to JSON output.
+- Added regressions for audit findings AUD-95-01 through AUD-95-05: boundary-word path names,
+  remote file URLs, UNC shares, tracker exception persistence/API output, and CLI text modes.
+
 ### Phase 9.5 - privacy scanner and authorization remediation (2026-12-16)
 
 - **F-1 path boundaries:** `_scan_path_component` now accepts lowercase, mixed-case, uppercase, and

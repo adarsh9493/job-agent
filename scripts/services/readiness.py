@@ -326,4 +326,4 @@ def render_report_text(report: dict) -> str:
         lines.append("Next steps:")
         lines.extend(f"  {index}. {step}" for index, step in
                      enumerate(report["next_steps"], start=1))
-    return "\n".join(lines)
+    return privacy.redact_text("\n".join(lines))

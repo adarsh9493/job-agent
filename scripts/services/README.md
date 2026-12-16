@@ -127,14 +127,17 @@ Delegates workbook creation/schema to the existing `scripts/runtime/tracker.py` 
   (preserves the non-secret domain key `work_authorization`).
 - `redact_text(value, root=None)` — scans and redacts profile/POSIX/Windows absolute paths by
   component (including lowercase/mixed-case directories with spaces or repeated spaces, trailing
-  separators, multiple paths per line with intervening diagnostics preserved, paths immediately
-  followed by query parameters or punctuation, and local `file:///` POSIX/Windows URL paths while
-  leaving remote HTTPS URL paths intact), embedded URL credentials, bearer/non-Bearer authorization
+  separators, UNC shares, multiple paths per line with intervening diagnostics preserved when
+  structurally delimited, paths immediately followed by query parameters or punctuation, and
+  local/remote `file://` paths while leaving remote HTTPS URL paths intact), embedded URL
+  credentials, bearer/non-Bearer authorization
   tokens and multi-parameter authorization headers (Digest/custom parameters), quoted/escaped/
   unterminated credential values, plain secret assignments, and sensitive query parameters while
   preserving unrelated trailing query parameters, sentence punctuation, and actionable diagnostic
-  text. Ambiguous final directory/prose transitions use a conservative diagnostic-boundary word
-  list.
+  text. No language-based word list is used to infer path endings. Unquoted paths containing spaces
+  are inherently ambiguous: scanning continues through the candidate until a structural delimiter,
+  line break, or another recognized absolute path. This can consume adjacent prose; quote paths or
+  separate them with reliable punctuation when preserving the suffix matters.
 - `redact_sensitive(payload, root=None)` — recursive redaction for diagnostic payloads/responses
   and terminal adapter JSON output (paths, credentials, and secret keys); `redact_secrets` shares
   the quote-aware credential assignment and sensitive-query handling.

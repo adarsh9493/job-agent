@@ -86,6 +86,7 @@ def _is_secret_key(key) -> bool:
 
 _WINDOWS_PATH_START_RE = re.compile(r"(?<![A-Za-z0-9/])[A-Za-z]:[\\/]")
 _WINDOWS_DRIVE_PATH_RE = re.compile(r"[A-Za-z]:[\\/]")
+_UNC_PATH_START_RE = re.compile(r"(?<!\\)\\\\[^\\/\s]+[\\/][^\\/\s]+[\\/]")
 _POSIX_PATH_ROOTS = (
     "Users", "home", "var", "tmp", "etc", "opt", "mnt", "private", "root", "srv",
     "usr", "Volumes", "workspace", "data",
@@ -94,29 +95,20 @@ _POSIX_PATH_START_RE = re.compile(
     r"(?<![\w/])/(?:" + "|".join(sorted(_POSIX_PATH_ROOTS, key=len, reverse=True)) +
     r")(?![A-Za-z0-9_.-])"
 )
-_FILE_URL_PREFIX_RE = re.compile(r"(?i)\bfile:(?://(?:localhost)?)?")
+_FILE_URL_PATH_RE = re.compile(r"(?i)\bfile:")
+_FILE_URL_REDACTED_RE = re.compile(r"(?i)file://(?:\[remote\])?/\[local path\]")
 _FILE_URL_POSIX_PATH_RE = re.compile(
     r"/(?:" + "|".join(sorted(_POSIX_PATH_ROOTS, key=len, reverse=True)) +
     r")(?![A-Za-z0-9_.-])"
 )
-# Characters that delimit a path in diagnostic prose. Path candidates never consume
-# query strings or surrounding punctuation; those are preserved for other redactors.
-_PATH_DELIMITERS = frozenset("\"'<>|,;:()[]{}?#&=")
-_PATH_WORD_MARKS = frozenset("._-~@#%+")
+# Structural characters that reliably end a path in diagnostic prose. No English
+# word list is consulted: unquoted paths containing spaces are inherently ambiguous
+# and are scanned conservatively to the next structural boundary.
+_PATH_QUERY_DELIMITERS = frozenset("?#&=")
+_PATH_CLOSERS = frozenset(")]}")
+_PATH_TRAILING_PUNCT = frozenset(".!?")
+_PATH_SEPARATORS = frozenset("\\/")
 _PATH_TRIM_PUNCT = ".,;:!?"
-_DIAGNOSTIC_BOUNDARY_WORDS = frozenset({
-    "permission", "denied", "fail", "failed", "failing", "failure", "error", "errors",
-    "warning", "warnings", "cannot", "cant", "can't", "could", "couldn't", "unable",
-    "not", "no", "such", "found", "missing", "invalid", "forbidden", "unavailable",
-    "unreachable", "timeout", "timed", "out", "code", "errno", "while", "when",
-    "during", "after", "before", "opening", "reading", "writing", "copying",
-    "copied", "successfully", "success", "complete", "completed", "trailing", "next",
-    "step", "more", "returned", "rejected", "exists", "already", "unexpected",
-    "because", "but", "and", "or", "to", "from", "at", "in", "on", "by", "with",
-    "without", "for", "is", "are", "was", "were", "has", "had", "have", "does",
-    "did", "do", "see", "check", "please", "try", "again", "details", "detail",
-    "info", "debug", "unreadable", "readable", "locked", "busy",
-})
 _SENSITIVE_QUERY_RE = re.compile(
     r"(?i)([?&](?:access_token|refresh_token|id_token|access[_-]?key|secret[_-]?key|"
     r"api[_-]?key|apikey|key|authorization|auth[_-]?token|sessionid|session|password|"
@@ -139,94 +131,108 @@ _CREDENTIAL_VALUE_STOP = frozenset("&;,()<>|#")
 _TRAILING_VALUE_PUNCT = frozenset(".,;:!?")
 
 
-def _is_path_word(token: str) -> bool:
-    if not token:
-        return False
-    if token[0].isupper() or any(char.isdigit() for char in token):
-        return True
-    return any(char in _PATH_WORD_MARKS for char in token)
+def _line_end(text: str, start: int) -> int:
+    length = len(text)
+    index = start
+    while index < length and text[index] not in "\r\n":
+        index += 1
+    return index
 
 
-def _is_diagnostic_boundary(token: str) -> bool:
-    cleaned = token.strip("\"'()[]{}.,;:!?").lower()
-    return bool(cleaned) and cleaned in _DIAGNOSTIC_BOUNDARY_WORDS
+def _quote_for_path_start(text: str, start: int) -> str | None:
+    """Return the quote immediately enclosing ``start``, if any."""
+    if start > 0 and text[start - 1] in "\"'":
+        return text[start - 1]
+    return None
 
 
-def _scan_path_component(text: str, start: int, separators: frozenset[str]) -> int:
-    """Return the end index of one path component starting at ``start``.
+def _trim_path_punctuation(text: str, index: int) -> int:
+    while index > 0 and text[index - 1] in _PATH_TRIM_PUNCT:
+        index -= 1
+    return index
 
-    Components followed by a path separator may contain arbitrary spaces, including
-    lowercase, mixed-case, uppercase, and repeated spaces (for example
-    ``Program Files/``, ``My Documents/``, or ``my documents/``). For a final component
-    or directory without a trailing separator, space-separated tokens are included
-    until a recognized diagnostic boundary word, a filename token (containing a dot)
-    followed by more prose, or surrounding punctuation. A separator immediately after
-    accepted path tokens (including after a trailing space) continues the path; if a
-    diagnostic boundary was hit first, the path stops and prose is preserved.
 
-    This intentionally uses a conservative diagnostic-word boundary list for
-    ambiguous final directory names; the first component token is always included and
-    trailing sentence punctuation is left outside the path.
+def _path_starts_at(text: str, index: int) -> bool:
+    """True when a recognized absolute path begins exactly at ``index``."""
+    return bool(
+        _POSIX_PATH_START_RE.match(text, index)
+        or _WINDOWS_DRIVE_PATH_RE.match(text, index)
+        or _UNC_PATH_START_RE.match(text, index)
+    )
+
+
+def _is_file_like_component(component: str) -> bool:
+    return "." in component and component not in (".", "..")
+
+
+def _scan_path_span(text: str, start: int, separators: frozenset[str]) -> int:
+    """Return the end index of the path starting at ``start``.
+
+    The span ends at the matching quote when the path starts inside quotes, at a
+    line break, at a query/fragment delimiter, at sentence or structural
+    punctuation followed by whitespace or end of text, at a closing bracket
+    followed by whitespace or punctuation, at whitespace followed by another
+    recognized absolute path, or at whitespace after a file-like component (one
+    containing a dot) or a trailing separator.
+
+    Any other whitespace is ambiguous: an unquoted directory name may contain
+    spaces and prose may follow it, so scanning continues to the next reliable
+    boundary. This can redact adjacent prose; privacy takes precedence over
+    guessing where a directory name ends. Quoting or separating the path restores
+    the surrounding prose.
     """
     length = len(text)
-    segment_end = start
-    while segment_end < length:
-        char = text[segment_end]
-        if char in separators or char in "\r\n" or char in _PATH_DELIMITERS:
-            break
-        segment_end += 1
-    raw = text[start:segment_end]
-    tokens = list(re.finditer(r"\S+", raw))
-    if not tokens:
-        return start
-    end = start + tokens[0].end()
-    file_like = "." in tokens[0].group(0)
-    accepted_all = True
-    for match in tokens[1:]:
-        token = match.group(0)
-        if file_like or _is_diagnostic_boundary(token):
-            accepted_all = False
-            break
-        end = start + match.end()
-        if "." in token:
-            file_like = True
-    if (accepted_all and segment_end < length and text[segment_end] in separators
-            and not text[start + tokens[-1].end():segment_end].strip()):
-        # Separator immediately follows the component (allowing trailing whitespace
-        # before an otherwise path-like continuation).
-        return segment_end
-    while end > start and text[end - 1] in _PATH_TRIM_PUNCT:
-        end -= 1
-    return end
-
-
-def _scan_path_end(text: str, root_end: int, separators: frozenset[str]) -> int:
-    length = len(text)
-    index = root_end
+    quote = _quote_for_path_start(text, start)
+    if quote is not None:
+        close = text.find(quote, start)
+        return close if close >= 0 else _line_end(text, start)
+    index = start
+    component_start = start
     while index < length:
         char = text[index]
+        if char in "\r\n":
+            break
         if char in separators:
-            remaining = index + 1
-            if remaining >= length or text[remaining].isspace() \
-                    or text[remaining] in _PATH_DELIMITERS:
-                # Preserve a trailing separator as part of the directory path.
-                return remaining
-            component_end = _scan_path_component(text, remaining, separators)
-            if component_end <= remaining:
-                return remaining
-            index = component_end
-            if index < length and text[index] not in separators:
-                return index
+            component_start = index + 1
+            index += 1
             continue
-        if char.isspace() or char in _PATH_DELIMITERS:
-            return index
-        component_end = _scan_path_component(text, index, separators)
-        if component_end <= index:
-            return index
-        index = component_end
-        if index < length and text[index] not in separators:
-            return index
-    return index
+        if char in _PATH_QUERY_DELIMITERS:
+            break
+        if char in _PATH_TRAILING_PUNCT:
+            run_end = index
+            while run_end < length and text[run_end] in _PATH_TRAILING_PUNCT:
+                run_end += 1
+            if run_end >= length or text[run_end].isspace():
+                break
+            index = run_end
+            continue
+        if char in ";,:":
+            if index + 1 >= length or text[index + 1].isspace():
+                break
+            index += 1
+            continue
+        if char in _PATH_CLOSERS:
+            following = text[index + 1:index + 2]
+            if not following or following.isspace() or following in ";,.":
+                break
+            index += 1
+            continue
+        if char.isspace():
+            next_index = index
+            while (next_index < length and text[next_index].isspace()
+                   and text[next_index] not in "\r\n"):
+                next_index += 1
+            if next_index >= length or text[next_index] in "\r\n":
+                break
+            if _path_starts_at(text, next_index):
+                break
+            if not text[component_start:index].strip() or _is_file_like_component(
+                    text[component_start:index]):
+                break
+            index = next_index
+            continue
+        index += 1
+    return _trim_path_punctuation(text, index)
 
 
 def _inside_remote_url(text: str, start: int) -> bool:
@@ -245,7 +251,7 @@ def _redact_path_pattern(text: str, start_re, separators: frozenset[str]) -> str
         start = match.start()
         if start < position or _inside_remote_url(text, start):
             continue
-        end = _scan_path_end(text, match.end(), separators)
+        end = _scan_path_span(text, start, separators)
         if end <= start:
             continue
         pieces.append(text[position:start])
@@ -258,51 +264,62 @@ def _redact_path_pattern(text: str, start_re, separators: frozenset[str]) -> str
 
 
 def _redact_file_urls(text: str) -> str:
-    """Redact local filesystem paths embedded in ``file:`` URLs.
+    """Redact local and remote ``file:`` URL authorities and paths.
 
-    Only local paths rooted at recognized POSIX roots or a Windows drive path are
-    matched; ordinary HTTPS URLs are left untouched. The safe URL prefix
-    ``file:///`` is retained before the path marker.
+    Ordinary HTTPS URLs are left untouched. ``file://localhost/...`` and
+    authority-less ``file:///...`` URLs become ``file:///[local path]``; remote
+    authorities become ``file://[remote]/[local path]``. Query strings and
+    fragments outside the path span are preserved for the other redactors.
     """
     pieces = []
     position = 0
-    for match in _FILE_URL_PREFIX_RE.finditer(text):
+    for match in _FILE_URL_PATH_RE.finditer(text):
         start = match.start()
-        if start < position:
+        if start < position or _FILE_URL_REDACTED_RE.match(text, start):
             continue
-        path_start = match.end()
-        remainder = text[path_start:]
-        if remainder.startswith("/") and len(remainder) > 1 \
-                and re.match(r"[A-Za-z]:[\\/]", remainder[1:]):
-            path_start += 1
-        path_start_for_match = path_start
-        windows_match = _WINDOWS_DRIVE_PATH_RE.match(text, path_start_for_match)
+        cursor = match.end()
+        authority = ""
+        if text.startswith("//", cursor):
+            cursor += 2
+            authority_start = cursor
+            while (cursor < len(text)
+                   and text[cursor] not in "/\\?# \t\r\n\"'<>"):
+                cursor += 1
+            authority = text[authority_start:cursor]
+        path_start = cursor
+        windows_match = _WINDOWS_DRIVE_PATH_RE.match(text, path_start)
+        if windows_match is None and text.startswith("/", path_start):
+            windows_match = _WINDOWS_DRIVE_PATH_RE.match(text, path_start + 1)
+            if windows_match is not None:
+                path_start += 1
         if windows_match is not None:
-            path_end = _scan_path_end(
-                text, windows_match.end(), frozenset("\\/")
-            )
+            path_end = max(_scan_path_span(text, path_start, _PATH_SEPARATORS),
+                           windows_match.end())
+        elif _FILE_URL_POSIX_PATH_RE.match(text, path_start) is not None:
+            path_end = _scan_path_span(text, path_start, _PATH_SEPARATORS)
+        elif path_start < len(text) and text[path_start] in "/\\":
+            path_end = _scan_path_span(text, path_start, _PATH_SEPARATORS)
         else:
-            posix_match = _FILE_URL_POSIX_PATH_RE.match(text, path_start_for_match)
-            if posix_match is None:
-                continue
-            path_end = _scan_path_end(text, posix_match.end(), frozenset("/"))
-        if path_end <= path_start_for_match:
             continue
+        if path_end <= path_start:
+            continue
+        quote = _quote_for_path_start(text, start)
+        if quote is not None:
+            close = text.find(quote, path_start)
+            path_end = close if close >= 0 else _line_end(text, path_start)
+            if path_end <= path_start:
+                continue
         pieces.append(text[position:start])
-        pieces.append("file:///[local path]")
+        if (authority and authority.lower() != "localhost"
+                and not re.fullmatch(r"[A-Za-z]:", authority)):
+            pieces.append("file://[remote]/[local path]")
+        else:
+            pieces.append("file:///[local path]")
         position = path_end
     if not pieces:
         return text
     pieces.append(text[position:])
     return "".join(pieces)
-
-
-def _line_end(text: str, start: int) -> int:
-    length = len(text)
-    index = start
-    while index < length and text[index] not in "\r\n":
-        index += 1
-    return index
 
 
 def _quoted_value_end(text: str, start: int) -> int | None:
@@ -512,7 +529,8 @@ def redact_text(value, *, root=None) -> str:
     text = _SENSITIVE_QUERY_RE.sub(lambda match: f"{match.group(1)}{REDACTED}", text)
     text = _redact_credential_strings(text)
     text = _redact_file_urls(text)
-    text = _redact_path_pattern(text, _WINDOWS_PATH_START_RE, frozenset("\\/"))
+    text = _redact_path_pattern(text, _UNC_PATH_START_RE, _PATH_SEPARATORS)
+    text = _redact_path_pattern(text, _WINDOWS_PATH_START_RE, _PATH_SEPARATORS)
     return _redact_path_pattern(text, _POSIX_PATH_START_RE, frozenset("/"))
 
 

@@ -660,6 +660,7 @@ class TerminalWorkflowTests(unittest.TestCase):
             self.assertIn("ADAS Validation Engineer", text_review.stdout)
             self.assertIn("https://example.com/job/1", text_review.stdout)
             self.assertIn("Tier: A", text_review.stdout)
+            self.assertNotIn(str(root), text_review.stdout)
 
             inspected = run_cli("workflow.py", "inspect", key, env=env)
             self.assertEqual(inspected.returncode, 0, inspected.stderr)
@@ -724,6 +725,11 @@ class TerminalWorkflowTests(unittest.TestCase):
             self.assertEqual(resume_payload["master_resume"], "[local path]")
             self.assertNotIn(str(root), resume.stdout)
             self.assertNotIn(str(source), resume.stdout)
+
+            status_text = run_cli("onboarding.py", "status", "--text", env=env)
+            self.assertEqual(status_text.returncode, 0, status_text.stderr)
+            self.assertIn("Profile root:", status_text.stdout)
+            self.assertNotIn(str(root), status_text.stdout)
 
 
 if __name__ == "__main__":

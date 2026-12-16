@@ -261,7 +261,10 @@ services and human approval gates as the terminal workflow.
   authorization tokens and multi-parameter authorization headers (for example Digest parameters),
   quoted/escaped/unterminated credential values, and sensitive query parameters (`token`, `key`,
   `api_key`, etc.) from API responses, CLI JSON output, and diagnostics while preserving actionable
-  error suffixes, sentence punctuation, and unrelated trailing query parameters, serves generated
+  error suffixes, sentence punctuation, and unrelated trailing query parameters. Unquoted local
+  paths with spaces are ambiguous and may consume adjacent prose; quoting or punctuation provides
+  a reliable boundary. UNC and remote `file://` paths are also redacted. The server independently
+  applies recursive path/credential redaction at response serialization. The UI serves generated
   PDFs only from
   approved profile directories after an allowlist check, never exposes vault/credentials, and
   preserves the Git-ignored profile root and `JOB_AGENT_PROFILE_DIR` isolation. Profile/resume

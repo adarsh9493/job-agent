@@ -65,6 +65,8 @@ def _sanitize(value):
         return cleaned
     if isinstance(value, list):
         return [_sanitize(item) for item in value]
+    if isinstance(value, str):
+        return privacy.redact_text(value)
     return value
 
 
@@ -555,7 +557,7 @@ def _workspace_view(root, key: str) -> dict:
         _raise_service_error(workspace, "not_found", "opportunity not found", root)
     resume = dict(workspace.get("resume") or {})
     resume["last_error"] = _redact_paths(resume.get("last_error", ""), root)
-    return _sanitize({
+    return _sanitize(privacy.redact_sensitive({
         "ok": True,
         "workflow_key": key,
         "workflow_state": workspace.get("workflow_state"),
@@ -568,7 +570,7 @@ def _workspace_view(root, key: str) -> dict:
         "documents": [_document_view(key, doc)
                       for doc in workspace.get("documents", [])],
         "resume": resume,
-    })
+    }, root=root))
 
 
 def _discovery_config(root=None) -> dict:
@@ -698,7 +700,7 @@ def list_opportunities(root=None, *, tiers=None, include_incomplete=True,
     )
     state = workflow_service.load_workflow_state(root)
     config = _discovery_config(root)
-    return _sanitize({
+    return _sanitize(privacy.redact_sensitive({
         "ok": True,
         "ranked": report.get("ranked", []),
         "omitted": report.get("omitted", []),
@@ -710,7 +712,7 @@ def list_opportunities(root=None, *, tiers=None, include_incomplete=True,
             "companies_status": config["companies_status"],
             "preferences": config["preferences"],
         }, root=root),
-    })
+    }, root=root))
 
 
 def get_opportunity(key: str, root=None) -> dict:
@@ -738,7 +740,7 @@ def get_opportunity(key: str, root=None) -> dict:
     freshness = job_normalization.freshness(
         info.get("job") or {}, max_days=max_days
     )
-    return _sanitize({
+    return _sanitize(privacy.redact_sensitive({
         "ok": True,
         "workflow_key": key,
         "workflow_state": info.get("workflow_state"),
@@ -779,7 +781,7 @@ def get_opportunity(key: str, root=None) -> dict:
             "verified_sources": match.get("candidate_sources", {}),
             "candidate_warnings": match.get("candidate_warnings", []),
         },
-    })
+    }, root=root))
 
 
 def select_opportunity_action(root, key: str) -> dict:
@@ -1099,7 +1101,7 @@ def record_submission_action(payload, root, key: str) -> dict:
     result = workflow_service.record_submission(root, key, confirm=True, note=note)
     if not result.get("ok"):
         _raise_service_error(result, "record_failed", "could not record submission", root)
-    response = _sanitize(result)
+    response = _sanitize(privacy.redact_sensitive(result, root=root))
     if response.get("recovery"):
         response["recovery"] = _redact_paths(response["recovery"], root)
     return response

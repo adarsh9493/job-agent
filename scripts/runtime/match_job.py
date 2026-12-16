@@ -41,6 +41,10 @@ def _emit(payload) -> None:
                      separators=(",", ":")))
 
 
+def _emit_text(text) -> None:
+    print(privacy.redact_text(text))
+
+
 def _read_text(path: str | None) -> str:
     if not path:
         return ""
@@ -171,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
             include_incomplete=not args.no_incomplete,
         )
         if args.text:
-            print(matching_service.explain_ranking(report["ranked"]))
+            _emit_text(matching_service.explain_ranking(report["ranked"]))
             if report["omitted"]:
                 print(f"omitted by explicit filters: {len(report['omitted'])}", file=sys.stderr)
         else:
