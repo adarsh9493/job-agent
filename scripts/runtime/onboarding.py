@@ -39,7 +39,8 @@ from services import (  # noqa: E402
 
 
 def _emit(payload) -> None:
-    print(json.dumps(privacy.redact_secrets(payload), ensure_ascii=False, separators=(",", ":")))
+    print(json.dumps(privacy.redact_sensitive(payload), ensure_ascii=False,
+                     separators=(",", ":")))
 
 
 def _parse_value(text: str):

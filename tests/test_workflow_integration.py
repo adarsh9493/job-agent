@@ -668,7 +668,12 @@ class TerminalWorkflowTests(unittest.TestCase):
             selected = run_cli("workflow.py", "select", key, env=env)
             self.assertEqual(selected.returncode, 0, selected.stderr)
             selected_payload = json.loads(selected.stdout)
-            folder = Path(selected_payload["folder"])
+            self.assertEqual(selected_payload["folder"], "[local path]")
+            self.assertNotIn(str(root), selected.stdout)
+            folders = [path for path in profile_paths.current_dir(root).iterdir()
+                       if path.is_dir()]
+            self.assertEqual(len(folders), 1)
+            folder = folders[0]
             self.assertTrue(folder.is_dir())
             (folder / "tailoring.json").write_text(
                 json.dumps(valid_tailoring_config(folder)), encoding="utf-8"
@@ -676,6 +681,7 @@ class TerminalWorkflowTests(unittest.TestCase):
             brief = run_cli("workflow.py", "prepare-resume", key, "--no-render", env=env)
             self.assertEqual(brief.returncode, 0, brief.stderr)
             self.assertTrue(json.loads(brief.stdout)["ok"])
+            self.assertNotIn(str(root), brief.stdout)
 
             # Explicit approval/confirmation gates are visible in CLI behavior too.
             resume_approve = run_cli("workflow.py", "review-resume", key, env=env)
@@ -685,6 +691,39 @@ class TerminalWorkflowTests(unittest.TestCase):
             record_refused = run_cli("workflow.py", "record-submission", key, env=env)
             self.assertEqual(record_refused.returncode, 1)
             self.assertEqual((ROOT / "my_profile").exists(), default_profile_existed)
+
+    def test_cli_adapters_redact_local_paths(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+            key = discovered["opportunities"][0]["workflow_key"]
+            selected = wf.select_opportunity(root, key)
+            folder = Path(selected["folder"])
+            env = {**os.environ, profile_paths.ENV_VAR: str(root),
+                   "PYTHONDONTWRITEBYTECODE": "1"}
+
+            matched = run_cli(
+                "match_job.py", "evaluate", "--job-folder", str(folder), env=env
+            )
+            self.assertEqual(matched.returncode, 0, matched.stderr)
+            payload = json.loads(matched.stdout)
+            self.assertEqual(payload["job"]["folder"], "[local path]")
+            self.assertNotIn(str(folder), matched.stdout)
+            self.assertNotIn(str(root), matched.stdout)
+
+            source = Path(temp_dir) / "fixture_resume.md"
+            source.write_text(
+                "Fixture User\nfixture@example.com | 555-010-0100\n"
+                "SKILLS\nPython, CANoe\n",
+                encoding="utf-8",
+            )
+            resume = run_cli("onboarding.py", "resume", str(source), env=env)
+            self.assertEqual(resume.returncode, 0, resume.stderr)
+            resume_payload = json.loads(resume.stdout)
+            self.assertEqual(resume_payload["artifact"], "[local path]")
+            self.assertEqual(resume_payload["master_resume"], "[local path]")
+            self.assertNotIn(str(root), resume.stdout)
+            self.assertNotIn(str(source), resume.stdout)
 
 
 if __name__ == "__main__":

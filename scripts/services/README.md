@@ -126,13 +126,18 @@ Delegates workbook creation/schema to the existing `scripts/runtime/tracker.py` 
 - `redact_secrets(payload)` — recursive redaction of secret-looking keys/strings for safe logging
   (preserves the non-secret domain key `work_authorization`).
 - `redact_text(value, root=None)` — scans and redacts profile/POSIX/Windows absolute paths by
-  component (including directory paths with spaces, trailing separators, multiple paths per line
-  with intervening diagnostics preserved, and paths immediately followed by query parameters),
-  embedded URL credentials, bearer/non-Bearer authorization tokens, quoted/escaped/unterminated
-  credential values, plain secret assignments, and sensitive query parameters while preserving
-  unrelated trailing query parameters, punctuation, and actionable diagnostic text.
-- `redact_sensitive(payload, root=None)` — recursive redaction for diagnostic payloads/responses;
-  `redact_secrets` shares the quote-aware credential assignment and sensitive-query handling.
+  component (including lowercase/mixed-case directories with spaces or repeated spaces, trailing
+  separators, multiple paths per line with intervening diagnostics preserved, paths immediately
+  followed by query parameters or punctuation, and local `file:///` POSIX/Windows URL paths while
+  leaving remote HTTPS URL paths intact), embedded URL credentials, bearer/non-Bearer authorization
+  tokens and multi-parameter authorization headers (Digest/custom parameters), quoted/escaped/
+  unterminated credential values, plain secret assignments, and sensitive query parameters while
+  preserving unrelated trailing query parameters, sentence punctuation, and actionable diagnostic
+  text. Ambiguous final directory/prose transitions use a conservative diagnostic-boundary word
+  list.
+- `redact_sensitive(payload, root=None)` — recursive redaction for diagnostic payloads/responses
+  and terminal adapter JSON output (paths, credentials, and secret keys); `redact_secrets` shares
+  the quote-aware credential assignment and sensitive-query handling.
 
 ## Full-JD matching services (Phase 5)
 

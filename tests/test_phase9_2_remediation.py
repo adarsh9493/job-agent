@@ -1559,5 +1559,280 @@ class M3Phase94RedactionBoundaryTests(unittest.TestCase):
                 self.assertIn("secret = [REDACTED]", text)
 
 
+class M3Phase95RedactionBoundaryTests(unittest.TestCase):
+    def test_lowercase_mixed_case_and_repeated_space_paths(self):
+        lower_docs = _fake_posix_user_path("alice", "my documents")
+        other = _fake_posix_path("var", "tmp", "other.txt")
+        lower_win_dir = _fake_windows_path("Program Files", "my app")
+        lower_win_other = _fake_windows_path("Users", "bob", "two.txt")
+        exact_cases = [
+            (f"{lower_docs} permission denied", "[local path] permission denied",
+             ("alice", "my documents", "documents")),
+            (f"{lower_docs} failed and {other}", "[local path] failed and [local path]",
+             ("alice", "my documents", "documents")),
+            (f"{_fake_posix_user_path('alice', 'my  documents')} permission denied",
+             "[local path] permission denied",
+             ("alice", "my  documents", "documents")),
+            (f"{lower_win_dir} permission denied", "[local path] permission denied",
+             ("Program Files", "my app", "app")),
+            (f"{lower_win_dir} failed and {lower_win_other}",
+             "[local path] failed and [local path]",
+             ("my app", "app", "bob", "two.txt")),
+            (f"{_fake_posix_user_path('alice', 'my Documents')} permission denied",
+             "[local path] permission denied",
+             ("alice", "my Documents", "Documents")),
+            (f"{_fake_posix_user_path('alice', 'MY DOCUMENTS')} permission denied",
+             "[local path] permission denied",
+             ("alice", "MY DOCUMENTS", "DOCUMENTS")),
+            (f"{_fake_posix_user_path('alice', 'my documents')}/ permission denied",
+             "[local path] permission denied",
+             ("alice", "my documents", "documents")),
+            (f"{_fake_posix_user_path('alice', 'my documents', 'board.txt')} permission denied",
+             "[local path] permission denied",
+             ("alice", "my documents", "board.txt")),
+            (f"{_fake_posix_user_path('alice', 'my documents')}?token=abc&job=7",
+             "[local path]?token=[REDACTED]&job=7",
+             ("alice", "my documents", "abc")),
+            (f"{_fake_posix_user_path('alice', 'my documents', 'board.txt')}#section failed",
+             "[local path]#section failed",
+             ("alice", "board.txt")),
+        ]
+        for raw, expected, fragments in exact_cases:
+            with self.subTest(raw=raw):
+                output = privacy.redact_text(raw)
+                self.assertEqual(output, expected)
+                for fragment in fragments:
+                    self.assertNotIn(fragment, output)
+                self.assertEqual(privacy.redact_text(output), output)
+        ordinary = "my documents failed and copied to my app"
+        self.assertEqual(privacy.redact_text(ordinary), ordinary)
+        self.assertEqual(
+            privacy.redact_text(f"error:{lower_docs} permission denied"),
+            "error:[local path] permission denied",
+        )
+
+    def test_local_file_urls_and_remote_url_boundaries(self):
+        posix = _fake_posix_user_path("alice", "My Documents", "board.txt")
+        posix_lower = _fake_posix_user_path("alice", "my documents", "board.txt")
+        win_url_path = _fake_windows_path("Program Files", "My App", "out.txt") \
+            .replace(chr(92), "/")
+        win_lower_url = _fake_windows_path("Program Files", "my app", "out.txt") \
+            .replace(chr(92), "/")
+        cases = [
+            (f"file://{posix} permission denied",
+             "file:///[local path] permission denied",
+             ("alice", "My Documents", "board.txt")),
+            (f"file://{posix_lower} permission denied",
+             "file:///[local path] permission denied",
+             ("alice", "my documents", "board.txt")),
+            (f"file://{posix}?token=secret&job=7",
+             "file:///[local path]?token=[REDACTED]&job=7",
+             ("alice", "board.txt", "secret")),
+            (f"file://{posix}#section permission denied",
+             "file:///[local path]#section permission denied",
+             ("alice", "board.txt")),
+            (f"file://localhost{posix} permission denied",
+             "file:///[local path] permission denied",
+             ("alice", "board.txt")),
+            (f"file:///{win_url_path} permission denied",
+             "file:///[local path] permission denied",
+             ("Program Files", "My App", "out.txt")),
+            (f"file:///{win_lower_url}?token=secret&job=7",
+             "file:///[local path]?token=[REDACTED]&job=7",
+             ("Program Files", "my app", "out.txt", "secret")),
+        ]
+        for raw, expected, fragments in cases:
+            with self.subTest(raw=raw):
+                output = privacy.redact_text(raw)
+                self.assertEqual(output, expected)
+                for fragment in fragments:
+                    self.assertNotIn(fragment, output)
+                self.assertEqual(privacy.redact_text(output), output)
+
+        remote = f"https://example.com{_fake_posix_user_path('alice', 'file.txt')}"
+        expected_remote = f"{remote}?token=[REDACTED]&job=7"
+        self.assertEqual(privacy.redact_text(f"{remote}?token=secret&job=7"),
+                         expected_remote)
+        remote_win = (f"https://example.com/"
+                      f"{_fake_windows_path('Users', 'alice', 'file.txt').replace(chr(92), '/')}"
+                      "?token=secret&job=7")
+        self.assertEqual(
+            privacy.redact_text(remote_win),
+            remote_win.replace("secret", "[REDACTED]"),
+        )
+
+    def test_authorization_multi_parameter_headers(self):
+        digest = (
+            'Authorization: Digest username="user", realm="test", nonce="NONCE123", '
+            'uri="/protected", response="RESPONSE123", opaque="OPAQUE123"'
+        )
+        self.assertEqual(privacy.redact_text(digest), "Authorization: [REDACTED]")
+        escaped = (
+            r'Authorization: Digest username="us\"er", '
+            r'response="SECRET\"RESPONSE", nonce="NONCE123" trailing'
+        )
+        escaped_out = privacy.redact_text(escaped)
+        self.assertEqual(escaped_out, "Authorization: [REDACTED] trailing")
+        for fragment in ("SECRET", "RESPONSE", "NONCE123", "us\\"):
+            self.assertNotIn(fragment, escaped_out)
+
+        unterminated = 'Authorization: Digest username="user", response="SECRETTRAIL trailing'
+        unterminated_out = privacy.redact_text(unterminated)
+        self.assertEqual(unterminated_out, "Authorization: [REDACTED]")
+        self.assertNotIn("SECRETTRAIL", unterminated_out)
+        self.assertNotIn("trailing", unterminated_out)
+
+        empty_values = (
+            'Authorization: Digest username="", nonce="", opaque=, '
+            'response="RESPONSE123", uri="/p"'
+        )
+        self.assertEqual(privacy.redact_text(empty_values), "Authorization: [REDACTED]")
+        mixed_case = (
+            'AUTHORIZATION: dIgEsT UserName="u", Response="RESP123", Nonce="NONCE123"'
+        )
+        self.assertEqual(privacy.redact_text(mixed_case), "AUTHORIZATION: [REDACTED]")
+        followed = (
+            'Authorization: Digest username="user", response="RESPONSE123" '
+            "trailing diagnostic"
+        )
+        followed_out = privacy.redact_text(followed)
+        self.assertEqual(followed_out, "Authorization: [REDACTED] trailing diagnostic")
+        self.assertNotIn("RESPONSE123", followed_out)
+
+        multiple = (
+            'Authorization: Digest username="u", response="RESP123" then '
+            "Authorization: Token TOKEN123 trailing"
+        )
+        multiple_out = privacy.redact_text(multiple)
+        self.assertEqual(
+            multiple_out,
+            "Authorization: [REDACTED] then Authorization: [REDACTED] trailing",
+        )
+        for fragment in ("RESP123", "TOKEN123"):
+            self.assertNotIn(fragment, multiple_out)
+
+        custom_multi = (
+            'Authorization: Custom token="TOKEN123", signature="SIG123" trailing'
+        )
+        custom_out = privacy.redact_text(custom_multi)
+        self.assertEqual(custom_out, "Authorization: [REDACTED] trailing")
+        for fragment in ("TOKEN123", "SIG123"):
+            self.assertNotIn(fragment, custom_out)
+
+        for raw, expected in (
+            ("Authorization: Bearer abc.def trailing", "Authorization: [REDACTED] trailing"),
+            ("Authorization: Basic dXNlcjpwYXNz more", "Authorization: [REDACTED] more"),
+            ("Authorization: Token abc123 more", "Authorization: [REDACTED] more"),
+            ("Authorization: Custom abc123 more", "Authorization: [REDACTED] more"),
+        ):
+            with self.subTest(raw=raw):
+                output = privacy.redact_text(raw)
+                self.assertEqual(output, expected)
+                self.assertEqual(privacy.redact_text(output), output)
+
+    def test_trailing_punctuation_and_space_before_separator(self):
+        file_posix = _fake_posix_user_path("alice", "My Documents", "board.txt")
+        win_path = _fake_windows_path("Program Files", "My App", "out.txt")
+        punctuation_cases = [
+            (f"failed at {file_posix}. Next step", "failed at [local path]. Next step",
+             ". Next step"),
+            (f"failed at {file_posix}... next", "failed at [local path]... next",
+             "... next"),
+            (f"failed at {file_posix}, retry", "failed at [local path], retry",
+             ", retry"),
+            (f"failed at {file_posix}; next", "failed at [local path]; next",
+             "; next"),
+            (f"failed at ({file_posix}) next", "failed at ([local path]) next",
+             ") next"),
+            (f"failed at [{file_posix}] next", "failed at [[local path]] next",
+             "] next"),
+            (f'failed at "{file_posix}" next', 'failed at "[local path]" next',
+             '" next'),
+            (f"{win_path}. Next", "[local path]. Next", ". Next"),
+        ]
+        for raw, expected, suffix in punctuation_cases:
+            with self.subTest(raw=raw):
+                output = privacy.redact_text(raw)
+                self.assertEqual(output, expected)
+                self.assertIn(suffix, output)
+                self.assertNotIn("alice", output)
+                self.assertNotIn("board.txt", output)
+                self.assertNotIn("Program Files", output)
+                self.assertNotIn("out.txt", output)
+
+        space_before_sep = f"{_fake_posix_user_path('alice', 'My Documents')} " \
+                          "/board.txt permission denied"
+        output = privacy.redact_text(space_before_sep)
+        self.assertEqual(output, "[local path] permission denied")
+        self.assertNotIn("/board.txt", output)
+
+        win_space_before_sep = f"{_fake_windows_path('Program Files', 'My App')} " \
+                               "\\out.txt permission denied"
+        output = privacy.redact_text(win_space_before_sep)
+        self.assertEqual(output, "[local path] permission denied")
+        self.assertNotIn("out.txt", output)
+
+    def test_phase95_cases_through_api_and_persisted_diagnostics(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            companies = (
+                "# Target Companies\n\n"
+                "| # | Company | Sector | Careers URL | ATS |\n"
+                "|---|---|---|---|---|\n"
+                "| 1 | Lucid Motors | Automotive | https://example.com | Greenhouse |\n"
+            )
+            root = make_root(temp_dir, companies=companies, tracker=False)
+            lower_path = _fake_posix_user_path("alice", "my documents")
+            other = _fake_posix_path("var", "tmp", "other.txt")
+            board_file = _fake_posix_user_path("alice", "My Documents", "board.txt")
+
+            def failing_fetcher(spec, diagnostics=None):
+                raise RuntimeError(
+                    f"failed at {lower_path} failed and {other}; "
+                    'Authorization: Digest username="user", response="SECRETRESP", '
+                    'nonce="NONCE123" permission denied'
+                )
+
+            status, response = call(
+                root, "POST", "/api/discovery/run", {}, scan_fetcher=failing_fetcher
+            )
+            self.assertEqual(status, 200, response)
+            api_text = json.dumps(response, ensure_ascii=False)
+            scan_file = profile_paths.runtime_dir(root) / "scan_status.json"
+            persisted = scan_file.read_text(encoding="utf-8")
+            for text in (api_text, persisted):
+                for fragment in ("alice", "my documents", "documents", "other.txt",
+                                 "SECRETRESP", "NONCE123"):
+                    self.assertNotIn(fragment, text)
+                self.assertIn("failed and", text)
+                self.assertIn("permission denied", text)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir, tracker=False)
+            board = _fake_posix_user_path("alice", "My Documents", "board.txt")
+            lower = _fake_posix_user_path("alice", "my documents")
+            warnings = [
+                f"{lower} failed and {_fake_posix_path('var', 'tmp', 'other.txt')}",
+                f"file://{board} permission denied",
+                'Authorization: Digest username="u", response="RESPONSE123", '
+                'nonce="NONCE123" trailing',
+            ]
+            result = wf.discover_jobs(
+                root, [posting(jd_text="")], today=TODAY,
+                scan_report={"status": "partial", "warnings": warnings,
+                             "companies": [{"company": "Fixture Motors",
+                                            "warnings": list(warnings)}]},
+            )
+            self.assertTrue(result["ok"], result)
+            combined = json.dumps(result, ensure_ascii=False)
+            persisted = profile_paths.workflow_path(root).read_text(encoding="utf-8")
+            for text in (combined, persisted):
+                for fragment in ("alice", "my documents", "documents", "board.txt",
+                                 "other.txt", "RESPONSE123", "NONCE123"):
+                    self.assertNotIn(fragment, text)
+                self.assertIn("[local path] failed and [local path]", text)
+                self.assertIn("file:///[local path] permission denied", text)
+                self.assertIn("Authorization: [REDACTED] trailing", text)
+
+
 if __name__ == "__main__":
     unittest.main()

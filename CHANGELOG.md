@@ -5,6 +5,35 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 9.5 - privacy scanner and authorization remediation (2026-12-16)
+
+- **F-1 path boundaries:** `_scan_path_component` now accepts lowercase, mixed-case, uppercase, and
+  repeated-space directory components after recognized path roots, stopping at a documented set of
+  common diagnostic boundary words (for example `permission`, `denied`, `failed`, `copied`,
+  `trailing`, `next`) so final directory paths without trailing separators redact fully while
+  diagnostic prose is retained. Multiple paths remain independently redacted.
+- **F-2 Authorization headers:** multi-parameter authorization schemes (Digest and custom
+  `name="value"` parameter lists) are scanned parameter-by-parameter with escaped-quote and
+  unterminated-value handling and redacted conservatively as a whole value, preserving the header
+  name and trailing unrelated diagnostics. Single-token schemes (Bearer, Basic, Token, custom) keep
+  their existing boundary behavior.
+- **F-3 local file URLs:** local `file:///...` POSIX and Windows file URLs are recognized separately
+  from ordinary HTTPS URLs, redacting the local path to `file:///[local path]` while preserving
+  query/fragment suffixes; remote web URL paths are not path-redacted.
+- **F-4/F-5 punctuation and continuation boundaries:** trailing sentence punctuation is preserved
+  outside path spans; paths with whitespace before a directory separator are handled conservatively
+  as a continuation when no diagnostic boundary intervenes, preventing `/board.txt` fragments from
+  leaking.
+- **CLI path redaction:** `workflow.py`, `match_job.py`, and `onboarding.py` now emit through shared
+  `privacy.redact_sensitive` (instead of secret-key-only redaction) so local filesystem paths in CLI
+  JSON output are redacted consistently with API/persistence diagnostics.
+- **Regression coverage/validation:** added Phase 9.5 path/authorization/file-URL/punctuation/API/
+  persistence tests and CLI path-redaction tests. Full suite in a disposable isolated copy (with
+  `.git` included; real `my_profile/` and legacy `data/` excluded): **316 tests / 0 failures / 1
+  skipped** (optional personal-name privacy scan); focused Phase 9.1/9.2 tests **61 tests / 0
+  failures**; all 5 Chromium browser tests passed; `validate_all.py` green in the isolated copy. No
+  live network validation was run.
+
 ### Phase 9.4 - privacy redaction boundary remediation (2026-12-16)
 
 - **M3 path boundaries:** replaced greedy path regexes with a dedicated path-start scanner and

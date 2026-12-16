@@ -37,7 +37,7 @@ TIERS = {"A", "B", "C"}
 
 
 def _emit(payload) -> None:
-    print(json.dumps(privacy.redact_secrets(payload), ensure_ascii=False,
+    print(json.dumps(privacy.redact_sensitive(payload), ensure_ascii=False,
                      separators=(",", ":")))
 
 

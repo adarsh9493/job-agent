@@ -252,9 +252,10 @@ adapters with bounded timeouts, capped retries, request/time budgets, response-s
 isolated per-company failures; roles without a scanner adapter are reported as
 unsupported/unsearched, successful empty boards are distinguished from failed/partial/malformed
 responses, pagination caps are reported as partial, diagnostics and caller-supplied scan warnings
-are redacted for POSIX/Windows local paths (including directory paths with spaces and multiple paths
-per line while preserving intervening text) and sensitive query/credential values while keeping
-useful suffixes such as `permission denied`, and each source's last successful check is kept separately from partial
+are redacted for POSIX/Windows local paths (including lowercase/mixed-case directories with spaces,
+trailing separators, local `file://` URL paths, and multiple paths per line while preserving
+intervening text) and sensitive query/credential/Authorization header values while keeping useful
+suffixes such as `permission denied`, and each source's last successful check is kept separately from partial
 checks in `runtime/scan_status.json` (locked concurrent updates across threads/processes; corrupt
 files preserved as `.corrupt-<hash>.json` backups). The light-theme UI
 uses a responsive sidebar layout with local SVG icons and `Inter`/`Segoe UI` system typography
