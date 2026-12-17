@@ -274,14 +274,32 @@ class ResumeOnboardingTests(unittest.TestCase):
             self.assertEqual(response["extracted"]["identity"]["legal_name"], "FIXTURE USER")
             master = profile_paths.resume_dir(root) / "resume.docx"
             self.assertEqual(master.read_bytes(), raw_docx)
+            raw_pdf = pdf_bytes(RESUME_LINES)
             second_status, second = call(
                 root, "POST", "/api/resume/upload",
-                upload_payload("other.pdf", pdf_bytes(RESUME_LINES)),
+                upload_payload("other.pdf", raw_pdf),
             )
-            self.assertEqual(second_status, 409, second)
-            self.assertIn("existing master resume preserved", second["error"])
-            self.assertEqual(master.read_bytes(), raw_docx)
-            self.assertFalse((profile_paths.resume_dir(root) / "other.pdf").exists())
+            self.assertEqual(second_status, 200, second)
+            self.assertTrue(second["replaced_pending"])
+            self.assertFalse(master.exists())
+            replaced = profile_paths.resume_dir(root) / "other.pdf"
+            self.assertEqual(replaced.read_bytes(), raw_pdf)
+            review_status, review = call(root, "GET", "/api/resume/review")
+            self.assertEqual(review_status, 200)
+            self.assertEqual(review["artifact"]["source_resume"]["filename"], "other.pdf")
+            self.assertFalse(review["artifact"]["confirmed"])
+            confirmed = call(root, "POST", "/api/resume/confirm", {"approve": True})
+            self.assertEqual(confirmed[0], 200, confirmed)
+            confirmed_bytes = replaced.read_bytes()
+            third_status, third = call(
+                root, "POST", "/api/resume/upload",
+                upload_payload("blocked.docx", raw_docx),
+            )
+            self.assertEqual(third_status, 409, third)
+            self.assertIn("confirmed", third["error"])
+            self.assertIn("preserved", third["error"])
+            self.assertEqual(replaced.read_bytes(), confirmed_bytes)
+            self.assertFalse((profile_paths.resume_dir(root) / "blocked.docx").exists())
 
         with tempfile.TemporaryDirectory() as temp_dir:
             root = make_root(temp_dir, profile=PROFILE)

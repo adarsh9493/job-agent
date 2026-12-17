@@ -1,0 +1,893 @@
+"""Focused regression tests for onboarding free navigation and safe resume replacement."""
+from __future__ import annotations
+
+import base64
+import copy
+import hashlib
+import json
+import sys
+import tempfile
+import threading
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+from xml.sax.saxutils import escape
+
+ROOT = Path(__file__).resolve().parents[1]
+for sub in ("scripts", "scripts/runtime", "scripts/scan", "scripts/tailoring"):
+    path = str(ROOT / sub)
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+import profile_paths  # noqa: E402
+import ui_server  # noqa: E402
+from services import (  # noqa: E402
+    answer_bank_service as banks,
+    preferences_service as prefs,
+    profile_service,
+    resume_service,
+    ui_api_service,
+)
+
+RESUME_A_LINES = [
+    "Alpha User",
+    "alpha@example.com | 555-010-0101 | Detroit, MI",
+    "SKILLS",
+    "AlphaSkill, Python",
+    "EXPERIENCE",
+    "Alpha Validation Engineer",
+    "Alpha Motors | Jan 2020 - Present",
+    "Built alpha validation tests and requirements reviews",
+    "EDUCATION",
+    "B.S. Alpha Engineering, Alpha University, 2019",
+    "PROJECTS",
+    "Alpha test rig",
+    "CERTIFICATIONS",
+    "Alpha Safety Certificate",
+]
+
+RESUME_B_LINES = [
+    "Beta User",
+    "beta@example.com | 555-010-0202 | Austin, TX",
+    "SKILLS",
+    "BetaSkill, CANoe",
+    "EXPERIENCE",
+    "Beta Systems Engineer",
+    "Beta Motors | Feb 2021 - Present",
+    "Built beta validation tests and defect analysis",
+    "EDUCATION",
+    "B.S. Beta Engineering, Beta University, 2020",
+    "PROJECTS",
+    "Beta test rig",
+    "CERTIFICATIONS",
+    "Beta Safety Certificate",
+]
+
+RESUME_C_LINES = [
+    "Gamma User",
+    "gamma@example.com | 555-010-0303 | Chicago, IL",
+    "SKILLS",
+    "GammaSkill, HIL",
+    "EXPERIENCE",
+    "Gamma Test Engineer",
+    "Gamma Motors | Mar 2022 - Present",
+    "Built gamma validation tests",
+    "EDUCATION",
+    "B.S. Gamma Engineering, Gamma University, 2021",
+]
+
+
+def docx_bytes(lines: list[str]) -> bytes:
+    paragraphs = "".join(
+        f"<w:p><w:r><w:t>{escape(line)}</w:t></w:r></w:p>" for line in lines
+    )
+    document = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body>{paragraphs}</w:body></w:document>"
+    )
+    import io
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", document)
+    return buffer.getvalue()
+
+
+def upload_payload(filename: str, content: bytes) -> dict:
+    return {
+        "filename": filename,
+        "content": base64.b64encode(content).decode("ascii"),
+    }
+
+
+def call(root, method: str, path: str, payload=None, **kwargs):
+    return ui_api_service.dispatch(method, path, payload, root=root, **kwargs)
+
+
+def assert_ok(result):
+    status, payload = result
+    assert status == 200 and payload.get("ok") is not False, (status, payload)
+    return payload
+
+
+def seed_profile(root: Path, *, with_identity: bool = True) -> None:
+    assert profile_service.initialize_profile(root)["ok"]
+    profile = profile_service.read_profile(root)["profile"]
+    if with_identity:
+        profile["identity"] = {
+            "legal_name": "Existing Profile",
+            "email": "existing@example.com",
+            "phone": "555-010-0000",
+        }
+    profile["work_authorization"] = {"status": "explicit-existing-auth"}
+    saved = profile_service.save_profile(profile, root)
+    assert saved["ok"], saved
+
+
+def seed_answers_and_preferences(root: Path) -> None:
+    assert banks.initialize(root=root)["ok"]
+    assert banks.add_question("Willing to relocate?", "Yes", root=root)["ok"]
+    assert banks.approve_answer("Willing to relocate?", root=root)["ok"]
+    assert banks.add_question("Do you require visa sponsorship?", "No", root=root)["ok"]
+    assert prefs.update_preferences(
+        {"target_titles": ["ADAS Validation Engineer"], "locations": ["Detroit, MI"]},
+        root=root,
+    )["ok"]
+
+
+class PendingResumeReplacementTests(unittest.TestCase):
+    def test_pending_replacement_replaces_extraction_and_preserves_other_data(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "profile"
+            seed_profile(root)
+            seed_answers_and_preferences(root)
+            profile_before = profile_paths.profile_json(root).read_bytes()
+            answers_before = profile_paths.answers_path(root).read_bytes()
+
+            raw_a = docx_bytes(RESUME_A_LINES)
+            raw_b = docx_bytes(RESUME_B_LINES)
+            uploaded_a = assert_ok(call(
+                root, "POST", "/api/resume/upload",
+                upload_payload("alpha.docx", raw_a),
+            ))
+            self.assertFalse(uploaded_a["replaced_pending"])
+            self.assertEqual(uploaded_a["extracted"]["identity"]["legal_name"], "Alpha User")
+            self.assertIn("AlphaSkill", uploaded_a["extracted"]["skills"])
+            review_a = assert_ok(call(root, "GET", "/api/resume/review"))
+            self.assertEqual(review_a["artifact"]["source_resume"]["filename"], "alpha.docx")
+            edited = copy.deepcopy(review_a["extracted"])
+            edited["identity"]["legal_name"] = "Alpha Edited Draft"
+            edited["skills"] = ["AlphaSkill"]
+            assert_ok(call(root, "PUT", "/api/resume/review", {"extracted": edited}))
+
+            uploaded_b = assert_ok(call(
+                root, "POST", "/api/resume/upload",
+                upload_payload("beta.docx", raw_b),
+            ))
+            self.assertTrue(uploaded_b["replaced_pending"])
+            self.assertFalse(uploaded_b["master_resume_created"])
+            self.assertEqual(uploaded_b["extracted"]["identity"]["legal_name"], "Beta User")
+            self.assertEqual(uploaded_b["extracted"]["identity"]["email"], "beta@example.com")
+            self.assertIn("BetaSkill", uploaded_b["extracted"]["skills"])
+            self.assertNotIn("AlphaSkill", uploaded_b["extracted"]["skills"])
+            self.assertEqual(uploaded_b["resume"]["master_resume_names"], ["beta.docx"])
+            self.assertTrue(uploaded_b["resume"]["unconfirmed_review"])
+            self.assertTrue(uploaded_b["resume"]["can_replace_pending_resume"])
+
+            resume_dir = profile_paths.resume_dir(root)
+            self.assertFalse((resume_dir / "alpha.docx").exists())
+            self.assertEqual((resume_dir / "beta.docx").read_bytes(), raw_b)
+            self.assertEqual(resume_service.list_master_resumes(root),
+                             [resume_dir / "beta.docx"])
+
+            review_b = assert_ok(call(root, "GET", "/api/resume/review"))
+            artifact = review_b["artifact"]
+            self.assertEqual(artifact["source_resume"]["filename"], "beta.docx")
+            self.assertEqual(
+                artifact["source_resume"]["sha256"],
+                hashlib.sha256(raw_b).hexdigest(),
+            )
+            self.assertFalse(artifact["confirmed"])
+            self.assertEqual(artifact["extracted"]["identity"]["legal_name"], "Beta User")
+            self.assertNotIn("Alpha Edited Draft", json.dumps(review_b))
+            self.assertNotIn("AlphaSkill", json.dumps(review_b))
+
+            # Unrelated profile data, approved/restricted Answer Bank entries, and preferences
+            # remain intact while the review stays explicitly unconfirmed.
+            self.assertEqual(profile_paths.profile_json(root).read_bytes(), profile_before)
+            self.assertEqual(profile_paths.answers_path(root).read_bytes(), answers_before)
+            answers = assert_ok(call(root, "GET", "/api/answers"))["answers"]
+            by_question = {entry["question"]: entry["status"] for entry in answers}
+            self.assertEqual(by_question["Willing to relocate?"], "approved")
+            self.assertEqual(by_question["Do you require visa sponsorship?"], "restricted")
+            saved_prefs = assert_ok(call(root, "GET", "/api/preferences"))["preferences"]
+            self.assertEqual(saved_prefs["target_titles"], ["ADAS Validation Engineer"])
+            self.assertEqual(saved_prefs["locations"], ["Detroit, MI"])
+            startup = assert_ok(call(root, "GET", "/api/startup"))
+            self.assertEqual(startup["screen"], "onboarding")
+            self.assertEqual(startup["step"], "review")
+            self.assertEqual(startup["resume_status"]["review_filename"], "beta.docx")
+            self.assertEqual(startup["resume_status"]["master_resume_names"], ["beta.docx"])
+            self.assertFalse(startup["resume_status"]["review_confirmed"])
+            # No temporary staging/backup files are left behind.
+            leftovers = [path.name for path in resume_dir.iterdir()
+                         if path.name.endswith(".tmp")]
+            self.assertEqual(leftovers, [])
+
+    def test_same_filename_pending_replacement_updates_bytes_and_extraction(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "profile"
+            seed_profile(root)
+            raw_a = docx_bytes(RESUME_A_LINES)
+            raw_b = docx_bytes(RESUME_B_LINES)
+            assert_ok(call(root, "POST", "/api/resume/upload",
+                           upload_payload("resume.docx", raw_a)))
+            replaced = assert_ok(call(root, "POST", "/api/resume/upload",
+                                      upload_payload("resume.docx", raw_b)))
+            self.assertTrue(replaced["replaced_pending"])
+            master = profile_paths.resume_dir(root) / "resume.docx"
+            self.assertEqual(master.read_bytes(), raw_b)
+            review = assert_ok(call(root, "GET", "/api/resume/review"))
+            self.assertEqual(review["artifact"]["source_resume"]["filename"], "resume.docx")
+            self.assertEqual(review["artifact"]["extracted"]["identity"]["legal_name"],
+                             "Beta User")
+            self.assertNotIn("AlphaSkill", json.dumps(review))
+
+    def test_failed_invalid_and_aborted_replacement_preserves_previous_state(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "profile"
+            seed_profile(root)
+            raw_a = docx_bytes(RESUME_A_LINES)
+            assert_ok(call(root, "POST", "/api/resume/upload",
+                           upload_payload("alpha.docx", raw_a)))
+            master = profile_paths.resume_dir(root) / "alpha.docx"
+            artifact_path = profile_paths.resume_review_artifact(root)
+            artifact_before = artifact_path.read_bytes()
+            review_before = assert_ok(call(root, "GET", "/api/resume/review"))
+
+            # Invalid upload types and unreadable parsing failures are rejected without changes.
+            invalid_attempts = [
+                ("bad.exe", b"not-a-resume", 400),
+                ("corrupt.docx", b"not-a-zip-document", 400),
+                ("empty.docx", b"", 400),
+            ]
+            for filename, content, expected_status in invalid_attempts:
+                status, response = call(
+                    root, "POST", "/api/resume/upload",
+                    upload_payload(filename, content),
+                )
+                self.assertEqual(status, expected_status, (filename, response))
+                self.assertFalse(response["ok"])
+                self.assertEqual(master.read_bytes(), raw_a)
+                self.assertEqual(artifact_path.read_bytes(), artifact_before)
+                self.assertEqual(resume_service.list_master_resumes(root), [master])
+                self.assertFalse((profile_paths.resume_dir(root) / filename).exists())
+            self.assertEqual(assert_ok(call(root, "GET", "/api/resume/review")),
+                             review_before)
+
+            # Simulated artifact write failure rolls back the staged master file swap.
+            source_b = Path(temp_dir) / "beta.docx"
+            source_b.write_bytes(docx_bytes(RESUME_B_LINES))
+            with mock.patch.object(
+                resume_service.storage, "write_json",
+                side_effect=OSError("simulated artifact write failure"),
+            ):
+                failed = resume_service.create_review_artifact(source_b, root)
+            self.assertFalse(failed["ok"])
+            self.assertIn("previous resume preserved", failed["error"])
+            self.assertEqual(master.read_bytes(), raw_a)
+            self.assertFalse((profile_paths.resume_dir(root) / "beta.docx").exists())
+            self.assertEqual(artifact_path.read_bytes(), artifact_before)
+            self.assertEqual(assert_ok(call(root, "GET", "/api/resume/review")),
+                             review_before)
+            leftovers = [path.name for path in profile_paths.resume_dir(root).iterdir()
+                         if path.name.endswith(".tmp")]
+            self.assertEqual(leftovers, [])
+
+            # A successful replacement after the failure still works.
+            recovered = assert_ok(call(root, "POST", "/api/resume/upload",
+                                       upload_payload("beta.docx", source_b.read_bytes())))
+            self.assertTrue(recovered["replaced_pending"])
+            self.assertEqual((profile_paths.resume_dir(root) / "beta.docx").read_bytes(),
+                             source_b.read_bytes())
+            self.assertFalse(master.exists())
+
+    def test_confirmed_master_resume_is_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "profile"
+            seed_profile(root)
+            raw_a = docx_bytes(RESUME_A_LINES)
+            assert_ok(call(root, "POST", "/api/resume/upload",
+                           upload_payload("alpha.docx", raw_a)))
+            review = assert_ok(call(root, "GET", "/api/resume/review"))
+            draft = copy.deepcopy(review["extracted"])
+            assert_ok(call(root, "PUT", "/api/resume/review", {"extracted": draft}))
+            confirmed = assert_ok(call(root, "POST", "/api/resume/confirm", {"approve": True}))
+            self.assertTrue(confirmed["confirmed"])
+            master = profile_paths.resume_dir(root) / "alpha.docx"
+            master_bytes = master.read_bytes()
+            artifact_path = profile_paths.resume_review_artifact(root)
+            artifact_before = artifact_path.read_bytes()
+            profile_before = profile_paths.profile_json(root).read_bytes()
+            startup = assert_ok(call(root, "GET", "/api/startup"))
+            self.assertTrue(startup["resume_status"]["review_confirmed"])
+            self.assertFalse(startup["resume_status"]["can_replace_pending_resume"])
+
+            status, response = call(
+                root, "POST", "/api/resume/upload",
+                upload_payload("gamma.docx", docx_bytes(RESUME_C_LINES)),
+            )
+            self.assertEqual(status, 409, response)
+            self.assertFalse(response["ok"])
+            self.assertIn("confirmed", response["error"].lower())
+            self.assertIn("preserved", response["error"].lower())
+            self.assertIn("separate explicit replacement", response["error"].lower())
+            self.assertEqual(master.read_bytes(), master_bytes)
+            self.assertFalse((profile_paths.resume_dir(root) / "gamma.docx").exists())
+            self.assertEqual(artifact_path.read_bytes(), artifact_before)
+            self.assertEqual(profile_paths.profile_json(root).read_bytes(), profile_before)
+
+            direct_source = Path(temp_dir) / "gamma.docx"
+            direct_source.write_bytes(docx_bytes(RESUME_C_LINES))
+            direct = resume_service.create_review_artifact(direct_source, root)
+            self.assertFalse(direct["ok"])
+            self.assertTrue(direct.get("confirmed"))
+            self.assertEqual(master.read_bytes(), master_bytes)
+            self.assertEqual(artifact_path.read_bytes(), artifact_before)
+            self.assertFalse((profile_paths.resume_dir(root) / "gamma.docx").exists())
+
+
+STEP_MARKERS = {
+    "welcome": "Welcome to Job Agent",
+    "resume": "Add your master resume",
+    "review": "Review extracted information",
+    "profile": "Complete your profile",
+    "answers": "Add a saved answer",
+    "preferences": "Target job titles",
+    "readiness": "Profile readiness",
+}
+STEP_ORDER = list(STEP_MARKERS)
+ALLOWED_STATUSES = {"Not started", "In progress", "Needs review", "Completed", "Invalid"}
+
+
+def _partial_profile(temp_dir: str) -> Path:
+    root = Path(temp_dir) / "profile"
+    seed_profile(root)
+    banks.initialize(root=root)
+    banks.add_question("Willing to relocate?", "Yes", root=root)
+    banks.approve_answer("Willing to relocate?", root=root)
+    banks.add_question("Do you require visa sponsorship?", "No", root=root)
+    prefs.update_preferences(
+        {"target_titles": ["ADAS Validation Engineer"], "locations": ["Detroit, MI"]},
+        root=root,
+    )
+    source = Path(temp_dir) / "alpha.docx"
+    source.write_bytes(docx_bytes(RESUME_A_LINES))
+    created = resume_service.create_review_artifact(source, root)
+    assert created["ok"], created
+    return root
+
+
+class OnboardingBrowserTests(unittest.TestCase):
+    def _browser(self, playwright):
+        try:
+            return playwright.chromium.launch(headless=True)
+        except Exception:
+            self.skipTest("Chromium is not available for browser navigation tests")
+
+    def test_direct_navigation_between_every_onboarding_step(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = _partial_profile(temp_dir)
+            profile_before = profile_paths.profile_json(root).read_bytes()
+            artifact_before = profile_paths.resume_review_artifact(root).read_bytes()
+            answers_before = profile_paths.answers_path(root).read_bytes()
+            master = resume_service.list_master_resumes(root)[0]
+            master_before = master.read_bytes()
+            server = ui_server.create_server(root=root, port=0)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = self._browser(playwright)
+                    page = browser.new_page()
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.set_default_timeout(15000)
+                    page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
+                    page.wait_for_selector(f"text={STEP_MARKERS['review']}")
+
+                    transitions = 0
+                    for source_step in STEP_ORDER:
+                        page.locator(
+                            f"a[data-onboarding-step='{source_step}']"
+                        ).click()
+                        page.wait_for_selector(f"text={STEP_MARKERS[source_step]}")
+                        self.assertEqual(page.url, f"http://127.0.0.1:{port}/"
+                                                   f"#/onboarding/{source_step}")
+                        self.assertEqual(
+                            page.locator(
+                                f"a[data-onboarding-step='{source_step}']"
+                            ).get_attribute("aria-current"),
+                            "step",
+                        )
+                        for target_step in STEP_ORDER:
+                            if target_step == source_step:
+                                continue
+                            page.locator(
+                                f"a[data-onboarding-step='{target_step}']"
+                            ).click()
+                            page.wait_for_selector(f"text={STEP_MARKERS[target_step]}")
+                            transitions += 1
+                            self.assertEqual(
+                                page.url,
+                                f"http://127.0.0.1:{port}/#/onboarding/{target_step}",
+                            )
+                            self.assertEqual(
+                                page.locator(
+                                    f"a[data-onboarding-step='{target_step}']"
+                                ).get_attribute("aria-current"),
+                                "step",
+                            )
+                            self.assertEqual(
+                                page.locator(".step-current").count(), 1)
+                            self.assertEqual(page.locator("a[data-onboarding-step]").count(),
+                                             len(STEP_ORDER))
+                            statuses = [
+                                text.strip()
+                                for text in page.locator(".step-status").all_inner_texts()
+                            ]
+                            self.assertEqual(len(statuses), len(STEP_ORDER))
+                            self.assertTrue(set(statuses).issubset(ALLOWED_STATUSES),
+                                            statuses)
+                    self.assertEqual(transitions, len(STEP_ORDER) * (len(STEP_ORDER) - 1))
+
+                    # Navigation alone never confirms, approves, or mutates stored data.
+                    self.assertEqual(profile_paths.profile_json(root).read_bytes(),
+                                     profile_before)
+                    self.assertEqual(profile_paths.resume_review_artifact(root).read_bytes(),
+                                     artifact_before)
+                    self.assertEqual(profile_paths.answers_path(root).read_bytes(),
+                                     answers_before)
+                    self.assertEqual(master.read_bytes(), master_before)
+                    review = assert_ok(call(root, "GET", "/api/resume/review"))
+                    self.assertFalse(review["artifact"]["confirmed"])
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+
+    def test_step_navigation_preserves_drafts_and_saved_data(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "profile"
+            assert profile_service.initialize_profile(root)["ok"]
+            server = ui_server.create_server(root=root, port=0)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = self._browser(playwright)
+                    page = browser.new_page()
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.set_default_timeout(15000)
+                    page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
+                    page.wait_for_selector("text=Add your master resume")
+
+                    # Profile: unsaved edits survive step navigation; discard resets to saved.
+                    page.locator("a[data-onboarding-step='profile']").click()
+                    page.wait_for_selector("text=Complete your profile")
+                    name_input = page.locator("input[aria-label='Full legal name']")
+                    email_input = page.locator("input[aria-label='Email']")
+                    phone_input = page.locator("input[aria-label='Phone']")
+                    name_input.fill("Unsaved Draft Name")
+                    page.locator("a[data-onboarding-step='answers']").click()
+                    page.wait_for_selector("text=Add a saved answer")
+                    self.assertEqual(assert_ok(call(root, "GET", "/api/profile"))["profile"]
+                                     ["identity"].get("legal_name", ""), "")
+                    page.locator("a[data-onboarding-step='profile']").click()
+                    page.wait_for_selector("text=Complete your profile")
+                    self.assertEqual(
+                        page.locator("input[aria-label='Full legal name']").input_value(),
+                        "Unsaved Draft Name",
+                    )
+                    page.get_by_role("button", name="Discard changes").click()
+                    page.wait_for_selector("text=Complete your profile")
+                    page.wait_for_function(
+                        "() => document.querySelector(\"input[aria-label='Full legal name']\")"
+                        ".value === ''"
+                    )
+                    page.locator("input[aria-label='Full legal name']").fill("Persisted Name")
+                    page.locator("input[aria-label='Email']").fill("fixture@example.com")
+                    page.locator("input[aria-label='Phone']").fill("555-010-0100")
+                    page.get_by_role("button", name="Save profile").click()
+                    page.wait_for_selector("text=Add a saved answer")
+                    page.locator("a[data-onboarding-step='profile']").click()
+                    page.wait_for_selector("text=Complete your profile")
+                    self.assertEqual(
+                        page.locator("input[aria-label='Full legal name']").input_value(),
+                        "Persisted Name",
+                    )
+                    self.assertEqual(
+                        page.locator("input[aria-label='Email']").input_value(),
+                        "fixture@example.com",
+                    )
+
+                    # Answer Bank: approval and restricted statuses remain unchanged on navigation.
+                    page.locator("a[data-onboarding-step='answers']").click()
+                    page.wait_for_selector("text=Add a saved answer")
+                    page.locator("input[placeholder^='e.g., Will you require']").fill(
+                        "Willing to relocate?"
+                    )
+                    page.locator("textarea[placeholder='Your answer']").fill("Yes")
+                    page.get_by_role("button", name="Add answer").click()
+                    page.wait_for_selector("text=needs review", timeout=5000)
+                    page.get_by_role("button", name="Approve", exact=True).first.click()
+                    page.wait_for_selector(".answer-item.answer-status-approved")
+                    page.locator("input[placeholder^='e.g., Will you require']").fill(
+                        "Do you require visa sponsorship?"
+                    )
+                    page.locator("textarea[placeholder='Your answer']").fill("No")
+                    page.get_by_role("button", name="Add answer").click()
+                    page.wait_for_selector(".answer-item.answer-status-restricted")
+                    page.locator("a[data-onboarding-step='preferences']").click()
+                    page.wait_for_selector("text=Target job titles")
+                    page.locator("a[data-onboarding-step='answers']").click()
+                    page.wait_for_selector("text=Add a saved answer")
+                    page.wait_for_selector(".answer-item.answer-status-approved")
+                    self.assertEqual(
+                        page.locator(".answer-item.answer-status-approved").count(), 1)
+                    self.assertEqual(
+                        page.locator(".answer-item.answer-status-restricted").count(), 1)
+                    listing = assert_ok(call(root, "GET", "/api/answers"))["answers"]
+                    by_question = {item["question"]: item["status"] for item in listing}
+                    self.assertEqual(by_question["Willing to relocate?"], "approved")
+                    self.assertEqual(by_question["Do you require visa sponsorship?"],
+                                     "restricted")
+
+                    # Unsaved Answer Bank edits survive step navigation without being saved.
+                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
+                    card.get_by_role("button", name="Edit", exact=True).click()
+                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
+                    card.locator("textarea[aria-label='Edit answer']").fill(
+                        "Yes, unsaved draft answer"
+                    )
+                    page.locator("a[data-onboarding-step='preferences']").click()
+                    page.wait_for_selector("text=Target job titles")
+                    page.locator("a[data-onboarding-step='answers']").click()
+                    page.wait_for_selector("text=Add a saved answer")
+                    edit_area = page.locator("textarea[aria-label='Edit answer']")
+                    edit_area.wait_for()
+                    self.assertEqual(edit_area.input_value(), "Yes, unsaved draft answer")
+                    stored = {
+                        item["question"]: item
+                        for item in assert_ok(call(root, "GET", "/api/answers"))["answers"]
+                    }
+                    self.assertEqual(stored["Willing to relocate?"]["answer"], "Yes")
+                    self.assertEqual(stored["Willing to relocate?"]["status"], "approved")
+                    page.get_by_role("button", name="Cancel", exact=True).click()
+
+                    # Preferences: unsaved edits survive navigation, save persists.
+                    page.locator("a[data-onboarding-step='preferences']").click()
+                    page.wait_for_selector("text=Target job titles")
+                    titles = page.locator("textarea[aria-label='Target job titles (optional)']")
+                    titles.fill("ADAS Validation Engineer")
+                    page.locator("a[data-onboarding-step='answers']").click()
+                    page.wait_for_selector("text=Add a saved answer")
+                    saved = assert_ok(call(root, "GET", "/api/preferences"))["preferences"]
+                    self.assertNotIn("target_titles", saved)
+                    page.locator("a[data-onboarding-step='preferences']").click()
+                    page.wait_for_selector("text=Target job titles")
+                    self.assertEqual(
+                        page.locator(
+                            "textarea[aria-label='Target job titles (optional)']"
+                        ).input_value(),
+                        "ADAS Validation Engineer",
+                    )
+                    page.get_by_role("button", name="Save preferences").click()
+                    page.wait_for_selector("text=Preferences saved and validated.",
+                                           timeout=10000)
+                    page.locator("a[data-onboarding-step='readiness']").click()
+                    page.wait_for_selector("text=Profile readiness")
+                    page.locator("a[data-onboarding-step='preferences']").click()
+                    page.wait_for_selector("text=Target job titles")
+                    self.assertEqual(
+                        page.locator(
+                            "textarea[aria-label='Target job titles (optional)']"
+                        ).input_value(),
+                        "ADAS Validation Engineer",
+                    )
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+
+    def test_refresh_browser_history_direct_url_and_invalid_step_fallback(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = _partial_profile(temp_dir)
+            server = ui_server.create_server(root=root, port=0)
+            port = server.server_address[1]
+            base = f"http://127.0.0.1:{port}/"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = self._browser(playwright)
+                    page = browser.new_page()
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.set_default_timeout(15000)
+                    page.goto(base, wait_until="networkidle")
+                    page.wait_for_selector("text=Review extracted information")
+
+                    for step in STEP_ORDER:
+                        page.locator(f"a[data-onboarding-step='{step}']").click()
+                        page.wait_for_selector(f"text={STEP_MARKERS[step]}")
+                        page.reload(wait_until="networkidle")
+                        page.wait_for_selector(f"text={STEP_MARKERS[step]}")
+                        self.assertEqual(page.url, f"{base}#/onboarding/{step}")
+                        self.assertEqual(
+                            page.locator(
+                                f"a[data-onboarding-step='{step}']"
+                            ).get_attribute("aria-current"),
+                            "step",
+                        )
+                        self.assertEqual(page.locator(".step-current").count(), 1)
+
+                    # Browser Back/Forward traverses onboarding steps and updates the URL.
+                    page.goto(f"{base}#/onboarding/welcome", wait_until="networkidle")
+                    page.wait_for_selector("text=Welcome to Job Agent")
+                    page.locator("a[data-onboarding-step='answers']").click()
+                    page.wait_for_selector("text=Add a saved answer")
+                    page.locator("a[data-onboarding-step='preferences']").click()
+                    page.wait_for_selector("text=Target job titles")
+                    page.go_back()
+                    page.wait_for_selector("text=Add a saved answer")
+                    self.assertEqual(page.url, f"{base}#/onboarding/answers")
+                    page.go_back()
+                    page.wait_for_selector("text=Welcome to Job Agent")
+                    self.assertEqual(page.url, f"{base}#/onboarding/welcome")
+                    page.go_forward()
+                    page.wait_for_selector("text=Add a saved answer")
+                    self.assertEqual(page.url, f"{base}#/onboarding/answers")
+                    page.go_forward()
+                    page.wait_for_selector("text=Target job titles")
+                    self.assertEqual(page.url, f"{base}#/onboarding/preferences")
+                    page.reload(wait_until="networkidle")
+                    page.wait_for_selector("text=Target job titles")
+                    self.assertEqual(page.url, f"{base}#/onboarding/preferences")
+
+                    # Direct URL navigation to a valid step works after refresh.
+                    page.goto(f"{base}#/onboarding/profile", wait_until="networkidle")
+                    page.wait_for_selector("text=Complete your profile")
+                    self.assertEqual(
+                        page.locator(
+                            "a[data-onboarding-step='profile']"
+                        ).get_attribute("aria-current"),
+                        "step",
+                    )
+                    page.reload(wait_until="networkidle")
+                    page.wait_for_selector("text=Complete your profile")
+                    self.assertEqual(page.url, f"{base}#/onboarding/profile")
+
+                    # Invalid step identifiers fall back safely to a valid onboarding step.
+                    page.goto(f"{base}#/onboarding/not-a-real-step",
+                              wait_until="networkidle")
+                    page.wait_for_selector("text=Review extracted information")
+                    self.assertEqual(page.url, f"{base}#/onboarding/review")
+                    self.assertEqual(page.locator(".step-current").count(), 1)
+                    page.evaluate("window.location.hash = '#/onboarding/another-bad-step'")
+                    page.wait_for_function(
+                        "() => window.location.hash === '#/onboarding/review'"
+                    )
+                    page.wait_for_selector("text=Review extracted information")
+                    self.assertEqual(page.locator(".step-current").count(), 1)
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+
+    def test_browser_pending_resume_replacement_and_confirmed_protection(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "profile"
+            seed_profile(root)
+            profile_before_upload = profile_paths.profile_json(root).read_bytes()
+            alpha_path = Path(temp_dir) / "alpha.docx"
+            beta_path = Path(temp_dir) / "beta.docx"
+            gamma_path = Path(temp_dir) / "gamma.docx"
+            bad_path = Path(temp_dir) / "bad.docx"
+            alpha_path.write_bytes(docx_bytes(RESUME_A_LINES))
+            beta_path.write_bytes(docx_bytes(RESUME_B_LINES))
+            gamma_path.write_bytes(docx_bytes(RESUME_C_LINES))
+            bad_path.write_bytes(b"not-a-valid-docx")
+            server = ui_server.create_server(root=root, port=0)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = self._browser(playwright)
+                    page = browser.new_page()
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.set_default_timeout(20000)
+                    page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
+                    page.wait_for_selector("text=Add your master resume")
+
+                    # Upload initial resume.
+                    page.set_input_files("input[type=file]", str(alpha_path))
+                    page.get_by_role("button", name="Upload resume").click()
+                    page.wait_for_selector("text=Review extracted information", timeout=15000)
+                    self.assertIn("Source resume: alpha.docx", page.content())
+                    self.assertEqual(
+                        page.locator("input[aria-label='Full legal name']").input_value(),
+                        "Alpha User",
+                    )
+                    self.assertEqual(page_paths_master_names(root), ["alpha.docx"])
+                    self.assertEqual(profile_paths.profile_json(root).read_bytes(),
+                                     profile_before_upload)
+
+                    # Unsaved review edits survive navigation away and back.
+                    page.locator("input[aria-label='Full legal name']").fill(
+                        "Alpha Edited Draft"
+                    )
+                    page.locator("a[data-onboarding-step='answers']").click()
+                    page.wait_for_selector("text=Add a saved answer")
+                    page.locator("input[placeholder^='e.g., Will you require']").fill(
+                        "Willing to relocate?"
+                    )
+                    page.locator("textarea[placeholder='Your answer']").fill("Yes")
+                    page.get_by_role("button", name="Add answer").click()
+                    page.wait_for_selector("text=needs review", timeout=5000)
+                    page.get_by_role("button", name="Approve", exact=True).first.click()
+                    page.wait_for_selector(".answer-item.answer-status-approved")
+                    page.locator("a[data-onboarding-step='preferences']").click()
+                    page.wait_for_selector("text=Target job titles")
+                    page.locator(
+                        "textarea[aria-label='Target job titles (optional)']"
+                    ).fill("ADAS Validation Engineer")
+                    page.get_by_role("button", name="Save preferences").click()
+                    page.wait_for_selector("text=Preferences saved and validated.",
+                                           timeout=10000)
+                    page.locator("a[data-onboarding-step='review']").click()
+                    page.wait_for_selector("text=Review extracted information")
+                    self.assertEqual(
+                        page.locator("input[aria-label='Full legal name']").input_value(),
+                        "Alpha Edited Draft",
+                    )
+
+                    # Return to upload and replace the pending unconfirmed resume.
+                    profile_before_replacement = profile_paths.profile_json(root).read_bytes()
+                    page.locator("a[data-onboarding-step='resume']").click()
+                    page.wait_for_selector("text=Add your master resume")
+                    pending_notice = page.locator("#pending-resume-notice")
+                    self.assertEqual(pending_notice.count(), 1)
+                    self.assertIn("alpha.docx", pending_notice.inner_text())
+                    page.set_input_files("input[type=file]", str(beta_path))
+                    page.get_by_role("button", name="Upload resume").click()
+                    page.wait_for_selector("text=Review extracted information", timeout=15000)
+                    self.assertIn("Source resume: beta.docx", page.content())
+                    self.assertEqual(
+                        page.locator("input[aria-label='Full legal name']").input_value(),
+                        "Beta User",
+                    )
+                    body = page.locator("body").inner_text()
+                    self.assertNotIn("Alpha User", body)
+                    self.assertNotIn("Alpha Edited Draft", body)
+                    self.assertNotIn("AlphaSkill", body)
+                    skill_values = [
+                        value for value in page.locator(
+                            "input[aria-label^='Skills item']"
+                        ).evaluate_all("els => els.map(e => e.value)")
+                    ]
+                    self.assertIn("BetaSkill", skill_values)
+                    self.assertNotIn("AlphaSkill", skill_values)
+                    self.assertEqual(page_paths_master_names(root), ["beta.docx"])
+                    beta_bytes = (profile_paths.resume_dir(root) / "beta.docx").read_bytes()
+                    self.assertEqual(beta_bytes, beta_path.read_bytes())
+                    self.assertEqual(profile_paths.profile_json(root).read_bytes(),
+                                     profile_before_replacement)
+                    # Answer Bank and preferences survived the replacement.
+                    answers = {
+                        item["question"]: item["status"]
+                        for item in assert_ok(call(root, "GET", "/api/answers"))["answers"]
+                    }
+                    self.assertEqual(answers["Willing to relocate?"], "approved")
+                    saved_prefs = assert_ok(call(root, "GET", "/api/preferences"))[
+                        "preferences"]
+                    self.assertEqual(saved_prefs["target_titles"],
+                                     ["ADAS Validation Engineer"])
+
+                    # Invalid replacement is rejected and the previous pending state stays.
+                    artifact_before = profile_paths.resume_review_artifact(root).read_bytes()
+                    page.locator("a[data-onboarding-step='resume']").click()
+                    page.wait_for_selector("text=Add your master resume")
+                    page.set_input_files("input[type=file]", str(bad_path))
+                    page.get_by_role("button", name="Upload resume").click()
+                    page.wait_for_selector(".alert-error", timeout=10000)
+                    self.assertEqual(page_paths_master_names(root), ["beta.docx"])
+                    self.assertEqual(
+                        (profile_paths.resume_dir(root) / "beta.docx").read_bytes(),
+                        beta_bytes,
+                    )
+                    self.assertEqual(profile_paths.resume_review_artifact(root).read_bytes(),
+                                     artifact_before)
+                    page.locator("a[data-onboarding-step='review']").click()
+                    page.wait_for_selector("text=Review extracted information")
+                    self.assertEqual(
+                        page.locator("input[aria-label='Full legal name']").input_value(),
+                        "Beta User",
+                    )
+                    self.assertIn("Source resume: beta.docx", page.content())
+
+                    # Confirming locks the master resume; later upload is rejected with explanation.
+                    page.get_by_role("button", name="Confirm profile details").click()
+                    page.wait_for_selector("text=Add a saved answer", timeout=15000)
+                    self.assertEqual(
+                        profile_paths.profile_json(root).read_text(encoding="utf-8")
+                        .count("Beta User") >= 1,
+                        True,
+                    )
+                    confirmed_bytes = (profile_paths.resume_dir(root) / "beta.docx").read_bytes()
+                    confirmed_artifact = profile_paths.resume_review_artifact(
+                        root).read_bytes()
+                    self.assertEqual(confirmed_bytes, beta_bytes)
+                    page.locator("a[data-onboarding-step='resume']").click()
+                    page.wait_for_selector("text=Add your master resume")
+                    notice = page.locator("#confirmed-master-notice")
+                    self.assertEqual(notice.count(), 1)
+                    self.assertIn("confirmed master resume", notice.inner_text().lower())
+                    self.assertIn("separate explicit replacement process",
+                                  notice.inner_text().lower())
+                    page.set_input_files("input[type=file]", str(gamma_path))
+                    page.get_by_role("button", name="Upload resume").click()
+                    page.wait_for_selector(".alert-error", timeout=10000)
+                    self.assertIn("confirmed", page.locator(".alert-error").inner_text().lower())
+                    self.assertIn("preserved", page.locator(".alert-error").inner_text().lower())
+                    self.assertEqual(page_paths_master_names(root), ["beta.docx"])
+                    self.assertEqual(
+                        (profile_paths.resume_dir(root) / "beta.docx").read_bytes(),
+                        confirmed_bytes,
+                    )
+                    self.assertFalse((profile_paths.resume_dir(root) / "gamma.docx").exists())
+                    self.assertEqual(profile_paths.resume_review_artifact(root).read_bytes(),
+                                     confirmed_artifact)
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+
+
+def page_paths_master_names(root: Path) -> list[str]:
+    return [path.name for path in resume_service.list_master_resumes(root)]
+
+
+if __name__ == "__main__":
+    unittest.main()

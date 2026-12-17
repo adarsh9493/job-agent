@@ -7,31 +7,41 @@ const state = {
   onboardingStep: "welcome",
   mainPage: "dashboard",
   reviewDraft: null,
+  reviewDraftDirty: false,
+  reviewDraftSha: "",
+  profileDraft: null,
+  profileDraftDirty: false,
+  preferencesDraft: null,
+  preferencesDraftDirty: false,
+  answerNewDraft: null,
+  answerEditDraft: null,
   toastTimer: null,
   opportunityKey: null,
 };
+
+let lastRouteHref = null;
 
 const view = document.getElementById("view");
 const statusPill = document.getElementById("status-pill");
 const toastEl = document.getElementById("toast");
 
 const ONBOARDING_STEPS = [
-  { key: "resume", label: "Resume" },
-  { key: "review", label: "Review" },
-  { key: "answers", label: "Answer Bank" },
-  { key: "preferences", label: "Preferences" },
-  { key: "readiness", label: "Readiness" },
+  { key: "welcome", label: "Welcome", heading: "Welcome / profile initialization" },
+  { key: "resume", label: "Resume", heading: "Resume upload" },
+  { key: "review", label: "Review", heading: "Resume review" },
+  { key: "profile", label: "Profile", heading: "Complete profile" },
+  { key: "answers", label: "Answer Bank", heading: "Answer Bank" },
+  { key: "preferences", label: "Preferences", heading: "Job preferences" },
+  { key: "readiness", label: "Readiness", heading: "Profile readiness" },
 ];
 
-const STEP_INDEX = {
-  welcome: 0,
-  resume: 0,
-  review: 1,
-  profile: 1,
-  answers: 2,
-  preferences: 3,
-  readiness: 4,
-};
+const ONBOARDING_STEP_KEYS = ONBOARDING_STEPS.map((item) => item.key);
+const ONBOARDING_STEP_BY_KEY = Object.fromEntries(
+  ONBOARDING_STEPS.map((item, index) => [item.key, { ...item, index }])
+);
+const STEP_INDEX = Object.fromEntries(
+  ONBOARDING_STEPS.map((item, index) => [item.key, index])
+);
 
 const MAIN_NAV = [
   { key: "dashboard", label: "Dashboard", icon: "dashboard", group: "Workspace" },
@@ -579,6 +589,280 @@ function validateResumeFile(file) {
   return "";
 }
 
+/* ---------------------------------------------------------------- onboarding routing */
+
+function isOnboardingStep(step) {
+  return ONBOARDING_STEP_KEYS.includes(step);
+}
+
+function onboardingHash(step) {
+  return `#/onboarding/${step}`;
+}
+
+function currentHref() {
+  return `${window.location.pathname}${window.location.search}${window.location.hash}`;
+}
+
+function baseLocation() {
+  return `${window.location.pathname}${window.location.search}`;
+}
+
+function onboardingLocation(step) {
+  return `${baseLocation()}${onboardingHash(step)}`;
+}
+
+function readOnboardingRoute() {
+  const hash = window.location.hash || "";
+  if (!hash) return { present: false, step: null, invalid: false };
+  const match = /^#\/?onboarding(?:\/([^/?#]*))?$/i.exec(hash);
+  if (!match) return { present: false, step: null, invalid: false };
+  let raw = String(match[1] || "").trim().toLowerCase();
+  try { raw = decodeURIComponent(raw); } catch (error) { /* keep raw value */ }
+  if (raw && isOnboardingStep(raw)) return { present: true, step: raw, invalid: false, raw };
+  return { present: true, step: null, invalid: true, raw };
+}
+
+function setOnboardingHash(step, options = {}) {
+  const target = onboardingLocation(step);
+  if (currentHref() !== target) {
+    if (options.replace) window.history.replaceState({ onboardingStep: step }, "", target);
+    else window.history.pushState({ onboardingStep: step }, "", target);
+  }
+  lastRouteHref = target;
+}
+
+function clearOnboardingHash() {
+  if (/^#\/?onboarding(?:\/|$)/i.test(window.location.hash || "")) {
+    window.history.replaceState({}, "", baseLocation());
+  }
+  lastRouteHref = currentHref();
+}
+
+function fallbackOnboardingStep() {
+  const startup = state.startup || {};
+  if (isOnboardingStep(startup.step)) return startup.step;
+  if (isOnboardingStep(state.onboardingStep)) return state.onboardingStep;
+  return startup.profile_exists ? "resume" : "welcome";
+}
+
+function navigateOnboarding(step, options = {}) {
+  const target = isOnboardingStep(step) ? step : fallbackOnboardingStep();
+  state.screen = "onboarding";
+  state.onboardingStep = target;
+  setOnboardingHash(target, { replace: Boolean(options.replace) });
+  renderOnboarding();
+}
+
+function onboardingStepStatus(step) {
+  const startup = state.startup || {};
+  const resume = startup.resume_status || {};
+  const operations = (startup.readiness && startup.readiness.operations) || {};
+  const profileStatus = startup.profile_status || "";
+  if (step === "welcome") {
+    if (profileStatus === "Invalid") return "Invalid";
+    return startup.profile_exists ? "Completed" : "Not started";
+  }
+  if (step === "resume") {
+    if (profileStatus === "Invalid" || resume.status === "Invalid") return "Invalid";
+    if (!resume.present) return "Not started";
+    if (resume.unconfirmed_review) return "In progress";
+    return "Completed";
+  }
+  if (step === "review") {
+    if (profileStatus === "Invalid" || resume.status === "Invalid") return "Invalid";
+    if (!resume.review_present && !resume.present) return "Not started";
+    if (resume.unconfirmed_review) return "Needs review";
+    if (resume.review_confirmed || startup.resume_ready) return "Completed";
+    return "In progress";
+  }
+  if (step === "profile") {
+    if (profileStatus === "Invalid") return "Invalid";
+    if (!startup.profile_exists) return "Not started";
+    if (startup.profile_ready) return "Completed";
+    const profileOp = operations.profile && operations.profile.status;
+    if (profileOp === "Invalid") return "Invalid";
+    if (profileOp === "Needs review") return "Needs review";
+    return "In progress";
+  }
+  if (step === "answers") {
+    const op = operations.answer_bank_reuse && operations.answer_bank_reuse.status;
+    if (op === "Invalid") return "Invalid";
+    if (op === "Ready") return "Completed";
+    if (op === "Needs review") return "Needs review";
+    if (op === "Missing") {
+      const bank = (startup.readiness && startup.readiness.checks
+        && startup.readiness.checks.answer_bank) || {};
+      if (bank.exists && Number(bank.answer_count || 0) > 0) return "Needs review";
+      return "Not started";
+    }
+    return "Not started";
+  }
+  if (step === "preferences") {
+    const op = operations.preferences && operations.preferences.status;
+    if (op === "Invalid") return "Invalid";
+    if (op === "Ready") return "Completed";
+    return "Not started";
+  }
+  if (step === "readiness") {
+    if (profileStatus === "Invalid") return "Invalid";
+    if (!startup.profile_exists) return "Not started";
+    if (startup.profile_ready && startup.resume_ready) return "Completed";
+    if (resume.unconfirmed_review
+        || (operations.profile && operations.profile.status === "Needs review")
+        || (operations.resume_tailoring && operations.resume_tailoring.status === "Needs review")) {
+      return "Needs review";
+    }
+    return "In progress";
+  }
+  return "Not started";
+}
+
+function statusClassForStep(status) {
+  return "step-status-" + String(status || "Not started").toLowerCase().replace(/[^a-z]+/g, "-");
+}
+
+function renderOnboardingStepNavigator() {
+  const nav = document.getElementById("onboarding-step-nav");
+  if (!nav) return;
+  clear(nav);
+  const currentStep = state.onboardingStep || "welcome";
+  const currentInfo = ONBOARDING_STEP_BY_KEY[currentStep] || ONBOARDING_STEP_BY_KEY.welcome;
+  const currentIndex = currentInfo.index;
+  nav.appendChild(el("div", { class: "onboarding-progress-head" }, [
+    el("span", {
+      class: "eyebrow",
+      text: `Step ${currentIndex + 1} of ${ONBOARDING_STEPS.length}: ${currentInfo.label}`,
+    }),
+    el("span", { class: "small muted step-current-label", text: `Current step: ${currentInfo.heading}` }),
+  ]));
+  const list = el("ol", { class: "steps", attrs: { "aria-label": "Onboarding steps" } });
+  for (const item of ONBOARDING_STEPS) {
+    const status = onboardingStepStatus(item.key);
+    const isCurrent = item.key === currentStep;
+    const classes = ["step", statusClassForStep(status)];
+    if (isCurrent) classes.push("step-current");
+    if (status === "Completed" && !isCurrent) classes.push("step-done");
+    const number = el("span", { class: "step-number", attrs: { "aria-hidden": "true" } });
+    if (status === "Completed" && !isCurrent) number.appendChild(icon("check", 13));
+    else number.textContent = String(item.index + 1);
+    const linkAttrs = {
+      href: onboardingHash(item.key),
+      "data-onboarding-step": item.key,
+      class: "step-link",
+    };
+    if (isCurrent) linkAttrs["aria-current"] = "step";
+    const link = el("a", {
+      attrs: linkAttrs,
+      on: {
+        click: (event) => {
+          if (event.defaultPrevented || event.button !== 0 || event.metaKey
+              || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          navigateOnboarding(item.key);
+        },
+      },
+    }, [
+      number,
+      el("span", { class: "step-label", text: item.label }),
+    ]);
+    const statusNode = el("span", {
+      class: "step-status",
+      text: status,
+      attrs: { "data-step-status": status },
+    });
+    list.appendChild(el("li", {
+      class: classes.join(" "),
+      attrs: { "data-onboarding-step-item": item.key, "data-step-status": status },
+    }, [link, statusNode]));
+  }
+  nav.appendChild(list);
+  const prev = ONBOARDING_STEPS[currentIndex - 1] || null;
+  const next = ONBOARDING_STEPS[currentIndex + 1] || null;
+  const controls = el("div", { class: "step-nav-controls" });
+  if (prev) {
+    controls.appendChild(button(`Previous: ${prev.label}`, "button button-secondary button-small", () => navigateOnboarding(prev.key), { icon: "arrow-left", iconSize: 14 }));
+  } else {
+    controls.appendChild(button("Previous step", "button button-secondary button-small", () => {}, { disabled: true }));
+  }
+  if (next) {
+    controls.appendChild(button(`Next: ${next.label}`, "button button-secondary button-small", () => navigateOnboarding(next.key), { icon: "arrow-right", iconSize: 14 }));
+  } else {
+    controls.appendChild(button("Next step", "button button-secondary button-small", () => {}, { disabled: true }));
+  }
+  nav.appendChild(controls);
+}
+
+function refreshOnboardingNavigator() {
+  if (state.screen === "onboarding") renderOnboardingStepNavigator();
+}
+
+async function refreshStartupSnapshot() {
+  try {
+    state.startup = await api("GET", "/api/startup");
+  } catch (error) {
+    return;
+  }
+  refreshOnboardingNavigator();
+}
+
+function syncRouteFromLocation() {
+  const href = currentHref();
+  if (href === lastRouteHref) return;
+  lastRouteHref = href;
+  if (state.screen === "loading" || state.screen === "recovery") return;
+  const route = readOnboardingRoute();
+  if (route.present) {
+    if (route.step) {
+      if (state.screen === "onboarding" && state.onboardingStep === route.step) return;
+      state.screen = "onboarding";
+      state.onboardingStep = route.step;
+      renderOnboarding();
+      return;
+    }
+    if (state.screen === "onboarding") {
+      const fallback = fallbackOnboardingStep();
+      state.onboardingStep = fallback;
+      setOnboardingHash(fallback, { replace: true });
+      renderOnboarding();
+    } else if (state.screen === "main") {
+      clearOnboardingHash();
+      renderMain(state.mainPage || "dashboard");
+    }
+    return;
+  }
+  if (state.screen === "onboarding") {
+    const startup = state.startup || {};
+    if (startup.screen === "main") {
+      clearOnboardingHash();
+      renderMain("dashboard");
+      return;
+    }
+    const fallback = fallbackOnboardingStep();
+    state.onboardingStep = fallback;
+    setOnboardingHash(fallback, { replace: true });
+    renderOnboarding();
+  } else if (state.screen === "main") {
+    renderMain(state.mainPage || "dashboard");
+  }
+}
+
+window.addEventListener("hashchange", syncRouteFromLocation);
+window.addEventListener("popstate", syncRouteFromLocation);
+window.addEventListener("beforeunload", (event) => {
+  const dirty = Boolean(
+    (state.reviewDraft && state.reviewDraftDirty)
+    || state.profileDraftDirty
+    || state.preferencesDraftDirty
+    || state.answerEditDraft
+    || (state.answerNewDraft
+        && (state.answerNewDraft.question || state.answerNewDraft.answer))
+  );
+  if (!dirty) return undefined;
+  event.preventDefault();
+  event.returnValue = "";
+  return "";
+});
+
 /* ---------------------------------------------------------------- startup */
 
 async function boot() {
@@ -586,14 +870,38 @@ async function boot() {
   try {
     const startup = await api("GET", "/api/startup");
     state.startup = startup;
-    if (startup.screen === "main") {
-      renderMain("dashboard");
-    } else if (startup.screen === "recovery") {
+    const route = readOnboardingRoute();
+    if (startup.screen === "recovery") {
       renderRecovery(startup);
-    } else {
-      state.onboardingStep = startup.step || "welcome";
-      renderOnboarding();
+      lastRouteHref = currentHref();
+      return;
     }
+    if (startup.screen === "main") {
+      if (route.present && route.step && startup.profile_exists) {
+        state.onboardingStep = route.step;
+        setOnboardingHash(route.step, { replace: true });
+        renderOnboarding();
+        return;
+      }
+      if (route.present) {
+        window.history.replaceState({}, "", baseLocation());
+      }
+      lastRouteHref = currentHref();
+      renderMain("dashboard");
+      return;
+    }
+    if (route.present && route.step) {
+      state.onboardingStep = route.step;
+      setOnboardingHash(route.step, { replace: true });
+    } else if (route.invalid) {
+      const fallback = isOnboardingStep(startup.step) ? startup.step : "welcome";
+      state.onboardingStep = fallback;
+      setOnboardingHash(fallback, { replace: true });
+    } else {
+      state.onboardingStep = isOnboardingStep(startup.step) ? startup.step : "welcome";
+      setOnboardingHash(state.onboardingStep, { replace: true });
+    }
+    renderOnboarding();
   } catch (error) {
     view.classList.remove("shell-view");
     clear(view);
@@ -633,32 +941,22 @@ function renderRecovery(startup) {
 
 function renderOnboarding() {
   state.screen = "onboarding";
-  const step = state.onboardingStep || "welcome";
+  const step = isOnboardingStep(state.onboardingStep) ? state.onboardingStep : "welcome";
+  state.onboardingStep = step;
   setPill("Onboarding", "pill-primary");
   view.classList.remove("shell-view");
   clear(view);
   window.scrollTo({ top: 0, left: 0 });
   const shell = el("div", { class: "onboarding-shell" + (step === "welcome" ? " welcome-shell" : "") });
-  if (step !== "welcome") {
-    const current = STEP_INDEX[step] === undefined ? 0 : STEP_INDEX[step];
-    const steps = el("ol", { class: "steps", attrs: { "aria-label": "Onboarding progress" } },
-      ONBOARDING_STEPS.map((item, index) => {
-        const done = index < current;
-        const cls = done ? "step step-done" : index === current ? "step step-current" : "step";
-        const number = el("span", { class: "step-number" });
-        if (done) number.appendChild(icon("check", 13));
-        else number.textContent = String(index + 1);
-        return el("li", { class: cls, attrs: index === current ? { "aria-current": "step" } : {} }, [
-          number,
-          el("span", { class: "step-label", text: item.label }),
-        ]);
-      }));
-    shell.appendChild(el("div", { class: "onboarding-progress" }, [
-      el("span", { class: "eyebrow", text: `Step ${current + 1} of ${ONBOARDING_STEPS.length}` }),
-      steps,
-    ]));
-  }
+  const progress = el("div", { class: "onboarding-progress" });
+  progress.appendChild(el("nav", {
+    id: "onboarding-step-nav",
+    class: "onboarding-step-nav",
+    attrs: { "aria-label": "Onboarding step navigator" },
+  }));
+  shell.appendChild(progress);
   view.appendChild(shell);
+  renderOnboardingStepNavigator();
   const stepRenderers = {
     welcome: renderWelcomeStep,
     resume: renderResumeStep,
@@ -681,10 +979,10 @@ function renderWelcomeStep(container) {
     try {
       const payload = await api("POST", "/api/onboarding/init");
       state.startup = payload.startup || await api("GET", "/api/startup");
-      state.onboardingStep = state.startup.step && state.startup.step !== "welcome"
+      const nextStep = isOnboardingStep(state.startup.step) && state.startup.step !== "welcome"
         ? state.startup.step : "resume";
       showToast("Local profile prepared. Nothing was overwritten.", "success");
-      renderOnboarding();
+      navigateOnboarding(nextStep);
     } catch (error) {
       errorMount.appendChild(inlineAlert(errorMessage(error), "error"));
       continueButton.disabled = false;
@@ -729,23 +1027,36 @@ function renderResumeStep(container) {
     el("span", { class: "alert-icon", attrs: { "aria-hidden": "true" } }, icon("info", 16)),
     el("span", {}, [
       el("strong", { text: "Local processing only. " }),
-      document.createTextNode("Accepted formats: PDF, DOCX, TXT, MD. Maximum size 10 MB. Your original resume is preserved as the master resume and is never overwritten."),
+      document.createTextNode("Accepted formats: PDF, DOCX, TXT, MD. Maximum size 10 MB. An unconfirmed pending resume can be replaced; a confirmed master resume is preserved and never overwritten."),
     ]),
   ]));
   const resumeInfo = state.startup && state.startup.resume_status ? state.startup.resume_status : {};
-  if (Array.isArray(resumeInfo.master_resume_names) && resumeInfo.master_resume_names.length) {
+  const masterNames = Array.isArray(resumeInfo.master_resume_names) ? resumeInfo.master_resume_names : [];
+  const confirmedMaster = Boolean(
+    resumeInfo.review_confirmed
+    || (resumeInfo.present && !resumeInfo.unconfirmed_review && resumeInfo.status === "Ready")
+  );
+  if (confirmedMaster) {
+    card.appendChild(el("div", { class: "alert alert-warning", attrs: { id: "confirmed-master-notice" } }, [
+      el("strong", { text: "Confirmed master resume protected: " }),
+      document.createTextNode(
+        (masterNames.length ? masterNames.join(", ") : "your master resume")
+        + ". This confirmed master resume is never overwritten here. A separate explicit replacement process is required to replace it."
+      ),
+    ]));
+  } else if (resumeInfo.unconfirmed_review) {
+    card.appendChild(el("div", { class: "alert alert-warning", attrs: { id: "pending-resume-notice" } }, [
+      el("strong", { text: "Pending resume awaiting confirmation: " }),
+      document.createTextNode(
+        (resumeInfo.review_filename || masterNames[0] || "an uploaded resume")
+        + ". Uploading another file below replaces this pending resume and its unconfirmed extracted fields. Nothing is confirmed or saved to your profile until you review and confirm."
+      ),
+      button("Continue to review", "button button-secondary button-small", () => navigateOnboarding("review")),
+    ]));
+  } else if (masterNames.length) {
     card.appendChild(el("div", { class: "alert alert-warning" }, [
       el("strong", { text: "Existing master resume: " }),
-      document.createTextNode(resumeInfo.master_resume_names.join(", ") + ". Uploading another file will not overwrite it."),
-    ]));
-  }
-  if (resumeInfo.unconfirmed_review) {
-    card.appendChild(el("div", { class: "alert alert-warning" }, [
-      document.createTextNode("A resume review from an earlier upload is waiting for confirmation. "),
-      button("Continue to review", "button button-secondary button-small", () => {
-        state.onboardingStep = "review";
-        renderOnboarding();
-      }),
+      document.createTextNode(masterNames.join(", ") + ". Uploading another file will not overwrite it."),
     ]));
   }
   const errorMount = el("div");
@@ -789,18 +1100,25 @@ function renderResumeStep(container) {
     progress.value = 0;
     progressText.textContent = "Reading and securely processing your resume…";
     try {
-      await uploadResumeFile(selectedFile, (percent) => {
+      const uploadResult = await uploadResumeFile(selectedFile, (percent) => {
         progress.value = percent;
         progressText.textContent = `Uploading… ${percent}%`;
       });
       progress.value = 100;
       progressText.textContent = "Resume processed. Opening review…";
+      state.reviewDraft = null;
+      state.reviewDraftDirty = false;
+      state.reviewDraftSha = "";
       try {
         state.startup = await api("GET", "/api/startup");
       } catch (error) { /* startup refresh is optional */ }
-      showToast("Resume extracted. Review the extracted information before confirming.", "success");
-      state.onboardingStep = "review";
-      renderOnboarding();
+      showToast(
+        uploadResult && uploadResult.replaced_pending
+          ? "Pending resume replaced. Review the new extracted information before confirming."
+          : "Resume extracted. Review the extracted information before confirming.",
+        "success"
+      );
+      navigateOnboarding("review");
     } catch (error) {
       progress.hidden = true;
       progressText.hidden = true;
@@ -906,10 +1224,25 @@ function listEditor(parent, label, items, onChange, optional = false) {
 
 function buildReviewForm(container, artifact, extracted) {
   clear(container);
+  const sourceFilename = artifact && artifact.source_resume && artifact.source_resume.filename
+    ? artifact.source_resume.filename : "";
+  const sourceSha = artifact && artifact.source_resume && artifact.source_resume.sha256
+    ? artifact.source_resume.sha256 : "";
+  const markReviewDirty = () => {
+    state.reviewDraft = extracted;
+    state.reviewDraftDirty = true;
+    if (sourceSha) state.reviewDraftSha = sourceSha;
+  };
   container.appendChild(el("div", { class: "alert alert-warning" }, [
     el("strong", { text: "Unconfirmed extraction. " }),
     document.createTextNode("These details were extracted from your resume and are not verified yet. Edit or remove anything incorrect, then confirm explicitly."),
   ]));
+  if (sourceFilename) {
+    container.appendChild(el("div", { class: "notice-inline", attrs: { id: "review-source-filename" } }, [
+      icon("file", 15),
+      el("span", { class: "small muted", text: `Source resume: ${sourceFilename}` }),
+    ]));
+  }
   container.appendChild(pageHeader(
     "Review extracted information",
     "Fields are editable. Blank fields stay blank; nothing is invented or inferred. Work authorization, sponsorship, salary, and legal eligibility are never inferred from your resume.",
@@ -934,7 +1267,7 @@ function buildReviewForm(container, artifact, extracted) {
   for (const [key, label, optional] of contactFields) {
     const optionalLabel = optional && !label.toLowerCase().includes("optional") ? " (optional)" : "";
     const input = el("input", { type: key === "email" ? "email" : "text", value: extracted.identity[key] || "", attrs: { "aria-label": label + optionalLabel } });
-    input.addEventListener("input", () => { extracted.identity[key] = input.value; });
+    input.addEventListener("input", () => { extracted.identity[key] = input.value; markReviewDirty(); });
     grid.appendChild(el("div", { class: "field" }, [
       el("label", { text: label + optionalLabel }),
       input,
@@ -952,17 +1285,19 @@ function buildReviewForm(container, artifact, extracted) {
     }
     extracted.experience.forEach((entry, index) => {
       const title = el("input", { type: "text", value: entry.title || "", attrs: { "aria-label": `Role ${index + 1} job title` } });
-      title.addEventListener("input", () => { entry.title = title.value; });
+      title.addEventListener("input", () => { entry.title = title.value; markReviewDirty(); });
       const employer = el("input", { type: "text", value: entry.employer || "", attrs: { "aria-label": `Role ${index + 1} employer` } });
-      employer.addEventListener("input", () => { entry.employer = employer.value; });
+      employer.addEventListener("input", () => { entry.employer = employer.value; markReviewDirty(); });
       const dates = el("input", { type: "text", value: entry.dates || "", attrs: { "aria-label": `Role ${index + 1} employment dates` } });
-      dates.addEventListener("input", () => { entry.dates = dates.value; });
+      dates.addEventListener("input", () => { entry.dates = dates.value; markReviewDirty(); });
       const details = el("textarea", { value: (entry.details || []).join("\n"), attrs: { "aria-label": `Role ${index + 1} responsibilities or highlights` } });
       details.addEventListener("input", () => {
         entry.details = details.value.split("\n").map((line) => line.trim()).filter(Boolean);
+        markReviewDirty();
       });
       const remove = button("Remove role", "button button-danger button-small", () => {
         extracted.experience.splice(index, 1);
+        markReviewDirty();
         renderExperience();
       });
       expMount.appendChild(el("div", { class: "entry-card" }, [
@@ -981,6 +1316,7 @@ function buildReviewForm(container, artifact, extracted) {
     expMount.appendChild(el("div", { class: "row" }, [
       button("Add role", "button button-secondary button-small", () => {
         extracted.experience.push({ title: "", employer: "", dates: "", details: [] });
+        markReviewDirty();
         renderExperience();
       }),
     ]));
@@ -990,19 +1326,19 @@ function buildReviewForm(container, artifact, extracted) {
   container.appendChild(expSection);
 
   const skillsSection = el("section", { class: "card card-tight" }, [el("h2", { text: "Technical skills" })]);
-  listEditor(skillsSection, "Skills", extracted.skills, () => {});
+  listEditor(skillsSection, "Skills", extracted.skills, markReviewDirty);
   container.appendChild(skillsSection);
 
   const eduSection = el("section", { class: "card card-tight" }, [el("h2", { text: "Education" })]);
-  listEditor(eduSection, "Education", extracted.education, () => {});
+  listEditor(eduSection, "Education", extracted.education, markReviewDirty);
   container.appendChild(eduSection);
 
   const projSection = el("section", { class: "card card-tight" }, [el("h2", { text: "Projects" })]);
-  listEditor(projSection, "Projects", extracted.projects, () => {}, true);
+  listEditor(projSection, "Projects", extracted.projects, markReviewDirty, true);
   container.appendChild(projSection);
 
   const certSection = el("section", { class: "card card-tight" }, [el("h2", { text: "Certifications" })]);
-  listEditor(certSection, "Certifications", extracted.certifications, () => {}, true);
+  listEditor(certSection, "Certifications", extracted.certifications, markReviewDirty, true);
   container.appendChild(certSection);
 
   const errorMount = el("div");
@@ -1013,6 +1349,8 @@ function buildReviewForm(container, artifact, extracted) {
       const result = await api("PUT", "/api/resume/review", { extracted });
       extracted = normalizeExtracted(result.artifact.extracted);
       state.reviewDraft = extracted;
+      state.reviewDraftDirty = false;
+      state.reviewDraftSha = (result.artifact.source_resume && result.artifact.source_resume.sha256) || "";
       buildReviewForm(container, result.artifact, extracted);
       showToast("Review draft saved. It is still unconfirmed.", "success");
     } catch (error) {
@@ -1029,18 +1367,20 @@ function buildReviewForm(container, artifact, extracted) {
       const result = await api("POST", "/api/resume/confirm", { approve: true });
       state.startup = result.startup || await api("GET", "/api/startup");
       state.reviewDraft = null;
+      state.reviewDraftDirty = false;
+      state.reviewDraftSha = "";
       showToast("Profile confirmed. You can continue to the Answer Bank.", "success");
-      state.onboardingStep = state.startup.profile_ready ? "answers" : "profile";
-      renderOnboarding();
+      navigateOnboarding(state.startup.profile_ready ? "answers" : "profile");
     } catch (error) {
       errorMount.appendChild(inlineAlert(errorMessage(error), "error"));
       confirmButton.disabled = false;
       confirmButton.textContent = "Confirm profile details";
     }
   });
+  const backToUploadButton = button("Back to upload", "button button-secondary", () => navigateOnboarding("resume"));
   container.appendChild(el("div", { class: "card" }, [
     errorMount,
-    el("div", { class: "row" }, [saveDraftButton, confirmButton]),
+    el("div", { class: "row" }, [backToUploadButton, saveDraftButton, confirmButton]),
     el("p", { class: "footer-note", text: "Saving a draft keeps the extraction unconfirmed. Confirming explicitly saves these reviewed fields to your profile and marks the review confirmed." }),
   ]));
 }
@@ -1054,31 +1394,40 @@ async function renderReviewStep(container) {
     const data = await api("GET", "/api/resume/review");
     clear(card);
     if (!data.present || !data.artifact) {
+      state.reviewDraft = null;
+      state.reviewDraftDirty = false;
+      state.reviewDraftSha = "";
       card.appendChild(el("p", { text: "No resume review is available yet." }));
       card.appendChild(el("div", { class: "row" }, [
-        button("Upload a resume", "button", () => { state.onboardingStep = "resume"; renderOnboarding(); }),
+        button("Upload a resume", "button", () => navigateOnboarding("resume")),
       ]));
       return;
     }
     if (data.artifact.confirmed) {
+      state.reviewDraft = null;
+      state.reviewDraftDirty = false;
+      state.reviewDraftSha = "";
       const extracted = normalizeExtracted(data.artifact.extracted);
       card.appendChild(el("h1", { text: "Resume review confirmed" }));
       card.appendChild(el("div", { class: "alert alert-success", text: "These reviewed fields have been saved to your confirmed profile. You can edit profile details later in Profile Settings." }));
+      const sourceName = data.artifact.source_resume && data.artifact.source_resume.filename
+        ? data.artifact.source_resume.filename : "";
+      if (sourceName) card.appendChild(el("p", { class: "small muted", text: `Confirmed source resume: ${sourceName}` }));
       card.appendChild(el("p", { class: "small muted", text: `Confirmed name: ${extracted.identity.legal_name || "(not set)"} · Skills: ${extracted.skills.length} · Roles: ${extracted.experience.length}` }));
       card.appendChild(el("div", { class: "row" }, [
         button("Continue to Answer Bank", "button", () => {
-          state.onboardingStep = state.startup && state.startup.profile_ready ? "answers" : "profile";
-          renderOnboarding();
+          navigateOnboarding(state.startup && state.startup.profile_ready ? "answers" : "profile");
         }),
-        button("Edit profile settings", "button button-secondary", () => {
-          state.onboardingStep = "profile";
-          renderOnboarding();
-        }),
+        button("Edit profile settings", "button button-secondary", () => navigateOnboarding("profile")),
       ]));
       return;
     }
-    const extracted = normalizeExtracted(data.artifact.extracted);
+    const sha = (data.artifact.source_resume && data.artifact.source_resume.sha256) || "";
+    const useDraft = Boolean(state.reviewDraft && state.reviewDraftDirty && state.reviewDraftSha === sha);
+    const extracted = normalizeExtracted(useDraft ? state.reviewDraft : data.artifact.extracted);
     state.reviewDraft = extracted;
+    state.reviewDraftSha = sha;
+    if (!useDraft) state.reviewDraftDirty = false;
     clear(mount);
     buildReviewForm(mount, data.artifact, extracted);
   } catch (error) {
@@ -1086,8 +1435,8 @@ async function renderReviewStep(container) {
     card.appendChild(el("h1", { text: "Resume review" }));
     card.appendChild(inlineAlert(errorMessage(error), "error"));
     card.appendChild(el("div", { class: "row" }, [
-      button("Retry", "button", () => { state.onboardingStep = "review"; renderOnboarding(); }),
-      button("Back to upload", "button button-secondary", () => { state.onboardingStep = "resume"; renderOnboarding(); }),
+      button("Retry", "button", () => navigateOnboarding("review")),
+      button("Back to upload", "button button-secondary", () => navigateOnboarding("resume")),
     ]));
   }
 }
@@ -1112,9 +1461,24 @@ async function renderProfileForm(container, options) {
     container.appendChild(inlineAlert("Profile could not be loaded. " + (data.errors || []).join("; "), "error"));
     return;
   }
-  const draft = JSON.parse(JSON.stringify(data.profile));
+  const useStoredDraft = Boolean(onboarding && state.profileDraft && state.profileDraftDirty);
+  const draft = JSON.parse(JSON.stringify(useStoredDraft ? state.profileDraft : data.profile));
   draft.identity = draft.identity && typeof draft.identity === "object" ? draft.identity : {};
   draft.work_authorization = draft.work_authorization && typeof draft.work_authorization === "object" ? draft.work_authorization : {};
+  const markProfileDirty = () => {
+    if (!onboarding) return;
+    if (Array.isArray(experienceEntries)) {
+      draft.experience = experienceEntries.map((entry) => ({
+        title: String(entry.title || ""),
+        employer: String(entry.employer || ""),
+        dates: String(entry.dates || ""),
+        details: Array.isArray(entry.details) ? entry.details.map(String) : [],
+      }));
+    }
+    state.profileDraft = draft;
+    state.profileDraftDirty = true;
+  };
+  const splitLines = (value) => String(value || "").split("\n").map((line) => line.trim()).filter(Boolean);
 
   container.appendChild(pageHeader(
     onboarding ? "Complete your profile" : "Profile Settings",
@@ -1137,7 +1501,7 @@ async function renderProfileForm(container, options) {
   for (const [key, label, type, optional] of idFields) {
     const optionalLabel = optional && !label.toLowerCase().includes("optional") ? " (optional)" : "";
     const input = el("input", { type, value: draft.identity[key] || "", attrs: { "aria-label": label + optionalLabel } });
-    input.addEventListener("input", () => { draft.identity[key] = input.value; });
+    input.addEventListener("input", () => { draft.identity[key] = input.value; markProfileDirty(); });
     idGrid.appendChild(el("div", { class: "field" }, [
       el("label", { text: label + optionalLabel }),
       input,
@@ -1149,13 +1513,13 @@ async function renderProfileForm(container, options) {
   formCard.appendChild(el("p", { class: "small muted", text: "Enter this explicitly yourself. It is never inferred, and you can leave sensitive details blank until you need them." }));
   const authGrid = el("div", { class: "grid grid-2" });
   const statusField = el("input", { type: "text", value: draft.work_authorization.status || "", attrs: { placeholder: "e.g., US citizen / green card / visa type", "aria-label": "Work authorization status" } });
-  statusField.addEventListener("input", () => { draft.work_authorization.status = statusField.value; });
+  statusField.addEventListener("input", () => { draft.work_authorization.status = statusField.value; markProfileDirty(); });
   authGrid.appendChild(el("div", { class: "field" }, [el("label", { text: "Work authorization status" }), statusField]));
   const visaField = el("input", { type: "text", value: draft.work_authorization.visa_type || "", attrs: { placeholder: "Optional", "aria-label": "Visa type (optional)" } });
-  visaField.addEventListener("input", () => { draft.work_authorization.visa_type = visaField.value; });
+  visaField.addEventListener("input", () => { draft.work_authorization.visa_type = visaField.value; markProfileDirty(); });
   authGrid.appendChild(el("div", { class: "field" }, [el("label", { text: "Visa type (optional)" }), visaField]));
   const expiryField = el("input", { type: "text", value: draft.work_authorization.expiry || "", attrs: { placeholder: "Optional", "aria-label": "Expiry (optional)" } });
-  expiryField.addEventListener("input", () => { draft.work_authorization.expiry = expiryField.value; });
+  expiryField.addEventListener("input", () => { draft.work_authorization.expiry = expiryField.value; markProfileDirty(); });
   authGrid.appendChild(el("div", { class: "field" }, [el("label", { text: "Expiry (optional)" }), expiryField]));
   const boolSelect = (key, label) => {
     const current = draft.work_authorization[key];
@@ -1168,6 +1532,7 @@ async function renderProfileForm(container, options) {
       if (select.value === "true") draft.work_authorization[key] = true;
       else if (select.value === "false") draft.work_authorization[key] = false;
       else draft.work_authorization[key] = null;
+      markProfileDirty();
     });
     return el("div", { class: "field" }, [el("label", { text: label }), select]);
   };
@@ -1177,21 +1542,25 @@ async function renderProfileForm(container, options) {
 
   formCard.appendChild(el("h2", { text: "Skills and background" }));
   const skillsArea = el("textarea", { value: (Array.isArray(draft.skills) ? draft.skills : []).join("\n"), attrs: { placeholder: "One skill per line", "aria-label": "Technical skills (one per line, optional)" } });
+  skillsArea.addEventListener("input", () => { draft.skills = splitLines(skillsArea.value); markProfileDirty(); });
   formCard.appendChild(el("div", { class: "field" }, [
     el("label", { text: "Technical skills (one per line, optional)" }),
     skillsArea,
   ]));
   const educationArea = el("textarea", { value: (Array.isArray(draft.education) ? draft.education : []).join("\n"), attrs: { placeholder: "One education entry per line", "aria-label": "Education (one per line, optional)" } });
+  educationArea.addEventListener("input", () => { draft.education = splitLines(educationArea.value); markProfileDirty(); });
   formCard.appendChild(el("div", { class: "field" }, [
     el("label", { text: "Education (one per line, optional)" }),
     educationArea,
   ]));
   const projectsArea = el("textarea", { value: (Array.isArray(draft.projects) ? draft.projects : []).join("\n"), attrs: { placeholder: "One project per line", "aria-label": "Projects (one per line, optional)" } });
+  projectsArea.addEventListener("input", () => { draft.projects = splitLines(projectsArea.value); markProfileDirty(); });
   formCard.appendChild(el("div", { class: "field" }, [
     el("label", { text: "Projects (one per line, optional)" }),
     projectsArea,
   ]));
   const certArea = el("textarea", { value: (Array.isArray(draft.certifications) ? draft.certifications : []).join("\n"), attrs: { placeholder: "One certification per line", "aria-label": "Certifications (one per line, optional)" } });
+  certArea.addEventListener("input", () => { draft.certifications = splitLines(certArea.value); markProfileDirty(); });
   formCard.appendChild(el("div", { class: "field" }, [
     el("label", { text: "Certifications (one per line, optional)" }),
     certArea,
@@ -1214,17 +1583,19 @@ async function renderProfileForm(container, options) {
     }
     experienceEntries.forEach((entry, index) => {
       const titleInput = el("input", { type: "text", value: entry.title, attrs: { "aria-label": `Role ${index + 1} job title` } });
-      titleInput.addEventListener("input", () => { entry.title = titleInput.value; });
+      titleInput.addEventListener("input", () => { entry.title = titleInput.value; markProfileDirty(); });
       const employerInput = el("input", { type: "text", value: entry.employer, attrs: { "aria-label": `Role ${index + 1} employer` } });
-      employerInput.addEventListener("input", () => { entry.employer = employerInput.value; });
+      employerInput.addEventListener("input", () => { entry.employer = employerInput.value; markProfileDirty(); });
       const datesInput = el("input", { type: "text", value: entry.dates, attrs: { "aria-label": `Role ${index + 1} dates` } });
-      datesInput.addEventListener("input", () => { entry.dates = datesInput.value; });
+      datesInput.addEventListener("input", () => { entry.dates = datesInput.value; markProfileDirty(); });
       const detailsInput = el("textarea", { value: entry.details.join("\n"), attrs: { "aria-label": `Role ${index + 1} responsibilities` } });
       detailsInput.addEventListener("input", () => {
         entry.details = detailsInput.value.split("\n").map((line) => line.trim()).filter(Boolean);
+        markProfileDirty();
       });
       const remove = button("Remove role", "button button-danger button-small", () => {
         experienceEntries.splice(index, 1);
+        markProfileDirty();
         renderExperienceEditor();
       });
       experienceMount.appendChild(el("div", { class: "entry-card" }, [
@@ -1243,6 +1614,7 @@ async function renderProfileForm(container, options) {
     experienceMount.appendChild(el("div", { class: "row" }, [
       button("Add role", "button button-secondary button-small", () => {
         experienceEntries.push({ title: "", employer: "", dates: "", details: [] });
+        markProfileDirty();
         renderExperienceEditor();
       }, { icon: "plus", iconSize: 14 }),
     ]));
@@ -1274,13 +1646,14 @@ async function renderProfileForm(container, options) {
     try {
       const saved = await api("PUT", "/api/profile", payload);
       state.startup = saved.startup || state.startup;
+      state.profileDraft = null;
+      state.profileDraftDirty = false;
       showToast("Profile saved.", "success");
       if (onboarding) {
         const startup = await api("GET", "/api/startup");
         state.startup = startup;
         if (startup.profile_ready) {
-          state.onboardingStep = "answers";
-          renderOnboarding();
+          navigateOnboarding("answers");
           return;
         }
       }
@@ -1293,9 +1666,11 @@ async function renderProfileForm(container, options) {
   });
   formCard.appendChild(errorMount);
   const profileActions = [saveButton];
-  if (!onboarding) {
-    profileActions.push(button("Discard changes", "button button-secondary", () => renderProfileForm(container, options)));
-  }
+  profileActions.push(button("Discard changes", "button button-secondary", () => {
+    state.profileDraft = null;
+    state.profileDraftDirty = false;
+    renderProfileForm(container, options);
+  }));
   formCard.appendChild(el("div", { class: "form-actions" }, profileActions));
   container.appendChild(formCard);
 }
@@ -1315,8 +1690,8 @@ function renderAnswerBankManager(container, options = {}) {
     summary: null,
     filter: "all",
     search: "",
-    editingQuestion: null,
-    editingValue: "",
+    editingQuestion: state.answerEditDraft ? state.answerEditDraft.question : null,
+    editingValue: state.answerEditDraft ? state.answerEditDraft.value : "",
     loading: true,
     error: "",
   };
@@ -1346,6 +1721,19 @@ function renderAnswerBankManager(container, options = {}) {
   }
   const questionInput = el("input", { type: "text", attrs: { placeholder: "e.g., Will you require sponsorship?", "aria-label": "Question" } });
   const answerInput = el("textarea", { attrs: { placeholder: "Your answer", "aria-label": "Answer" } });
+  if (state.answerNewDraft) {
+    questionInput.value = state.answerNewDraft.question || "";
+    answerInput.value = state.answerNewDraft.answer || "";
+  }
+  const rememberNewDraft = () => {
+    if (questionInput.value || answerInput.value) {
+      state.answerNewDraft = { question: questionInput.value, answer: answerInput.value };
+    } else {
+      state.answerNewDraft = null;
+    }
+  };
+  questionInput.addEventListener("input", rememberNewDraft);
+  answerInput.addEventListener("input", rememberNewDraft);
   const addButton = button("Add answer", "button", async () => {
     clear(messageMount);
     const question = questionInput.value.trim();
@@ -1359,6 +1747,7 @@ function renderAnswerBankManager(container, options = {}) {
       const result = await api("POST", "/api/answers", { question, answer });
       questionInput.value = "";
       answerInput.value = "";
+      state.answerNewDraft = null;
       showToast(result.answer && result.answer.status === "restricted"
         ? "Saved as restricted. This legal/sensitive question requires per-use confirmation."
         : "Answer saved as needs review. Approve it explicitly before automatic reuse.", "success");
@@ -1431,6 +1820,9 @@ function renderAnswerBankManager(container, options = {}) {
     clear(messageMount);
     try {
       await api("DELETE", "/api/answers", { question });
+      if (state.answerEditDraft && state.answerEditDraft.question === question) {
+        state.answerEditDraft = null;
+      }
       showToast("Answer deleted.", "success");
       await refresh();
     } catch (error) {
@@ -1478,6 +1870,7 @@ function renderAnswerBankManager(container, options = {}) {
       actions.appendChild(button("Edit", "button button-secondary button-small", () => {
         local.editingQuestion = item.question;
         local.editingValue = item.answer;
+        state.answerEditDraft = { question: item.question, value: item.answer };
         renderList();
       }, { icon: "edit", iconSize: 14 }));
       actions.appendChild(button("Delete", "button button-danger button-small", () => deleteAnswer(item.question), { icon: "trash", iconSize: 14 }));
@@ -1491,7 +1884,10 @@ function renderAnswerBankManager(container, options = {}) {
       card.appendChild(head);
       if (local.editingQuestion === item.question) {
         const editor = el("textarea", { value: local.editingValue, attrs: { "aria-label": "Edit answer" } });
-        editor.addEventListener("input", () => { local.editingValue = editor.value; });
+        editor.addEventListener("input", () => {
+          local.editingValue = editor.value;
+          state.answerEditDraft = { question: item.question, value: editor.value };
+        });
         card.appendChild(editor);
         const saveEdit = button("Save changes", "button button-small", async () => {
           clear(messageMount);
@@ -1503,6 +1899,7 @@ function renderAnswerBankManager(container, options = {}) {
             await api("PUT", "/api/answers", { question: item.question, answer: local.editingValue });
             local.editingQuestion = null;
             local.editingValue = "";
+            state.answerEditDraft = null;
             showToast("Answer updated. It needs review again before reuse.", "success");
             await refresh();
           } catch (error) {
@@ -1512,6 +1909,7 @@ function renderAnswerBankManager(container, options = {}) {
         const cancelEdit = button("Cancel", "button button-secondary button-small", () => {
           local.editingQuestion = null;
           local.editingValue = "";
+          state.answerEditDraft = null;
           renderList();
         });
         card.appendChild(el("div", { class: "row answer-edit-actions" }, [saveEdit, cancelEdit]));
@@ -1532,13 +1930,18 @@ function renderAnswerBankManager(container, options = {}) {
 
   async function refresh() {
     try {
-      const data = await api("GET", "/api/answers");
+      const [data, startup] = await Promise.all([
+        api("GET", "/api/answers"),
+        api("GET", "/api/startup").catch(() => null),
+      ]);
+      if (startup) state.startup = startup;
       local.answers = data.answers || [];
       local.summary = data.summary || null;
       local.loading = false;
       local.error = "";
       renderSummary();
       renderList();
+      refreshOnboardingNavigator();
     } catch (error) {
       local.loading = false;
       local.error = errorMessage(error);
@@ -1577,10 +1980,10 @@ function renderAnswersStep(container) {
   const mount = el("div");
   container.appendChild(mount);
   renderAnswerBankManager(mount, {
-    title: "Step 3 — Answer Bank",
+    title: "Answer Bank",
     intro: "Reusable answers for common application questions. You can skip this step and manage answers later from the main navigation.",
     continueLabel: "Continue to preferences",
-    onContinue: () => { state.onboardingStep = "preferences"; renderOnboarding(); },
+    onContinue: () => navigateOnboarding("preferences"),
   });
 }
 
@@ -1599,12 +2002,18 @@ async function renderPreferencesForm(container, options = {}) {
     return;
   }
   clear(container);
-  const draft = JSON.parse(JSON.stringify(data.preferences || {}));
+  const useStoredDraft = Boolean(onboarding && state.preferencesDraft && state.preferencesDraftDirty);
+  const draft = JSON.parse(JSON.stringify(useStoredDraft ? state.preferencesDraft : (data.preferences || {})));
   const prefDescription = "All fields are optional. No defaults are invented; leave anything blank that you have not configured. Invalid values are rejected before saving.";
-  container.appendChild(pageHeader(onboarding ? "Step 4 — Job preferences" : "Job Preferences", prefDescription));
+  container.appendChild(pageHeader(onboarding ? "Job preferences" : "Job Preferences", prefDescription));
   const errorMount = el("div");
   const messageMount = el("div");
   const formCard = el("section", { class: "card form-card" });
+  const markPreferencesDirty = () => {
+    if (!onboarding) return;
+    state.preferencesDraft = draft;
+    state.preferencesDraftDirty = true;
+  };
   const rolesSection = el("div", { class: "form-section" }, [
     el("h2", { text: "Roles and locations" }),
     el("p", { class: "section-hint", text: "Describe the roles and places you want discovery and ranking to favor." }),
@@ -1626,6 +2035,10 @@ async function renderPreferencesForm(container, options = {}) {
     input.dataset.prefKey = key;
     input.dataset.prefKind = "list";
     input.dataset.prefLines = lines ? "1" : "0";
+    input.addEventListener("input", () => {
+      draft[key] = String(input.value || "").split(lines ? /\r?\n/ : /,/).map((item) => item.trim()).filter(Boolean);
+      markPreferencesDirty();
+    });
     return el("div", { class: "field" }, [
       el("label", { text: `${label} (optional)` }),
       input,
@@ -1646,10 +2059,20 @@ async function renderPreferencesForm(container, options = {}) {
   ]);
   if (draft.relocation === true) relocationSelect.value = "true";
   else if (draft.relocation === false) relocationSelect.value = "false";
+  relocationSelect.addEventListener("change", () => {
+    if (relocationSelect.value === "true") draft.relocation = true;
+    else if (relocationSelect.value === "false") draft.relocation = false;
+    else draft.relocation = null;
+    markPreferencesDirty();
+  });
   const salaryInput = el("input", {
     type: "text",
     value: draft.salary_floor === undefined || draft.salary_floor === null ? "" : String(draft.salary_floor),
     attrs: { placeholder: "Optional number or note", "aria-label": "Salary floor (optional)" },
+  });
+  salaryInput.addEventListener("input", () => {
+    draft.salary_floor = salaryInput.value;
+    markPreferencesDirty();
   });
   compSection.appendChild(el("div", { class: "grid grid-2" }, [
     el("div", { class: "field" }, [
@@ -1672,6 +2095,10 @@ async function renderPreferencesForm(container, options = {}) {
       type: "text",
       value: typeof draft[key] === "string" ? draft[key] : "",
       attrs: { placeholder, "aria-label": `${label} (optional)` },
+    });
+    input.addEventListener("input", () => {
+      draft[key] = input.value;
+      markPreferencesDirty();
     });
     simpleInputs[key] = input;
     logisticsSection.appendChild(el("div", { class: "field" }, [
@@ -1707,6 +2134,12 @@ async function renderPreferencesForm(container, options = {}) {
       const saved = await api("PUT", "/api/preferences", payload);
       Object.keys(draft).forEach((key) => delete draft[key]);
       Object.assign(draft, saved.preferences || {});
+      state.preferencesDraft = null;
+      state.preferencesDraftDirty = false;
+      if (onboarding) {
+        try { state.startup = await api("GET", "/api/startup"); } catch (error) { /* optional */ }
+        refreshOnboardingNavigator();
+      }
       showToast("Preferences saved.", "success");
       messageMount.appendChild(inlineAlert("Preferences saved and validated.", "success"));
     } catch (error) {
@@ -1726,17 +2159,16 @@ async function renderPreferencesForm(container, options = {}) {
   formCard.appendChild(errorMount);
   formCard.appendChild(messageMount);
   const prefActions = [saveButton];
-  if (!onboarding) {
-    prefActions.push(button("Discard changes", "button button-secondary", () => renderPreferencesForm(container, options)));
-  }
+  prefActions.push(button("Discard changes", "button button-secondary", () => {
+    state.preferencesDraft = null;
+    state.preferencesDraftDirty = false;
+    renderPreferencesForm(container, options);
+  }));
   formCard.appendChild(el("div", { class: "form-actions" }, prefActions));
   container.appendChild(formCard);
   if (onboarding) {
     container.appendChild(el("div", { class: "row step-actions" }, [
-      button("Continue to readiness", "button", onContinue || (() => {
-        state.onboardingStep = "readiness";
-        renderOnboarding();
-      }), { icon: "arrow-right" }),
+      button("Continue to readiness", "button", onContinue || (() => navigateOnboarding("readiness")), { icon: "arrow-right" }),
     ]));
   }
 }
@@ -1746,7 +2178,7 @@ function renderPreferencesStep(container) {
   container.appendChild(mount);
   renderPreferencesForm(mount, {
     onboarding: true,
-    onContinue: () => { state.onboardingStep = "readiness"; renderOnboarding(); },
+    onContinue: () => navigateOnboarding("readiness"),
   });
 }
 
@@ -1790,7 +2222,7 @@ function renderReadinessPanel(container, report, options = {}) {
 }
 
 async function renderReadinessStep(container) {
-  container.appendChild(el("h1", { text: "Step 5 — Profile readiness" }));
+  container.appendChild(el("h1", { text: "Profile readiness" }));
   container.appendChild(el("p", { class: "muted", text: "Readiness is checked independently for each operation. Optional items do not block unrelated operations; unapproved answers are not ready for automatic reuse." }));
   const reportMount = el("div");
   container.appendChild(reportMount);
@@ -1813,6 +2245,7 @@ async function renderReadinessStep(container) {
       ]);
       state.startup = startupData;
       startup = startupData;
+      refreshOnboardingNavigator();
       clear(reportMount);
       renderReadinessPanel(reportMount, reportData.readiness, {
         onTrackerInit: async () => {
@@ -1826,14 +2259,8 @@ async function renderReadinessStep(container) {
         },
       });
       clear(actionMount);
-      actionMount.appendChild(button("Back to preferences", "button button-secondary", () => {
-        state.onboardingStep = "preferences";
-        renderOnboarding();
-      }));
-      actionMount.appendChild(button("Edit profile details", "button button-secondary", () => {
-        state.onboardingStep = "profile";
-        renderOnboarding();
-      }));
+      actionMount.appendChild(button("Back to preferences", "button button-secondary", () => navigateOnboarding("preferences")));
+      actionMount.appendChild(button("Edit profile details", "button button-secondary", () => navigateOnboarding("profile")));
       actionMount.appendChild(button("Refresh readiness", "button button-secondary", load));
       const minimumReady = Boolean(startup.profile_ready && startup.resume_ready);
       if (minimumReady) {
@@ -1860,6 +2287,7 @@ async function renderReadinessStep(container) {
 function renderMain(page = "dashboard") {
   state.screen = "main";
   state.mainPage = page;
+  clearOnboardingHash();
   setPill("Profile ready", "pill-ready");
   view.classList.add("shell-view");
   clear(view);
@@ -2541,8 +2969,7 @@ async function renderMyResumePage(content) {
     ]));
     if (!review.confirmed) {
       reviewPanel.appendChild(button("Continue review in onboarding", "button button-secondary", () => {
-        state.onboardingStep = "review";
-        renderOnboarding();
+        navigateOnboarding("review");
       }));
     }
   }

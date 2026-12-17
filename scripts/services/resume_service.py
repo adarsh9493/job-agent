@@ -470,24 +470,157 @@ def _preserve_master_resume(source: Path, root=None) -> dict:
             temporary.unlink()
 
 
+def _review_master_names(artifact: dict) -> set[str]:
+    source = artifact.get("source_resume") if isinstance(artifact.get("source_resume"), dict) else {}
+    names = set()
+    for key in ("master_resume", "filename"):
+        value = source.get(key)
+        if isinstance(value, str) and value.strip():
+            names.add(Path(value).name)
+    return names
+
+
+def _stage_pending_replacement(source: Path, artifact: dict, root=None) -> dict:
+    """Replace the master file of an unconfirmed review; rollback data is returned."""
+    resume_dir = profile_paths.resume_dir(root)
+    existing = list_master_resumes(root)
+    if len(existing) > 1:
+        return {
+            "ok": False,
+            "error": "existing master resumes preserved; pending replacement is ambiguous",
+            "preserved": True,
+            "master_resume": str(existing[0]),
+        }
+    old_path = existing[0] if existing else None
+    if old_path is not None:
+        allowed = _review_master_names(artifact)
+        if old_path.name not in allowed:
+            return {
+                "ok": False,
+                "error": "existing master resume preserved; not overwritten",
+                "preserved": True,
+                "master_resume": str(old_path),
+            }
+    destination = resume_dir / source.name
+    if destination.exists() and (old_path is None or destination != old_path):
+        return {
+            "ok": False,
+            "error": "existing master resume preserved; not overwritten",
+            "preserved": True,
+            "master_resume": str(destination),
+        }
+    resume_dir.mkdir(parents=True, exist_ok=True)
+    staged = None
+    backup = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=resume_dir,
+                                         prefix=f".{source.name}.", suffix=".tmp",
+                                         delete=False) as handle:
+            staged = Path(handle.name)
+            with source.open("rb") as original:
+                shutil.copyfileobj(original, handle)
+        if old_path is not None and old_path.exists():
+            with tempfile.NamedTemporaryFile(dir=resume_dir, prefix=".pending-backup-",
+                                             suffix=".tmp", delete=False) as handle:
+                backup = Path(handle.name)
+            old_path.replace(backup)
+        staged.replace(destination)
+        staged = None
+        return {
+            "ok": True,
+            "path": str(destination),
+            "created": old_path is None,
+            "preserved": True,
+            "replaced_pending": True,
+            "previous_master": str(old_path) if old_path is not None else "",
+            "backup": str(backup) if backup is not None else "",
+            "destination": str(destination),
+        }
+    except OSError:
+        if staged is not None and staged.exists():
+            try:
+                staged.unlink()
+            except OSError:
+                pass
+        if backup is not None and backup.exists():
+            if old_path is not None and not old_path.exists():
+                try:
+                    backup.replace(old_path)
+                except OSError:
+                    pass
+            if backup.exists():
+                try:
+                    backup.unlink()
+                except OSError:
+                    pass
+        return {
+            "ok": False,
+            "error": "could not replace pending resume; previous resume preserved",
+            "preserved": True,
+        }
+
+
+def _rollback_pending_replacement(replacement: dict) -> None:
+    destination = replacement.get("destination") or replacement.get("path")
+    backup = replacement.get("backup")
+    previous = replacement.get("previous_master")
+    try:
+        if destination and Path(destination).exists():
+            Path(destination).unlink()
+    except OSError:
+        pass
+    try:
+        if backup and Path(backup).exists():
+            if previous and not Path(previous).exists():
+                Path(backup).replace(Path(previous))
+            else:
+                Path(backup).unlink()
+    except OSError:
+        pass
+
+
+def _finalize_pending_replacement(replacement: dict) -> None:
+    backup = replacement.get("backup")
+    if backup:
+        try:
+            path = Path(backup)
+            if path.exists():
+                path.unlink()
+        except OSError:
+            pass
+
+
 def create_review_artifact(path, root=None) -> dict:
-    """Preserve the original resume and write a structured review artifact; not profile data."""
-    source = Path(path)
-    extraction = extract_resume(source, root=root)
-    if not extraction.get("ok"):
-        return extraction
-    preserved = _preserve_master_resume(source, root)
-    if not preserved.get("ok"):
-        return preserved
+    """Preserve the original resume and write a structured review artifact; not profile data.
+
+    An unconfirmed pending upload may be safely replaced by a newer upload. A confirmed master
+    resume is never overwritten; a separate explicit replacement process is required.
+    """
     artifact_path = profile_paths.resume_review_artifact(root)
     existing = storage.read_json(artifact_path, default=None)
     if isinstance(existing, dict) and existing.get("confirmed") is True:
         return {
             "ok": False,
-            "error": "a confirmed resume review already exists; master resume preserved",
+            "error": "a confirmed resume review already exists; master resume preserved; "
+                     "a separate explicit replacement process is required",
             "artifact": str(artifact_path),
             "confirmed": True,
         }
+    source = Path(path)
+    extraction = extract_resume(source, root=root)
+    if not extraction.get("ok"):
+        return extraction
+    pending_upload = (
+        isinstance(existing, dict)
+        and existing.get("confirmed") is not True
+        and isinstance(existing.get("extracted"), dict)
+    )
+    if pending_upload:
+        preserved = _stage_pending_replacement(source, existing, root)
+    else:
+        preserved = _preserve_master_resume(source, root)
+    if not preserved.get("ok"):
+        return preserved
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     artifact = {
         "schema_version": 1,
@@ -507,7 +640,24 @@ def create_review_artifact(path, root=None) -> dict:
             "onboarding confirm-resume --approve to save them to profile.json."
         ),
     }
-    storage.write_json(artifact_path, artifact)
+    try:
+        storage.write_json(artifact_path, artifact)
+    except OSError:
+        if preserved.get("replaced_pending"):
+            _rollback_pending_replacement(preserved)
+        elif preserved.get("created") and preserved.get("path"):
+            try:
+                Path(preserved["path"]).unlink()
+            except OSError:
+                pass
+        return {
+            "ok": False,
+            "error": "could not save resume review artifact; previous resume preserved",
+            "preserved": True,
+        }
+    replaced_pending = bool(preserved.get("replaced_pending"))
+    if replaced_pending:
+        _finalize_pending_replacement(preserved)
     return {
         "ok": True,
         "artifact": str(artifact_path),
@@ -516,6 +666,7 @@ def create_review_artifact(path, root=None) -> dict:
         "requires_review": True,
         "confirmed": False,
         "review_required": True,
+        "replaced_pending": replaced_pending,
         "extracted": extraction["extracted"],
     }
 
@@ -705,10 +856,22 @@ def resume_status(root=None) -> dict:
     resumes = list_master_resumes(root)
     artifact_path = profile_paths.resume_review_artifact(root)
     artifact = storage.read_json(artifact_path, default=None)
+    artifact_dict = artifact if isinstance(artifact, dict) else {}
+    review_present = bool(isinstance(artifact_dict.get("extracted"), dict))
+    review_confirmed = artifact_dict.get("confirmed") is True
+    source = artifact_dict.get("source_resume") if isinstance(
+        artifact_dict.get("source_resume"), dict) else {}
+    review_filename = str(source.get("filename") or "")
     unconfirmed = bool(
-        isinstance(artifact, dict) and artifact.get("confirmed") is not True
-        and artifact.get("extracted") is not None
+        review_present
+        and artifact_dict.get("confirmed") is not True
     )
+    shared = {
+        "review_present": review_present,
+        "review_confirmed": review_confirmed,
+        "review_filename": review_filename,
+        "can_replace_pending_resume": bool(unconfirmed and len(resumes) <= 1),
+    }
     if not resumes:
         return {
             "status": "Missing",
@@ -717,6 +880,7 @@ def resume_status(root=None) -> dict:
             "master_resume_count": 0,
             "unconfirmed_review": unconfirmed,
             "review_pending": unconfirmed,
+            **shared,
             "message": "no master resume yet; add one with onboarding resume <path>",
         }
     if unconfirmed:
@@ -727,6 +891,7 @@ def resume_status(root=None) -> dict:
             "master_resume_count": len(resumes),
             "unconfirmed_review": True,
             "review_pending": True,
+            **shared,
             "message": "resume review artifact is not confirmed yet",
         }
     return {
@@ -736,4 +901,5 @@ def resume_status(root=None) -> dict:
         "master_resume_count": len(resumes),
         "unconfirmed_review": False,
         "review_pending": False,
+        **shared,
     }

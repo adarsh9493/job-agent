@@ -45,9 +45,11 @@ read legacy `data/` or the backup ZIP. Optional `root=` parameters isolate tempo
   fields (identity/contact, education, experience entries with title/employer/dates/details,
   employers, job titles, employment dates, skills, projects, certifications, professional
   experience) plus `not_inferred` and `requires_review`. It never writes.
-- `create_review_artifact(path, root=None)` — preserves the original as master resume (refuses to
-  overwrite an existing one) and writes `career/resume/resume-review.json` with
-  `status: needs_review`; does not save extracted data to `profile.json`.
+- `create_review_artifact(path, root=None)` - preserves the original as master resume and writes
+  `career/resume/resume-review.json` with `status: needs_review`; does not save extracted data to
+  `profile.json`. An unconfirmed pending upload may be replaced atomically (with rollback on
+  failure); an existing master resume without an unconfirmed review or any confirmed master
+  resume is never overwritten.
 - `confirm_review(root=None, approve=False, review_path=None)` — requires explicit
   `approve=True`; merges reviewed resume-derived fields into `profile.json`, preserves
   `work_authorization`/`preferences`, and marks the artifact `confirmed`.
@@ -428,7 +430,10 @@ rejects browser-supplied path fields, and strips paths/credentials from response
 - Resume upload accepts JSON `{filename, content}` where content is base64; validates extension
   (PDF/DOCX/TXT/MD), non-empty content, plain filename without paths/traversal, and configurable
   size limit (10 MB default); writes only to a temporary directory and delegates preservation/
-  extraction to `resume_service`. Editable review uses `resume_service.update_review_artifact`
+  extraction to `resume_service`. Re-uploading replaces only an unconfirmed pending review,
+  returning `replaced_pending: true`; a confirmed master resume remains protected with HTTP 409
+  and explains that a separate explicit replacement process is required. Editable review uses
+  `resume_service.update_review_artifact`
   (allowed fields only, forbidden identifiers rejected, never confirms); confirmation requires
   explicit `{"approve": true}`.
 - Answer Bank add ignores browser-provided approval state and always saves through

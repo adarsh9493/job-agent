@@ -193,8 +193,13 @@ services and human approval gates as the terminal workflow.
   truth and never writes/initializes silently. No profile → welcome/onboarding; profile initialized
   but no/incomplete resume → resume/review/profile step; unconfirmed review → review step; ready
   profile → main shell; invalid profile → recovery guidance with no overwrite.
-- **Onboarding flow:** Welcome + explicit local profile initialization → resume upload (PDF, DOCX,
-  TXT, MD; validated type/size; local-only; original master resume preserved, never overwritten) →
+- **Onboarding flow:** persistent navigator across all seven steps (Welcome, Resume, Review,
+  Profile, Answer Bank, Preferences, Readiness) with URL-hash step routing (`#/onboarding/<step>`)
+  for direct navigation, refresh persistence, and browser Back/Forward; step statuses and
+  in-memory unsaved draft preservation across step changes. Welcome + explicit local profile
+  initialization → resume upload (PDF, DOCX, TXT, MD; validated type/size; local-only; an
+  unconfirmed pending resume may be replaced safely with rollback, while a confirmed master
+  resume is preserved and never overwritten) →
   editable extraction review (contact, education, employers/titles/dates, experience, skills,
   projects, certifications; unconfirmed until explicit confirm; no invented or inferred legal/
   salary fields) → Answer Bank manager (add/edit/delete/approve/revoke; new answers start

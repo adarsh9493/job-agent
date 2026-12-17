@@ -313,6 +313,7 @@ def upload_resume(payload, root=None, max_bytes: int = MAX_UPLOAD_BYTES) -> dict
         "requires_review": True,
         "confirmed": False,
         "master_resume_created": bool(result.get("master_resume_created")),
+        "replaced_pending": bool(result.get("replaced_pending")),
         "extracted": result.get("extracted", {}),
         "resume": _safe_resume_status(root),
     }
