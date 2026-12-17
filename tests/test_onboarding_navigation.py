@@ -349,7 +349,57 @@ STEP_MARKERS = {
     "readiness": "Profile readiness",
 }
 STEP_ORDER = list(STEP_MARKERS)
+STEP_LABELS = {
+    "welcome": "Welcome",
+    "resume": "Resume",
+    "review": "Review",
+    "profile": "Profile",
+    "answers": "Answer Bank",
+    "preferences": "Preferences",
+    "readiness": "Readiness",
+}
 ALLOWED_STATUSES = {"Not started", "In progress", "Needs review", "Completed", "Invalid"}
+
+
+def assert_navigator_numbering(testcase, page, current_step: str):
+    expected_numbers = [str(index) for index in range(1, len(STEP_ORDER) + 1)]
+    numbers = [text.strip() for text in page.locator(".step-number").all_inner_texts()]
+    testcase.assertEqual(numbers, expected_numbers)
+    testcase.assertEqual(page.locator(".step-number").count(), len(STEP_ORDER))
+    for number in numbers:
+        testcase.assertRegex(number, r"^[1-7]$")
+    for card_text in page.locator(".step").all_inner_texts():
+        testcase.assertNotIn("NaN", card_text)
+        testcase.assertNotIn("undefined", card_text)
+        testcase.assertNotIn("null", card_text)
+    current_number = STEP_ORDER.index(current_step) + 1
+    heading = page.locator(".onboarding-progress-head .eyebrow").text_content()
+    testcase.assertEqual(
+        heading.strip().casefold(),
+        f"step {current_number} of {len(STEP_ORDER)}: {STEP_LABELS[current_step]}".casefold(),
+    )
+    current_link = page.locator(
+        f"a[data-onboarding-step='{current_step}']"
+    )
+    testcase.assertEqual(current_link.get_attribute("aria-current"), "step")
+    testcase.assertEqual(current_link.get_attribute("data-step-number"), str(current_number))
+    testcase.assertEqual(page.locator(".step-current").count(), 1)
+    current_item = page.locator(
+        f"[data-onboarding-step-item='{current_step}']"
+    )
+    testcase.assertIn("step-current", current_item.get_attribute("class") or "")
+    testcase.assertEqual(current_item.get_attribute("data-step-number"), str(current_number))
+    for step in STEP_ORDER:
+        number = STEP_ORDER.index(step) + 1
+        item = page.locator(f"[data-onboarding-step-item='{step}']")
+        testcase.assertEqual(item.get_attribute("data-step-number"), str(number))
+        testcase.assertEqual(
+            item.locator(".step-number").inner_text().strip(), str(number)
+        )
+        testcase.assertEqual(
+            item.locator(".step-link").get_attribute("href"),
+            f"#/onboarding/{step}",
+        )
 
 
 def _partial_profile(temp_dir: str) -> Path:
@@ -411,12 +461,7 @@ class OnboardingBrowserTests(unittest.TestCase):
                         page.wait_for_selector(f"text={STEP_MARKERS[source_step]}")
                         self.assertEqual(page.url, f"http://127.0.0.1:{port}/"
                                                    f"#/onboarding/{source_step}")
-                        self.assertEqual(
-                            page.locator(
-                                f"a[data-onboarding-step='{source_step}']"
-                            ).get_attribute("aria-current"),
-                            "step",
-                        )
+                        assert_navigator_numbering(self, page, source_step)
                         for target_step in STEP_ORDER:
                             if target_step == source_step:
                                 continue
@@ -429,12 +474,7 @@ class OnboardingBrowserTests(unittest.TestCase):
                                 page.url,
                                 f"http://127.0.0.1:{port}/#/onboarding/{target_step}",
                             )
-                            self.assertEqual(
-                                page.locator(
-                                    f"a[data-onboarding-step='{target_step}']"
-                                ).get_attribute("aria-current"),
-                                "step",
-                            )
+                            assert_navigator_numbering(self, page, target_step)
                             self.assertEqual(
                                 page.locator(".step-current").count(), 1)
                             self.assertEqual(page.locator("a[data-onboarding-step]").count(),
@@ -642,20 +682,17 @@ class OnboardingBrowserTests(unittest.TestCase):
                     for step in STEP_ORDER:
                         page.locator(f"a[data-onboarding-step='{step}']").click()
                         page.wait_for_selector(f"text={STEP_MARKERS[step]}")
+                        assert_navigator_numbering(self, page, step)
                         page.reload(wait_until="networkidle")
                         page.wait_for_selector(f"text={STEP_MARKERS[step]}")
                         self.assertEqual(page.url, f"{base}#/onboarding/{step}")
-                        self.assertEqual(
-                            page.locator(
-                                f"a[data-onboarding-step='{step}']"
-                            ).get_attribute("aria-current"),
-                            "step",
-                        )
+                        assert_navigator_numbering(self, page, step)
                         self.assertEqual(page.locator(".step-current").count(), 1)
 
                     # Browser Back/Forward traverses onboarding steps and updates the URL.
                     page.goto(f"{base}#/onboarding/welcome", wait_until="networkidle")
                     page.wait_for_selector("text=Welcome to Job Agent")
+                    assert_navigator_numbering(self, page, "welcome")
                     page.locator("a[data-onboarding-step='answers']").click()
                     page.wait_for_selector("text=Add a saved answer")
                     page.locator("a[data-onboarding-step='preferences']").click()
@@ -663,44 +700,311 @@ class OnboardingBrowserTests(unittest.TestCase):
                     page.go_back()
                     page.wait_for_selector("text=Add a saved answer")
                     self.assertEqual(page.url, f"{base}#/onboarding/answers")
+                    assert_navigator_numbering(self, page, "answers")
                     page.go_back()
                     page.wait_for_selector("text=Welcome to Job Agent")
                     self.assertEqual(page.url, f"{base}#/onboarding/welcome")
+                    assert_navigator_numbering(self, page, "welcome")
                     page.go_forward()
                     page.wait_for_selector("text=Add a saved answer")
                     self.assertEqual(page.url, f"{base}#/onboarding/answers")
+                    assert_navigator_numbering(self, page, "answers")
                     page.go_forward()
                     page.wait_for_selector("text=Target job titles")
                     self.assertEqual(page.url, f"{base}#/onboarding/preferences")
+                    assert_navigator_numbering(self, page, "preferences")
                     page.reload(wait_until="networkidle")
                     page.wait_for_selector("text=Target job titles")
                     self.assertEqual(page.url, f"{base}#/onboarding/preferences")
+                    assert_navigator_numbering(self, page, "preferences")
 
                     # Direct URL navigation to a valid step works after refresh.
                     page.goto(f"{base}#/onboarding/profile", wait_until="networkidle")
                     page.wait_for_selector("text=Complete your profile")
-                    self.assertEqual(
-                        page.locator(
-                            "a[data-onboarding-step='profile']"
-                        ).get_attribute("aria-current"),
-                        "step",
-                    )
+                    assert_navigator_numbering(self, page, "profile")
                     page.reload(wait_until="networkidle")
                     page.wait_for_selector("text=Complete your profile")
                     self.assertEqual(page.url, f"{base}#/onboarding/profile")
+                    assert_navigator_numbering(self, page, "profile")
 
                     # Invalid step identifiers fall back safely to a valid onboarding step.
                     page.goto(f"{base}#/onboarding/not-a-real-step",
                               wait_until="networkidle")
                     page.wait_for_selector("text=Review extracted information")
                     self.assertEqual(page.url, f"{base}#/onboarding/review")
-                    self.assertEqual(page.locator(".step-current").count(), 1)
+                    assert_navigator_numbering(self, page, "review")
                     page.evaluate("window.location.hash = '#/onboarding/another-bad-step'")
                     page.wait_for_function(
                         "() => window.location.hash === '#/onboarding/review'"
                     )
                     page.wait_for_selector("text=Review extracted information")
                     self.assertEqual(page.locator(".step-current").count(), 1)
+                    assert_navigator_numbering(self, page, "review")
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+
+    def test_navigator_visual_states_controls_and_responsive_layouts(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "profile"
+            seed_profile(root)
+            source = Path(temp_dir) / "alpha.docx"
+            source.write_bytes(docx_bytes(RESUME_A_LINES))
+            created = resume_service.create_review_artifact(source, root)
+            self.assertTrue(created["ok"], created)
+            # A malformed Answer Bank exposes the Invalid visual state without breaking startup.
+            profile_paths.answers_path(root).parent.mkdir(parents=True, exist_ok=True)
+            profile_paths.answers_path(root).write_text("{not valid json", encoding="utf-8")
+            server = ui_server.create_server(root=root, port=0)
+            port = server.server_address[1]
+            base = f"http://127.0.0.1:{port}/"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = self._browser(playwright)
+                    page = browser.new_page(viewport={"width": 1280, "height": 900})
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.set_default_timeout(15000)
+                    page.goto(base, wait_until="networkidle")
+                    page.wait_for_selector("text=Review extracted information")
+                    assert_navigator_numbering(self, page, "review")
+
+                    expected_statuses = {
+                        "welcome": "Completed",
+                        "resume": "In progress",
+                        "review": "Needs review",
+                        "profile": "Needs review",
+                        "answers": "Invalid",
+                        "preferences": "Not started",
+                        "readiness": "Needs review",
+                    }
+                    actual_statuses = {
+                        key: page.locator(
+                            f"[data-onboarding-step-item='{key}']"
+                        ).get_attribute("data-step-status")
+                        for key in STEP_ORDER
+                    }
+                    self.assertEqual(actual_statuses, expected_statuses)
+                    styles = page.evaluate("""() => {
+                      const out = {};
+                      document.querySelectorAll('[data-onboarding-step-item]').forEach((li) => {
+                        const key = li.getAttribute('data-onboarding-step-item');
+                        const cs = getComputedStyle(li);
+                        const num = getComputedStyle(li.querySelector('.step-number'));
+                        const status = getComputedStyle(li.querySelector('.step-status'));
+                        out[key] = {
+                          classes: Array.from(li.classList),
+                          background: cs.backgroundColor,
+                          border: cs.borderTopColor,
+                          numberBackground: num.backgroundColor,
+                          statusColor: status.color,
+                        };
+                      });
+                      return out;
+                    }""")
+                    self.assertIn("step-done", styles["welcome"]["classes"])
+                    self.assertNotIn("step-current", styles["welcome"]["classes"])
+                    self.assertIn("step-current", styles["review"]["classes"])
+                    self.assertIn("step-status-invalid", styles["answers"]["classes"])
+                    self.assertIn("step-status-in-progress", styles["resume"]["classes"])
+                    self.assertIn("step-status-not-started", styles["preferences"]["classes"])
+                    self.assertIn("step-status-needs-review", styles["profile"]["classes"])
+                    # Distinct semantic status colors and primary current-step emphasis.
+                    status_colors = {styles[key]["statusColor"] for key in STEP_ORDER}
+                    self.assertEqual(len(status_colors), 5)
+                    self.assertNotEqual(styles["review"]["background"],
+                                        styles["preferences"]["background"])
+                    self.assertNotEqual(styles["review"]["border"],
+                                        styles["preferences"]["border"])
+                    self.assertNotEqual(styles["welcome"]["numberBackground"],
+                                        styles["preferences"]["numberBackground"])
+                    self.assertNotEqual(styles["answers"]["background"],
+                                        styles["preferences"]["background"])
+                    self.assertEqual(styles["review"]["statusColor"],
+                                     styles["profile"]["statusColor"])
+
+                    # Current invalid step keeps danger semantics and its numeric indicator.
+                    page.locator("a[data-onboarding-step='answers']").click()
+                    page.wait_for_selector("text=Add a saved answer")
+                    assert_navigator_numbering(self, page, "answers")
+                    invalid_current = page.locator(
+                        "[data-onboarding-step-item='answers']"
+                    )
+                    invalid_classes = invalid_current.get_attribute("class") or ""
+                    self.assertIn("step-current", invalid_classes)
+                    self.assertIn("step-status-invalid", invalid_classes)
+                    invalid_border = invalid_current.evaluate(
+                        "e => getComputedStyle(e).borderTopColor")
+                    self.assertNotEqual(invalid_border,
+                                        styles["preferences"]["border"])
+                    self.assertEqual(page.locator(".step-current").count(), 1)
+
+                    # First step: Previous is disabled, Next is enabled and controls align evenly.
+                    page.locator("a[data-onboarding-step='welcome']").click()
+                    page.wait_for_selector("text=Welcome to Job Agent")
+                    assert_navigator_numbering(self, page, "welcome")
+                    welcome_classes = page.locator(
+                        "[data-onboarding-step-item='welcome']"
+                    ).get_attribute("class") or ""
+                    self.assertIn("step-current", welcome_classes)
+                    self.assertIn("step-status-completed", welcome_classes)
+                    self.assertNotIn("step-done", welcome_classes)
+                    prev = page.locator("[data-step-nav='previous']")
+                    next_button = page.locator("[data-step-nav='next']")
+                    self.assertTrue(prev.is_disabled())
+                    self.assertFalse(next_button.is_disabled())
+                    self.assertIn("Next: Resume", next_button.inner_text())
+                    prev_box = prev.bounding_box()
+                    next_box = next_button.bounding_box()
+                    controls_box = page.locator(".step-nav-controls").bounding_box()
+                    self.assertAlmostEqual(prev_box["y"], next_box["y"], delta=1)
+                    self.assertAlmostEqual(prev_box["height"], next_box["height"], delta=1)
+                    self.assertAlmostEqual(prev_box["width"], next_box["width"], delta=1)
+                    self.assertAlmostEqual(prev_box["x"], controls_box["x"], delta=1)
+                    self.assertAlmostEqual(
+                        next_box["x"] + next_box["width"],
+                        controls_box["x"] + controls_box["width"],
+                        delta=1,
+                    )
+
+                    # Last step: Next is disabled, Previous is enabled and aligned identically.
+                    page.locator("a[data-onboarding-step='readiness']").click()
+                    page.wait_for_selector("text=Profile readiness")
+                    assert_navigator_numbering(self, page, "readiness")
+                    prev = page.locator("[data-step-nav='previous']")
+                    next_button = page.locator("[data-step-nav='next']")
+                    self.assertFalse(prev.is_disabled())
+                    self.assertTrue(next_button.is_disabled())
+                    self.assertIn("Previous: Preferences", prev.inner_text())
+                    prev_box = prev.bounding_box()
+                    next_box = next_button.bounding_box()
+                    self.assertAlmostEqual(prev_box["y"], next_box["y"], delta=1)
+                    self.assertAlmostEqual(prev_box["height"], next_box["height"], delta=1)
+                    self.assertAlmostEqual(prev_box["width"], next_box["width"], delta=1)
+
+                    # Desktop, tablet, mobile, and compact mobile layouts.
+                    viewports = [
+                        ("desktop", 1280, 900),
+                        ("tablet", 820, 1024),
+                        ("mobile", 390, 844),
+                        ("compact-mobile", 360, 740),
+                    ]
+                    expected_labels = [STEP_LABELS[key] for key in STEP_ORDER]
+                    for name, width, height in viewports:
+                        page.set_viewport_size({"width": width, "height": height})
+                        page.goto(f"{base}#/onboarding/answers",
+                                  wait_until="networkidle")
+                        page.wait_for_selector("text=Add a saved answer")
+                        assert_navigator_numbering(self, page, "answers")
+                        overflow = page.evaluate("""() => ({
+                          doc: document.documentElement.scrollWidth,
+                          body: document.body.scrollWidth,
+                          win: window.innerWidth,
+                        })""")
+                        self.assertLessEqual(overflow["doc"], overflow["win"] + 1,
+                                             (name, overflow))
+                        self.assertLessEqual(overflow["body"], overflow["win"] + 1,
+                                             (name, overflow))
+                        cards = page.locator(".step").evaluate_all("""els => els.map((e) => {
+                          const r = e.getBoundingClientRect();
+                          const label = e.querySelector('.step-label');
+                          const lr = label.getBoundingClientRect();
+                          return {
+                            key: e.getAttribute('data-onboarding-step-item'),
+                            x: r.x, y: r.y, width: r.width, height: r.height,
+                            label: label.innerText.trim(),
+                            labelWidth: lr.width,
+                            labelClientWidth: label.clientWidth,
+                            labelScrollWidth: label.scrollWidth,
+                          };
+                        })""")
+                        self.assertEqual(len(cards), len(STEP_ORDER))
+                        self.assertEqual([card["label"] for card in cards],
+                                         expected_labels)
+                        for index in range(len(cards)):
+                            self.assertGreater(cards[index]["width"], 0)
+                            self.assertGreater(cards[index]["height"], 0)
+                            self.assertGreater(cards[index]["labelWidth"], 0)
+                            self.assertLessEqual(
+                                cards[index]["labelScrollWidth"],
+                                cards[index]["labelClientWidth"] + 1,
+                                (name, cards[index]),
+                            )
+                            for other in range(index + 1, len(cards)):
+                                left = cards[index]
+                                right = cards[other]
+                                overlap_x = (left["x"] < right["x"] + right["width"]
+                                             and left["x"] + left["width"] > right["x"])
+                                overlap_y = (left["y"] < right["y"] + right["height"]
+                                             and left["y"] + left["height"] > right["y"])
+                                self.assertFalse(overlap_x and overlap_y,
+                                                 (name, left["key"], right["key"]))
+                        self.assertEqual(
+                            len({round(card["width"], 1) for card in cards}), 1,
+                            (name, cards),
+                        )
+                        self.assertEqual(
+                            len({round(card["height"], 1) for card in cards}), 1,
+                            (name, cards),
+                        )
+                        current_box = page.locator(".step-current").bounding_box()
+                        steps_box = page.locator(".steps").bounding_box()
+                        self.assertGreaterEqual(current_box["x"], steps_box["x"] - 1)
+                        self.assertLessEqual(
+                            current_box["x"] + current_box["width"],
+                            steps_box["x"] + steps_box["width"] + 1,
+                        )
+                        self.assertGreaterEqual(current_box["x"], 0)
+                        self.assertLessEqual(
+                            current_box["x"] + current_box["width"], width + 1)
+                        scroll_metrics = page.locator(".steps").evaluate(
+                            "e => ({scrollWidth: e.scrollWidth, clientWidth: e.clientWidth})"
+                        )
+                        if width <= 760:
+                            self.assertGreater(
+                                scroll_metrics["scrollWidth"],
+                                scroll_metrics["clientWidth"],
+                                name,
+                            )
+                        else:
+                            self.assertLessEqual(
+                                scroll_metrics["scrollWidth"],
+                                scroll_metrics["clientWidth"] + 1,
+                                (name, scroll_metrics),
+                            )
+                        prev_box = page.locator(
+                            "[data-step-nav='previous']"
+                        ).bounding_box()
+                        next_box = page.locator(
+                            "[data-step-nav='next']"
+                        ).bounding_box()
+                        self.assertIsNotNone(prev_box, name)
+                        self.assertIsNotNone(next_box, name)
+                        self.assertGreaterEqual(prev_box["x"], 0)
+                        self.assertLessEqual(
+                            prev_box["x"] + prev_box["width"], width + 1)
+                        self.assertGreaterEqual(next_box["x"], 0)
+                        self.assertLessEqual(
+                            next_box["x"] + next_box["width"], width + 1)
+                        if width > 420:
+                            self.assertAlmostEqual(
+                                prev_box["width"], next_box["width"], delta=1)
+                            self.assertAlmostEqual(
+                                prev_box["y"], next_box["y"], delta=1)
+                        else:
+                            self.assertAlmostEqual(
+                                prev_box["width"], next_box["width"], delta=1)
+                            self.assertGreaterEqual(
+                                next_box["y"], prev_box["y"] + prev_box["height"] - 1)
                     self.assertEqual(errors, [])
                     browser.close()
             finally:

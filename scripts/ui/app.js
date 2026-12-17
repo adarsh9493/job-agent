@@ -25,22 +25,19 @@ const view = document.getElementById("view");
 const statusPill = document.getElementById("status-pill");
 const toastEl = document.getElementById("toast");
 
-const ONBOARDING_STEPS = [
-  { key: "welcome", label: "Welcome", heading: "Welcome / profile initialization" },
-  { key: "resume", label: "Resume", heading: "Resume upload" },
-  { key: "review", label: "Review", heading: "Resume review" },
-  { key: "profile", label: "Profile", heading: "Complete profile" },
-  { key: "answers", label: "Answer Bank", heading: "Answer Bank" },
-  { key: "preferences", label: "Preferences", heading: "Job preferences" },
-  { key: "readiness", label: "Readiness", heading: "Profile readiness" },
-];
+const ONBOARDING_STEPS = Object.freeze([
+  Object.freeze({ key: "welcome", number: 1, label: "Welcome", heading: "Welcome / profile initialization" }),
+  Object.freeze({ key: "resume", number: 2, label: "Resume", heading: "Resume upload" }),
+  Object.freeze({ key: "review", number: 3, label: "Review", heading: "Resume review" }),
+  Object.freeze({ key: "profile", number: 4, label: "Profile", heading: "Complete profile" }),
+  Object.freeze({ key: "answers", number: 5, label: "Answer Bank", heading: "Answer Bank" }),
+  Object.freeze({ key: "preferences", number: 6, label: "Preferences", heading: "Job preferences" }),
+  Object.freeze({ key: "readiness", number: 7, label: "Readiness", heading: "Profile readiness" }),
+]);
 
-const ONBOARDING_STEP_KEYS = ONBOARDING_STEPS.map((item) => item.key);
-const ONBOARDING_STEP_BY_KEY = Object.fromEntries(
-  ONBOARDING_STEPS.map((item, index) => [item.key, { ...item, index }])
-);
-const STEP_INDEX = Object.fromEntries(
-  ONBOARDING_STEPS.map((item, index) => [item.key, index])
+const ONBOARDING_STEP_KEYS = Object.freeze(ONBOARDING_STEPS.map((item) => item.key));
+const ONBOARDING_STEP_BY_KEY = Object.freeze(
+  Object.fromEntries(ONBOARDING_STEPS.map((item) => [item.key, item]))
 );
 
 const MAIN_NAV = [
@@ -595,6 +592,10 @@ function isOnboardingStep(step) {
   return ONBOARDING_STEP_KEYS.includes(step);
 }
 
+function onboardingStepInfo(step) {
+  return isOnboardingStep(step) ? ONBOARDING_STEP_BY_KEY[step] : ONBOARDING_STEP_BY_KEY.welcome;
+}
+
 function onboardingHash(step) {
   return `#/onboarding/${step}`;
 }
@@ -721,33 +722,60 @@ function statusClassForStep(status) {
   return "step-status-" + String(status || "Not started").toLowerCase().replace(/[^a-z]+/g, "-");
 }
 
+function scrollCurrentStepIntoView(stepKey) {
+  const steps = document.querySelector("#onboarding-step-nav .steps");
+  if (!steps) return;
+  const current = steps.querySelector(`[data-onboarding-step-item="${stepKey}"]`);
+  if (!current) return;
+  const stepsRect = steps.getBoundingClientRect();
+  const currentRect = current.getBoundingClientRect();
+  if (currentRect.left < stepsRect.left) {
+    steps.scrollLeft -= Math.max(0, stepsRect.left - currentRect.left) + 8;
+  } else if (currentRect.right > stepsRect.right) {
+    steps.scrollLeft += Math.max(0, currentRect.right - stepsRect.right) + 8;
+  }
+}
+
+function onboardingNavigatorSignature() {
+  const current = isOnboardingStep(state.onboardingStep) ? state.onboardingStep : "welcome";
+  const statuses = ONBOARDING_STEPS.map(
+    (item) => `${item.key}:${onboardingStepStatus(item.key)}`
+  ).join("|");
+  return `${current}|${statuses}`;
+}
+
 function renderOnboardingStepNavigator() {
   const nav = document.getElementById("onboarding-step-nav");
   if (!nav) return;
   clear(nav);
-  const currentStep = state.onboardingStep || "welcome";
-  const currentInfo = ONBOARDING_STEP_BY_KEY[currentStep] || ONBOARDING_STEP_BY_KEY.welcome;
-  const currentIndex = currentInfo.index;
+  nav.dataset.signature = onboardingNavigatorSignature();
+  const currentStep = isOnboardingStep(state.onboardingStep) ? state.onboardingStep : "welcome";
+  const currentInfo = onboardingStepInfo(currentStep);
+  const currentIndex = ONBOARDING_STEPS.indexOf(currentInfo);
   nav.appendChild(el("div", { class: "onboarding-progress-head" }, [
     el("span", {
       class: "eyebrow",
-      text: `Step ${currentIndex + 1} of ${ONBOARDING_STEPS.length}: ${currentInfo.label}`,
+      text: `Step ${currentInfo.number} of ${ONBOARDING_STEPS.length}: ${currentInfo.label}`,
     }),
     el("span", { class: "small muted step-current-label", text: `Current step: ${currentInfo.heading}` }),
   ]));
   const list = el("ol", { class: "steps", attrs: { "aria-label": "Onboarding steps" } });
   for (const item of ONBOARDING_STEPS) {
-    const status = onboardingStepStatus(item.key);
-    const isCurrent = item.key === currentStep;
+    const info = onboardingStepInfo(item.key);
+    const status = onboardingStepStatus(info.key);
+    const isCurrent = info.key === currentStep;
     const classes = ["step", statusClassForStep(status)];
     if (isCurrent) classes.push("step-current");
     if (status === "Completed" && !isCurrent) classes.push("step-done");
-    const number = el("span", { class: "step-number", attrs: { "aria-hidden": "true" } });
-    if (status === "Completed" && !isCurrent) number.appendChild(icon("check", 13));
-    else number.textContent = String(item.index + 1);
+    const number = el("span", {
+      class: "step-number",
+      text: String(info.number),
+      attrs: { "aria-hidden": "true", "data-step-number": String(info.number) },
+    });
     const linkAttrs = {
-      href: onboardingHash(item.key),
-      "data-onboarding-step": item.key,
+      href: onboardingHash(info.key),
+      "data-onboarding-step": info.key,
+      "data-step-number": String(info.number),
       class: "step-link",
     };
     if (isCurrent) linkAttrs["aria-current"] = "step";
@@ -758,12 +786,12 @@ function renderOnboardingStepNavigator() {
           if (event.defaultPrevented || event.button !== 0 || event.metaKey
               || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
-          navigateOnboarding(item.key);
+          navigateOnboarding(info.key);
         },
       },
     }, [
       number,
-      el("span", { class: "step-label", text: item.label }),
+      el("span", { class: "step-label", text: info.label }),
     ]);
     const statusNode = el("span", {
       class: "step-status",
@@ -772,28 +800,51 @@ function renderOnboardingStepNavigator() {
     });
     list.appendChild(el("li", {
       class: classes.join(" "),
-      attrs: { "data-onboarding-step-item": item.key, "data-step-status": status },
+      attrs: {
+        "data-onboarding-step-item": info.key,
+        "data-step-status": status,
+        "data-step-number": String(info.number),
+      },
     }, [link, statusNode]));
   }
   nav.appendChild(list);
-  const prev = ONBOARDING_STEPS[currentIndex - 1] || null;
-  const next = ONBOARDING_STEPS[currentIndex + 1] || null;
+  const prev = currentIndex > 0 ? ONBOARDING_STEPS[currentIndex - 1] : null;
+  const next = currentIndex >= 0 && currentIndex < ONBOARDING_STEPS.length - 1
+    ? ONBOARDING_STEPS[currentIndex + 1] : null;
   const controls = el("div", { class: "step-nav-controls" });
+  let prevButton;
   if (prev) {
-    controls.appendChild(button(`Previous: ${prev.label}`, "button button-secondary button-small", () => navigateOnboarding(prev.key), { icon: "arrow-left", iconSize: 14 }));
+    prevButton = button(`Previous: ${prev.label}`, "button button-secondary button-small", () => navigateOnboarding(prev.key), { icon: "arrow-left", iconSize: 14 });
+    prevButton.dataset.stepNav = "previous";
   } else {
-    controls.appendChild(button("Previous step", "button button-secondary button-small", () => {}, { disabled: true }));
+    prevButton = button("Previous step", "button button-secondary button-small", () => {}, { disabled: true });
+    prevButton.dataset.stepNav = "previous";
   }
+  controls.appendChild(prevButton);
+  let nextButton;
   if (next) {
-    controls.appendChild(button(`Next: ${next.label}`, "button button-secondary button-small", () => navigateOnboarding(next.key), { icon: "arrow-right", iconSize: 14 }));
+    nextButton = button(`Next: ${next.label}`, "button button-secondary button-small", () => navigateOnboarding(next.key), { icon: "arrow-right", iconSize: 14 });
+    nextButton.dataset.stepNav = "next";
   } else {
-    controls.appendChild(button("Next step", "button button-secondary button-small", () => {}, { disabled: true }));
+    nextButton = button("Next step", "button button-secondary button-small", () => {}, { disabled: true });
+    nextButton.dataset.stepNav = "next";
   }
+  controls.appendChild(nextButton);
   nav.appendChild(controls);
+  scrollCurrentStepIntoView(currentStep);
 }
 
 function refreshOnboardingNavigator() {
-  if (state.screen === "onboarding") renderOnboardingStepNavigator();
+  if (state.screen !== "onboarding") return;
+  const nav = document.getElementById("onboarding-step-nav");
+  if (!nav) return;
+  if (nav.dataset.signature === onboardingNavigatorSignature()) {
+    scrollCurrentStepIntoView(
+      isOnboardingStep(state.onboardingStep) ? state.onboardingStep : "welcome"
+    );
+    return;
+  }
+  renderOnboardingStepNavigator();
 }
 
 async function refreshStartupSnapshot() {
@@ -848,6 +899,17 @@ function syncRouteFromLocation() {
 
 window.addEventListener("hashchange", syncRouteFromLocation);
 window.addEventListener("popstate", syncRouteFromLocation);
+let onboardingResizeFrame = null;
+window.addEventListener("resize", () => {
+  if (onboardingResizeFrame !== null) cancelAnimationFrame(onboardingResizeFrame);
+  onboardingResizeFrame = requestAnimationFrame(() => {
+    onboardingResizeFrame = null;
+    if (state.screen !== "onboarding") return;
+    scrollCurrentStepIntoView(
+      isOnboardingStep(state.onboardingStep) ? state.onboardingStep : "welcome"
+    );
+  });
+});
 window.addEventListener("beforeunload", (event) => {
   const dirty = Boolean(
     (state.reviewDraft && state.reviewDraftDirty)
