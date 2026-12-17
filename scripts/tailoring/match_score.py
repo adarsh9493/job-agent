@@ -31,6 +31,7 @@ RUNTIME_DIR = Path(__file__).resolve().parents[1] / "runtime"
 if str(RUNTIME_DIR) not in sys.path:
     sys.path.insert(0, str(RUNTIME_DIR))
 from profile_paths import archive_dir, current_dir  # noqa: E402
+import cli_privacy  # noqa: E402
 
 VOCAB = [
     "simulink", "matlab", "stateflow", "targetlink", "dspace", "control desk", "automation desk",
@@ -121,6 +122,7 @@ def verdict(value: int) -> str:
     return "apply anyway (low match)"
 
 
+@cli_privacy.redact_io
 def main(argv: list[str]) -> int:
     if len(argv) >= 5 and argv[1] == "--jd" and argv[3] == "--resume":
         jd = io.open(argv[2], encoding="utf-8", errors="replace").read()
@@ -161,4 +163,4 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv))
+    raise SystemExit(cli_privacy.run_safely(lambda: main(sys.argv)))

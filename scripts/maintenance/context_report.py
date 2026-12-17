@@ -16,6 +16,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+_RUNTIME_DIR = ROOT / "scripts" / "runtime"
+if str(_RUNTIME_DIR) not in sys.path:
+    sys.path.append(str(_RUNTIME_DIR))
+import cli_privacy  # noqa: E402
 AGENTS = ROOT / "AGENTS.md"
 SKILLS = ROOT / "agent" / "skills"
 
@@ -54,8 +58,9 @@ def boot_bytes() -> int:
     return len(result.stdout.encode("utf-8"))
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--verbose", action="store_true", help="include every skill")
     args = parser.parse_args(argv)
 
@@ -84,4 +89,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

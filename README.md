@@ -270,7 +270,7 @@ services and human approval gates as the terminal workflow.
   independently applies recursive path/credential redaction. The UI serves generated PDFs only from
   approved profile directories after an allowlist check, never exposes vault/credentials, and
   preserves the Git-ignored profile root and `JOB_AGENT_PROFILE_DIR` isolation. Profile/resume
-  content stays local except for discovery requests to company career boards.
+  content stays local except for discovery requests to company career boards. Every reachable runtime/tailoring/maintenance CLI entry point uses the shared CLI privacy boundary for stdout, stderr, argparse errors, exceptions, and tracebacks; direct service diagnostic/error strings are root-aware redacted while internal operational paths remain functional.
 - **Limitations:** discovery requires network access to approved company boards; requests use
   bounded retries and failures are isolated per company, and companies without a scanner adapter
   are reported as unsearched. The existing workflow has no automatic JD fetcher, so JDs are

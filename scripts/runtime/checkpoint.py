@@ -13,6 +13,7 @@ from pathlib import Path
 
 import events
 from profile_paths import state_path
+import cli_privacy  # noqa: E402
 
 DEFAULT_STATE = state_path()
 LOCK_MAX_AGE_HOURS = 12
@@ -384,8 +385,9 @@ def initialize_state(path):
     return state
 
 
+@cli_privacy.redact_io
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__)
     parser.add_argument(
         "--state",
         type=Path,
@@ -454,4 +456,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

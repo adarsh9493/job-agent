@@ -5,6 +5,32 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 9.8 - high-severity privacy blocker remediation
+
+- **AUD-97-01 complete CLI boundary:** applied the shared `scripts/runtime/cli_privacy.py`
+  redacting stream/parser/entry-point wrapper to every reachable CLI utility: all runtime scripts
+  (`answers.py`, `archive.py`, `boot.py`, `checkpoint.py`, `companies.py`, `creds.py`, `events.py`,
+  `guard.py`, `mail.py`, `migrate_state.py`, `presubmit.py`, `queue.py`, `state.py`, `sweep.py`,
+  `tracker.py`, in addition to the workflow/match/onboarding/server adapters), tailoring helpers
+  (`gen.py`, `render_pdf.py`, `build_all.py`, `match_score.py`, `verify_pdf.py`), `fresh_scan.py`,
+  and maintenance entry points. Stdout, stderr, JSON/text output, argparse errors, missing-file
+  errors, unhandled tracebacks, and startup paths are redacted with active profile-root context;
+  original exit codes and diagnostics are preserved.
+- **AUD-97-02 path scanner boundaries:** literal `?name=` and `#` components inside POSIX, Windows,
+  UNC, and `file://` paths no longer truncate and leak suffixes; genuine query strings, fragments,
+  and unrelated HTTPS URL paths remain intact. Repeated escaped backslashes in serialized JSON
+  diagnostics are handled without corrupting JSON quoting.
+- **AUD-97-03 remote file URLs:** `_redact_file_urls` now parses spaced/Unicode server authorities,
+  spaced share names, nested paths, backslash/forward-slash variants, encoded components, and
+  host-only remote authorities completely; ordinary HTTPS URLs are not misclassified.
+- **AUD-97-04 direct service responses:** resume, tracker, and workflow service diagnostic/error
+  strings are root-aware redacted, including resume extraction, tracker missing/read errors, and
+  document build failures. Operational path fields required internally remain intact and usable;
+  matching folder fields remain functional while external API/CLI layers continue to redact them.
+- Added `tests/test_phase9_8_privacy_remediation.py` covering all runtime/tailoring/scan/maintenance
+  entry points, parser/traceback/JSON/text behavior, AUD-97-02/03 scanner and URI cases, direct
+  service responses, complete synthetic workflow integration, and H1/H2/H3/M1/M4/M5 regressions.
+
 ### Phase 9.7 - comprehensive privacy remediation and output-boundary hardening
 
 - Redesigned the shared privacy boundary in `scripts/services/privacy.py`: root-aware path recognition;

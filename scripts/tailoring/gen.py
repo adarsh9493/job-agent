@@ -15,6 +15,7 @@ RUNTIME_DIR = Path(__file__).resolve().parents[1] / "runtime"
 if str(RUNTIME_DIR) not in sys.path:
     sys.path.insert(0, str(RUNTIME_DIR))
 from profile_paths import applications_dir, current_dir, profile_json, resume_dir  # noqa: E402
+import cli_privacy  # noqa: E402
 
 PROFILE_PATH = profile_json()
 TEMP = os.path.join(tempfile.gettempdir(), "job-agent")
@@ -249,6 +250,7 @@ def render_cover(cfg):
 """
 
 
+@cli_privacy.redact_io
 def main():
     if len(sys.argv) != 2:
         print("Usage: python gen.py <job folder | job key>", file=sys.stderr)
@@ -271,4 +273,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli_privacy.run_safely(main))

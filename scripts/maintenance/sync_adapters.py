@@ -17,6 +17,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+_RUNTIME_DIR = ROOT / "scripts" / "runtime"
+if str(_RUNTIME_DIR) not in sys.path:
+    sys.path.append(str(_RUNTIME_DIR))
+import cli_privacy  # noqa: E402
 CANON_MCP = ROOT / "agent" / "mcp.json"
 
 MARKER = "GENERATED - do not edit"
@@ -41,8 +45,9 @@ def render() -> dict[Path, str]:
     return {ROOT / "opencode.jsonc": json.dumps(config, indent=2) + "\n"}
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="verify the config, write nothing")
     parser.add_argument("--verbose", action="store_true", help="list every generated file")
     args = parser.parse_args(argv)
@@ -80,4 +85,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

@@ -29,6 +29,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 from _common import ANSWERS_PATH, emit, norm, read_json, today, words, write_json  # noqa: E402
 from services import answer_bank_service as bank  # noqa: E402
+import cli_privacy  # noqa: E402
 
 EMPTY = {"version": 1, "updated_at": today(), "answers": {}}
 
@@ -53,8 +54,9 @@ def find(question: str, limit: int = 3, approved_only: bool = False) -> list[dic
                              approved_only=approved_only)
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("init", help="create an empty answers bank if missing")
@@ -167,4 +169,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

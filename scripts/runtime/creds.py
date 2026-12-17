@@ -21,6 +21,7 @@ import tempfile
 from pathlib import Path
 
 from _common import VAULT_PATH as VAULT, emit, norm
+import cli_privacy  # noqa: E402
 
 
 def _parse(text: str):
@@ -167,8 +168,9 @@ def _generate_password(length: int = 24) -> str:
             return value
 
 
+@cli_privacy.redact_io
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("list", help="list stored credential keys (secrets masked)")
@@ -241,4 +243,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

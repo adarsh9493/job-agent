@@ -114,17 +114,31 @@ def _read_docx(path: Path) -> str:
     return "\n".join(paragraphs)
 
 
-def extract_text(path) -> str:
+def _redaction_root(root=None):
+    try:
+        return profile_paths.profile_root(root)
+    except Exception:  # noqa: BLE001
+        return root
+
+
+def extract_text(path, root=None) -> str:
     """Extract plain text from a supported resume format (PDF, DOCX, TXT, MD)."""
     path = Path(path)
+    redaction_root = _redaction_root(root)
     if not path.is_file():
-        raise ValueError(f"resume file not found: {path}")
+        raise ValueError(
+            privacy.redact_text(f"resume file not found: {path}", root=redaction_root)
+        )
     suffix = path.suffix.lower()
     if suffix == ".pdf":
         try:
             return _read_pdf(path)
         except Exception as error:
-            raise ValueError(f"could not extract text from PDF: {error}") from error
+            raise ValueError(
+                privacy.redact_text(
+                    f"could not extract text from PDF: {error}", root=redaction_root
+                )
+            ) from error
     if suffix == ".docx":
         return _read_docx(path)
     if suffix in (".txt", ".md"):
@@ -345,18 +359,29 @@ def parse_resume_text(text: str) -> dict:
     }
 
 
-def extract_resume(path) -> dict:
-    """Pure extraction service; never writes files or profile data."""
+def extract_resume(path, root=None) -> dict:
+    """Pure extraction service; never writes files or profile data.
+
+    Diagnostic/error strings are root-aware redacted. The success ``source`` field remains the
+    resolved operational path required by internal callers; external API/CLI boundaries redact it.
+    """
     source = Path(path)
+    redaction_root = _redaction_root(root)
     if not source.is_file():
-        return {"ok": False, "error": f"resume file not found: {source}"}
+        return {
+            "ok": False,
+            "error": privacy.redact_text(
+                f"resume file not found: {source}", root=redaction_root
+            ),
+        }
     if source.suffix.lower() not in SUPPORTED_EXTENSIONS:
         return {"ok": False, "error": f"unsupported resume format {source.suffix.lower()!r}; "
                                       "supported: PDF, DOCX, TXT, MD"}
     try:
-        text = extract_text(source)
+        text = extract_text(source, root=root)
     except ValueError as error:
-        return {"ok": False, "error": str(error)}
+        return {"ok": False,
+                "error": privacy.redact_text(str(error), root=redaction_root)}
     extracted = parse_resume_text(text)
     return {
         "ok": True,
@@ -448,7 +473,7 @@ def _preserve_master_resume(source: Path, root=None) -> dict:
 def create_review_artifact(path, root=None) -> dict:
     """Preserve the original resume and write a structured review artifact; not profile data."""
     source = Path(path)
-    extraction = extract_resume(source)
+    extraction = extract_resume(source, root=root)
     if not extraction.get("ok"):
         return extraction
     preserved = _preserve_master_resume(source, root)
@@ -619,11 +644,12 @@ def confirm_review(root=None, approve: bool = False, review_path=None) -> dict:
             "artifact": str(path),
             "error": "explicit approval required: review the artifact, then run with --approve",
         }
+    redaction_root = _redaction_root(root)
     extracted = artifact["extracted"]
     if not profile_service.profile_exists(root):
         init = profile_service.initialize_profile(root)
         if not init["ok"]:
-            return init
+            return privacy.redact_sensitive(init, root=redaction_root)
     current = profile_service.load_profile(root, default=None)
     if not isinstance(current, dict):
         return {"ok": False, "confirmed": False,
@@ -657,7 +683,9 @@ def confirm_review(root=None, approve: bool = False, review_path=None) -> dict:
             updated[key] = current[key]
     saved = profile_service.save_profile(updated, root)
     if not saved["ok"]:
-        return {"ok": False, "confirmed": False, "error": saved.get("error"),
+        return {"ok": False, "confirmed": False,
+                "error": privacy.redact_text(str(saved.get("error") or ""),
+                                             root=_redaction_root(root)),
                 "errors": saved.get("errors", [])}
     artifact = dict(artifact)
     artifact["status"] = "confirmed"

@@ -13,6 +13,7 @@ if str(_RUNTIME) not in sys.path:
     sys.path.insert(0, str(_RUNTIME))
 
 import profile_paths  # noqa: E402
+from . import privacy  # noqa: E402
 
 
 def _tracker_module():
@@ -26,6 +27,10 @@ def initialize_tracker(root=None) -> dict:
     tracker = _tracker_module()
     result = tracker.initialize(path)
     result = dict(result)
+    if result.get("error"):
+        result["error"] = privacy.redact_text(
+            str(result["error"]), root=profile_paths.profile_root(root)
+        )
     result["path"] = str(path)
     return result
 
@@ -78,11 +83,12 @@ def validate_tracker(root=None) -> dict:
     return {"status": "Ready", "exists": True, "valid": True, "path": str(path), "errors": []}
 
 
-def _missing_tracker(path: Path) -> dict:
+def _missing_tracker(path: Path, root=None) -> dict:
+    safe_path = privacy.redact_text(str(path), root=profile_paths.profile_root(root))
     return {
         "ok": False,
         "status": "Missing",
-        "error": f"tracker is missing at {path}; run tracker init first",
+        "error": f"tracker is missing at {safe_path}; run tracker init first",
         "path": str(path),
     }
 
@@ -91,8 +97,9 @@ def has_applied(company: str, job_id=None, url=None, title=None, root=None) -> d
     """Duplicate check via the shared tracker implementation; missing workbook is non-fatal."""
     path = profile_paths.tracker_path(root)
     if not path.is_file():
+        safe_path = privacy.redact_text(str(path), root=profile_paths.profile_root(root))
         return {"applied": False, "tracker_missing": True, "status": "Missing",
-                "message": f"tracker is missing at {path}; run tracker init first"}
+                "message": f"tracker is missing at {safe_path}; run tracker init first"}
     return _tracker_module().has_applied(
         company, job_id=job_id, url=url, title=title, path=path
     )
@@ -102,7 +109,7 @@ def add_application(company: str, title: str, root=None, **fields) -> dict:
     """Append one application row using the shared tracker schema/formatting."""
     path = profile_paths.tracker_path(root)
     if not path.is_file():
-        return _missing_tracker(path)
+        return _missing_tracker(path, root=root)
     return _tracker_module().add(company, title, path=path, **fields)
 
 
@@ -111,7 +118,7 @@ def update_application(company: str, job_id=None, url=None, title=None, status=N
     """Update an existing tracker row using the shared tracker implementation."""
     path = profile_paths.tracker_path(root)
     if not path.is_file():
-        return _missing_tracker(path)
+        return _missing_tracker(path, root=root)
     return _tracker_module().update(
         company, job_id=job_id, url=url, title=title, status=status, match=match,
         note=note, path=path,
@@ -156,12 +163,15 @@ def list_applications(root=None) -> dict:
     """Read-only application rows from the fixed tracker schema; missing workbook is non-fatal."""
     path = profile_paths.tracker_path(root)
     if not path.is_file():
-        return {**_missing_tracker(path), "applications": [], "count": 0}
+        return {**_missing_tracker(path, root=root), "applications": [], "count": 0}
     try:
         rows = _tracker_module().applications(path=path)
     except Exception as error:
         return {"ok": False, "status": "Error", "applications": [], "count": 0,
-                "error": f"tracker workbook could not be read: {error}"}
+                "error": privacy.redact_text(
+                    f"tracker workbook could not be read: {error}",
+                    root=profile_paths.profile_root(root),
+                )}
     applications = []
     for row in rows:
         item = {output: _json_value(row.get(column))
@@ -175,6 +185,6 @@ def summary(root=None) -> dict:
     """Structured tracker summary; missing workbook returns Missing without creating one."""
     path = profile_paths.tracker_path(root)
     if not path.is_file():
-        return _missing_tracker(path)
+        return _missing_tracker(path, root=root)
     result = _tracker_module().summary(path=path)
     return {"ok": True, "status": "Ready", **result}

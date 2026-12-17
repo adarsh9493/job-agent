@@ -8,6 +8,7 @@ that never reaches the normal emitter, such as parser errors, startup failures, 
 from __future__ import annotations
 
 import argparse
+import functools
 import os
 import sys
 import traceback
@@ -90,6 +91,37 @@ class _RedactingTextStream:
 
     def __getattr__(self, name):
         return getattr(self._stream, name)
+
+
+def redact_io(func):
+    """Decorator: wrap the current stdout/stderr in redacting streams for one call.
+
+    Exceptions (including ``SystemExit`` from argparse) propagate unchanged so direct callers
+    and tests see normal behavior; only output bytes are redacted. The entry-point wrapper
+    uses the same redacting streams plus traceback/exit handling.
+    """
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        root = redaction_root(_argv_root(None))
+        original_stdout, original_stderr = sys.stdout, sys.stderr
+        stdout = _RedactingTextStream(original_stdout, root)
+        stderr = _RedactingTextStream(original_stderr, root)
+        sys.stdout, sys.stderr = stdout, stderr
+        try:
+            return func(*args, **kwargs)
+        finally:
+            try:
+                stdout.flush()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                stderr.flush()
+            except Exception:  # noqa: BLE001
+                pass
+            sys.stdout, sys.stderr = original_stdout, original_stderr
+
+    return wrapper
 
 
 def run_safely(main_func) -> int:

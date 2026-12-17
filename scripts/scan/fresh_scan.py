@@ -23,6 +23,12 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+_RUNTIME_DIR = Path(__file__).resolve().parents[1] / "runtime"
+if str(_RUNTIME_DIR) not in sys.path:
+    sys.path.append(str(_RUNTIME_DIR))
+import cli_privacy  # noqa: E402
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 HTTP_TIMEOUT = 15.0
@@ -890,8 +896,9 @@ def classify_title(title: str) -> dict:
     return {"scope": "excluded", "reason": reason}
 
 
+@cli_privacy.redact_io
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = cli_privacy.RedactingArgumentParser()
     ap.add_argument("--max-days", type=int, default=7)
     ap.add_argument("--company", choices=sorted(BOARDS), help="scan one approved company board")
     ap.add_argument("--probe", action="store_true", help="only report reachable boards")
@@ -971,4 +978,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli_privacy.run_safely(main))

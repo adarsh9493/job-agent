@@ -37,6 +37,7 @@ from _common import COMPANIES_JSON as _COMPANIES_JSON
 from _common import COMPANIES_MD as _COMPANIES_MD
 from _common import STATE_PATH as _STATE_PATH
 from _common import TRACKER_PATH as _TRACKER_PATH
+import cli_privacy  # noqa: E402
 
 TRACKER = str(_TRACKER_PATH)
 COMPANIES = str(_COMPANIES_MD)
@@ -338,8 +339,9 @@ def status(company: str, today: date | None = None) -> dict:
             "interview_blocked": interview_blocked, "reason": reason}
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser()
+    ap = cli_privacy.RedactingArgumentParser()
     ap.add_argument("--company")
     ap.add_argument("--today")
     ap.add_argument("--cursor", help="start the sweep at this company (name or tracker key)")
@@ -396,4 +398,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli_privacy.run_safely(main))

@@ -19,6 +19,7 @@ import sys
 from datetime import date
 
 from _common import COMPANIES_JSON, COMPANIES_MD, emit, read_json, today, write_json
+import cli_privacy  # noqa: E402
 
 STALE_DAYS = 180
 VERSION = 1
@@ -130,8 +131,9 @@ def stale() -> list[dict]:
     return out
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("build")
     sub.add_parser("list")
@@ -159,4 +161,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

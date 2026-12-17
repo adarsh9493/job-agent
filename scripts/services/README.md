@@ -143,6 +143,15 @@ Delegates workbook creation/schema to the existing `scripts/runtime/tracker.py` 
   and terminal adapter JSON output (paths, credentials, and secret keys); `redact_secrets` shares
   the quote-aware credential assignment and sensitive-query handling.
 
+### `runtime/cli_privacy.py` (shared CLI boundary)
+
+- `RedactingArgumentParser`, `redact_io`, and `run_safely` wrap every reachable CLI entry point's
+  stdout, stderr, JSON/text output, argparse diagnostics, unhandled exceptions/tracebacks, and
+  startup errors with profile-root-aware redaction while preserving exit codes and meaningful
+  diagnostics. Direct service calls redact diagnostic/error strings with root context; operational
+  path fields needed for file operations remain functional and are redacted at external API/CLI/
+  server boundaries.
+
 ## Full-JD matching services (Phase 5)
 
 The matching engine is independent of the title-only scanner prefilter and the legacy 65/35 PDF

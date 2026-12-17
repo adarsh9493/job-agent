@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from _common import TRACKER_PATH, emit, norm, today
+import cli_privacy  # noqa: E402
 
 COLUMNS = (
     "Date Applied", "Company", "Job Title", "Job ID", "Job URL", "Location",
@@ -259,8 +260,9 @@ def summary(path=TRACKER_PATH) -> dict:
             "followups_due": followups[:10]}
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
     initialize_command = sub.add_parser("init", help="create the empty tracker if missing")
@@ -321,4 +323,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

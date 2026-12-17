@@ -12,6 +12,7 @@ import sys
 
 from _common import ARCHIVE_DIR as _ARCHIVE_DIR
 from _common import CURRENT_DIR as _CURRENT_DIR
+import cli_privacy
 
 CURRENT_DIR = str(_CURRENT_DIR)
 HISTORY_DIR = str(_ARCHIVE_DIR)
@@ -69,8 +70,9 @@ def archive_applied_folders(current_dir=CURRENT_DIR, history_dir=HISTORY_DIR):
     return results
 
 
+@cli_privacy.redact_io
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     parser.parse_args(argv)
 
     print("=== Archive confirmed applications ===")
@@ -90,4 +92,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli_privacy.run_safely(main))

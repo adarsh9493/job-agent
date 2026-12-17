@@ -133,7 +133,7 @@ _EXTENDED_WINDOWS_PREFIX = "\\\\?\\"
 _WINDOWS_EXTENDED_START_RE = re.compile(
     r"(?<![\w\\])" + re.escape(_EXTENDED_WINDOWS_PREFIX)
 )
-_UNC_BACKSLASH_START_RE = re.compile(r"(?<![\w\\])\\\\[^\s\\/]")
+_UNC_BACKSLASH_START_RE = re.compile(r"(?<![\w\\])(?:\\\\)+[^\s\\/]")
 _UNC_FORWARD_START_RE = re.compile(r"(?<![\w:/\\])//[^\s/\\]")
 _WIN_ROOT_RELATIVE_START_RE = re.compile(r"(?<![\w\\/])\\(?=[A-Za-z0-9._~-])")
 _POSIX_PATH_START_RE = re.compile(r"(?<![\w/])/(?=[A-Za-z0-9._~-])")
@@ -380,12 +380,77 @@ def _path_starts_at(text: str, index: int, specs) -> bool:
     return True
 
 
-def _query_follows(text: str, index: int) -> bool:
-    return bool(_QUERY_KEY_RE.match(text[index:index + 96]))
+def _query_follows(text: str, index: int, component_start: int | None = None) -> bool:
+    """True when ``?`` starts a real URL-style query suffix, not a literal path component.
+
+    A literal ``?`` in a POSIX/Windows/file name can be followed by text that looks like
+    ``name=value``. Treat the suffix as a query only when every parameter value is free of
+    unescaped path separators and either there are multiple ``&name=`` parameters or the token
+    before ``?`` is file-like (which preserves the existing diagnostic query convention).
+    """
+    match = _QUERY_KEY_RE.match(text[index:index + 96])
+    if match is None:
+        return False
+    cursor = index + match.end()
+    values = []
+    while True:
+        start = cursor
+        while cursor < len(text):
+            char = text[cursor]
+            if char in "/\\":
+                return False
+            if char in "\r\n\"'<>":
+                break
+            if char.isspace():
+                next_token, _ = _next_token(text, cursor)
+                if next_token and _token_continues_path(next_token):
+                    return False
+                break
+            if char == "&":
+                if _QUERY_AMP_RE.match(text[cursor:cursor + 128]):
+                    break
+                cursor += 1
+                continue
+            if char == "#":
+                fragment_tail = text[cursor + 1:cursor + 129]
+                if "/" in fragment_tail.split(None, 1)[0] or \
+                        "\\" in fragment_tail.split(None, 1)[0]:
+                    return False
+                break
+            cursor += 1
+        values.append(text[start:cursor])
+        if cursor < len(text) and text[cursor] == "&":
+            amp_match = _QUERY_AMP_RE.match(text[cursor:cursor + 128])
+            if amp_match is not None:
+                cursor += amp_match.end()
+                continue
+        break
+    if len(values) > 1:
+        return True
+    if component_start is not None:
+        before = _last_component_token(text, component_start, index)
+        before = before.strip("\"',;:)]}")
+        if _is_file_like_component(before):
+            return True
+    return False
 
 
 def _hash_is_fragment(text: str, index: int, component_start: int) -> bool:
     if index <= 0 or text[index - 1].isspace():
+        return False
+    tail = text[index + 1:index + 129]
+    suffix_chars = []
+    for char in tail:
+        if char in "/\\":
+            # A separator after '#' belongs to a directory/file name such as
+            # "report.pdf#v2/secret.pdf", not a URL fragment.
+            return False
+        if char in "\r\n\"'<>" or char.isspace():
+            break
+        suffix_chars.append(char)
+    suffix = "".join(suffix_chars)
+    # Version-like directory/file suffixes (e.g. "report.pdf#v2") are literal path text.
+    if re.match(r"^(?:v?\d+(?:[._-]\d+)*)$", suffix, re.IGNORECASE):
         return False
     last_token = _last_component_token(text, component_start, index)
     return _is_file_like_component(last_token.strip("\"',;:)]}"))
@@ -444,12 +509,14 @@ def _scan_path_span(text: str, start: int, separators: frozenset[str], *,
         char = text[index]
         if char in "\r\n":
             break
+        if char == '"':
+            break
         if char in separators:
             component_start = index + 1
             index += 1
             continue
         if char == "?":
-            if _query_follows(text, index):
+            if _query_follows(text, index, component_start):
                 break
             # Otherwise fall through to punctuation handling so literal '?' in names works.
         if char == "#":
@@ -573,7 +640,13 @@ def _redact_non_http_uris(text: str, root=None) -> str:
 
 
 def _redact_file_urls(text: str, root=None) -> str:
-    """Redact local and remote ``file:`` URL authorities and paths."""
+    """Redact local and remote ``file:`` URL authorities and paths.
+
+    Remote authorities may contain spaces (for example ``file://My Server/share/...``); the
+    authority ends at the first path separator, query/fragment delimiter, quote, or structural
+    boundary. Host-only unquoted authorities use a conservative token boundary so surrounding
+    lowercase diagnostic prose remains intact while spaces in a server name are still hidden.
+    """
     specs = _path_start_specs(root)
     pieces = []
     position = 0
@@ -582,32 +655,62 @@ def _redact_file_urls(text: str, root=None) -> str:
         if start < position or _FILE_URL_REDACTED_RE.match(text, start):
             continue
         cursor = match.end()
+        quote = _quote_for_path_start(text, start)
+        quote_close = None
+        if quote is not None:
+            close = text.find(quote, cursor)
+            quote_close = close if close >= 0 else _line_end(text, cursor)
         authority = ""
-        authority_start = cursor
+        remote = False
+        path_start = None
+        authority_end = cursor
+        has_authority_prefix = False
         if text.startswith("//", cursor):
-            cursor += 2
-            authority_start = cursor
-            while (cursor < len(text)
-                   and text[cursor] not in "/\\?# \t\r\n\"'<>"):
-                cursor += 1
-            authority = text[authority_start:cursor]
-        path_start = cursor
-        remote = bool(
-            authority and authority.lower() != "localhost"
-            and not re.fullmatch(r"[A-Za-z]:", authority)
-        )
-        # Host-only remote file URL, e.g. file://fileserver: redact the authority too.
-        if path_start >= len(text) or text[path_start] not in "/\\":
-            if remote:
+            has_authority_prefix = True
+            sep_after = cursor + 2
+        elif text.startswith("\\\\", cursor):
+            has_authority_prefix = True
+            sep_after = cursor + 2
+        if has_authority_prefix:
+            authority_start = sep_after
+            index = sep_after
+            limit = quote_close if quote_close is not None else len(text)
+            while index < limit:
+                char = text[index]
+                if char in "/\\?#\n\r\"'<>":
+                    break
+                index += 1
+            authority = text[authority_start:index]
+            delimiter_index = index
+            if delimiter_index < len(text) and text[delimiter_index] in "/\\":
+                path_start = delimiter_index
+            authority_end = delimiter_index
+            stripped_authority = authority.strip()
+            if (stripped_authority and stripped_authority.lower() != "localhost"
+                    and not re.fullmatch(r"[A-Za-z]:", stripped_authority)):
+                remote = True
+        else:
+            # file:/path, file:\path, or file:C:/path are local paths (no remote authority).
+            path_start = cursor
+            if not (text.startswith(("/", "\\"), cursor)
+                    or re.match(r"[A-Za-z]:[\\/]", text[cursor:cursor + 3])):
+                continue
+        if remote:
+            # Host-only remote file URL, e.g. file://fileserver or file://My Server.
+            if path_start is None or path_start >= len(text) \
+                    or text[path_start] not in "/\\":
                 pieces.append(text[position:start])
                 pieces.append(f"file://{REMOTE_HOST}")
-                position = authority_start + len(authority)
+                position = authority_end
                 continue
-            continue
-        quote = _quote_for_path_start(text, start)
+        else:
+            # Local file URL without a path (e.g. file://localhost) is left unchanged.
+            if path_start is None or path_start >= len(text) \
+                    or text[path_start] not in "/\\":
+                continue
         if quote is not None:
-            close = text.find(quote, path_start)
-            path_end = close if close >= 0 else _line_end(text, path_start)
+            close = quote_close if quote_close is not None else -1
+            path_end = close if close >= path_start else _line_end(text, path_start)
         else:
             path_end = _scan_path_span(
                 text, path_start, _PATH_SEPARATORS, context="file_url", specs=specs

@@ -27,6 +27,7 @@ from profile_paths import (  # noqa: E402
     tailoring_content,
     tailoring_jobs,
 )
+import cli_privacy  # noqa: E402
 
 SOURCE = tailoring_content()
 BASE = resume_dir() / "tailoring-base.json"
@@ -50,8 +51,9 @@ def job_target(key: str, config: dict) -> Path:
     return ARCHIVE / f"{key}.json"
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="verify the split, write nothing")
     args = parser.parse_args(argv)
 
@@ -95,4 +97,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

@@ -19,6 +19,7 @@ from _common import LEGAL_BLOCKERS, LOCK_PATH as LOCK, STATE_PATH, emit, norm, r
 import checkpoint
 import companies
 import tracker
+import cli_privacy  # noqa: E402
 
 SCAN_DIR = Path(__file__).resolve().parents[1] / "scan"
 if str(SCAN_DIR) not in sys.path:
@@ -115,8 +116,9 @@ def evaluate(company: str, title=None, job_id=None, url=None, folder=None,
     return result
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--company", required=True)
     parser.add_argument("--title")
     parser.add_argument("--job-id")
@@ -133,4 +135,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

@@ -2019,14 +2019,18 @@ def _default_build_documents(folder: Path, root=None) -> dict:
             cwd=str(ROOT), env=env, capture_output=True, text=True, check=False, timeout=180,
         )
     except Exception as error:
-        return {"ok": False, "error": f"resume build failed to start: {error}",
+        return {"ok": False,
+                "error": "resume build failed to start: "
+                         + privacy.redact_text(str(error), root=profile_paths.profile_root(root)),
                 "generated_files": []}
     files = sorted(str(path) for path in folder.glob("*.pdf"))
     if completed.returncode != 0:
         return {
             "ok": False,
-            "error": (completed.stderr or completed.stdout or "resume build failed").strip()
-            [-600:],
+            "error": privacy.redact_text(
+                (completed.stderr or completed.stdout or "resume build failed").strip()[-600:],
+                root=profile_paths.profile_root(root),
+            ),
             "generated_files": files,
         }
     return {"ok": True, "generated_files": files,
@@ -2236,7 +2240,9 @@ def prepare_resume(root=None, key=None, *, builder=None, render=True,
     try:
         outcome = (builder or _default_build_documents)(folder, root)
     except Exception as error:
-        outcome = {"ok": False, "error": str(error), "generated_files": []}
+        outcome = {"ok": False,
+                   "error": privacy.redact_text(str(error), root=profile_paths.profile_root(root)),
+                   "generated_files": []}
     if not isinstance(outcome, dict):
         outcome = {"ok": False, "error": "document builder returned an invalid result",
                    "generated_files": []}

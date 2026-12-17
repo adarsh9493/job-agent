@@ -18,6 +18,7 @@ RUNTIME_DIR = Path(__file__).resolve().parents[1] / "runtime"
 if str(RUNTIME_DIR) not in sys.path:
     sys.path.insert(0, str(RUNTIME_DIR))
 from profile_paths import profile_json  # noqa: E402
+import cli_privacy  # noqa: E402
 
 PROFILE_PATH = profile_json()
 
@@ -59,8 +60,9 @@ def verify_pdf(path: Path, name: str, min_chars: int) -> tuple[bool, str]:
     return True, f"PASS {summary}; profile name present; no unresolved tokens"
 
 
+@cli_privacy.redact_io
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__)
     parser.add_argument("resume_pdf", type=Path)
     parser.add_argument("cover_pdf", type=Path)
     args = parser.parse_args(argv)
@@ -81,4 +83,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli_privacy.run_safely(main))

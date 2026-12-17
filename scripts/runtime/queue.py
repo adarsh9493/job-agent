@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 
 from _common import QUEUE_MD, STATE_PATH, emit, read_json, write_json
+import cli_privacy  # noqa: E402
 
 QUEUE_LIMIT = 2048
 
@@ -38,8 +39,9 @@ def render(items: list[dict], limit: int = QUEUE_LIMIT) -> str:
     return text
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     view = sub.add_parser("view")
     view.add_argument("--json", action="store_true")
@@ -57,4 +59,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))
