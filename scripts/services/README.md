@@ -41,19 +41,30 @@ read legacy `data/` or the backup ZIP. Optional `root=` parameters isolate tempo
 
 ### `resume_service`
 
-- `extract_resume(path)` — pure extraction for PDF/DOCX/TXT/MD; returns `extracted` structured
-  fields (identity/contact, education, experience entries with title/employer/dates/details,
-  employers, job titles, employment dates, skills, projects, certifications, professional
-  experience) plus `not_inferred` and `requires_review`. It never writes.
+- `extract_resume(path)` - pure extraction for PDF/DOCX/TXT/MD; returns `extracted` structured
+  fields (identity/contact, education, experience entries with title/employer/dates/details and
+  optional nested `projects` with `name`/`dates`/`details`, employers, job titles, employment dates,
+  skills, standalone projects, certifications, professional experience) plus `not_inferred`,
+  `requires_review`, `review_flags`, and `unassigned_experience`. Employment and project dates are
+  separate; project dates never become employment dates. It never writes.
+- `experience_model.py` - shared read-only normalization/validation helpers for the optional
+  nested employment/project model. Legacy string experience entries, flat dicts, and top-level
+  standalone project strings remain valid. Unknown optional metadata on existing records is
+  preserved by review/profile edits and ignored by read-only evidence helpers.
 - `create_review_artifact(path, root=None)` - preserves the original as master resume and writes
   `career/resume/resume-review.json` with `status: needs_review`; does not save extracted data to
   `profile.json`. An unconfirmed pending upload may be replaced atomically (with rollback on
   failure); an existing master resume without an unconfirmed review or any confirmed master
   resume is never overwritten.
-- `confirm_review(root=None, approve=False, review_path=None)` — requires explicit
+- `update_review_artifact` / `confirm_review`: review edits validate nested projects safely, keep
+  role-level and project-level details/dates separate, recompute derived flat summaries from
+  authoritative experience (stale client arrays cannot overwrite structure), preserve legacy flat
+  records and unknown optional metadata, and confirm structured experience into `profile.json`
+  only after explicit `approve=True`.
+- `confirm_review(root=None, approve=False, review_path=None)` - requires explicit
   `approve=True`; merges reviewed resume-derived fields into `profile.json`, preserves
   `work_authorization`/`preferences`, and marks the artifact `confirmed`.
-- `resume_status(root=None)` — `Ready` / `Missing` / `Needs review` status for readiness.
+- `resume_status(root=None)` - `Ready` / `Missing` / `Needs review` status for readiness.
 
 Resume extraction never infers work authorization, sponsorship, immigration status, salary
 expectations, or legal declarations.
@@ -186,8 +197,12 @@ Future UI/API can call these directly; `scripts/runtime/match_job.py` is the thi
   `JOB_AGENT_PROFILE_DIR`) and approved answers; incomplete profiles remain usable as missing
   evidence without crashing.
 - Evidence includes terms/domain terms/tokens, skills, titles, employers, education,
-  certifications, projects, experience, explicit `experience_years` (only when stated in the
-  profile), sources, and warnings. Missing skills are missing evidence, not proof of lack.
+  certifications, standalone projects, normalized structured `experience` (roles with nested
+  projects), explicit `experience_years` (only when stated in the profile), sources, and warnings.
+  Role and project details are each flattened once (no duplicate evidence); project terms remain
+  searchable, project dates never become employment dates, and missing explicit years are not
+  inferred from project or employment timelines. Missing skills are missing evidence, not proof
+  of lack.
 
 ### `matching_service`
 
@@ -333,15 +348,24 @@ Main functions:
   never hidden by default; explicit filters return omitted/filtered entries.
 - `select_opportunity` — selects a job and creates its job folder with `job-description.md` and
   `match-analysis.json`.
-- `prepare_resume(root, key, builder=None, render=True)` — writes `tailoring-brief.json` from only
-  verified candidate evidence + structured match analysis, validates `tailoring.json` rejects
-  technical terms absent from verified evidence, snapshots every distinct valid generated PDF path
+- `prepare_resume(root, key, builder=None, render=True)` - writes `tailoring-brief.json` from only
+  verified candidate evidence (including structured experience roles/nested projects) + structured
+  match analysis, validates `tailoring.json` rejects technical terms absent from verified evidence
+  and supports `experience_project_order` for selecting/reordering verified role projects,
+  snapshots every distinct valid generated PDF path
   under the job folder's `versions/<unique-timestamp>/` before regeneration (root folder files keep
   their basename; generated copies go under short `resumes/`/`covers/` subfolders), and delegates
   PDF generation to the existing `scripts/tailoring/build_all.py` (or an injected builder).
   Failures restore every affected overwritten copy byte-for-byte, remove newly created stray PDFs,
   preserve previous state/approval, redact errors, and return recovery guidance.
-  `approve_resume(..., approve=True)` records explicit user review.
+  `approve_resume(..., approve=True)` records explicit user review. `tailoring-brief.json`
+  verified evidence includes structured `experience` roles with nested projects;
+  `experience_project_order` selects/reorders verified role projects. Generator precedence:
+  confirmed structured profile projects are authoritative for Professional Experience (legacy
+  `tailoring-base.json` `EXPERIENCE` HTML is ignored to prevent duplicates); legacy
+  `PROJECTS`/`project_order`/`EDUCATION` configs and legacy HTML remain supported when no
+  structured profile projects exist. `verify_pdf.py` checks structured employment/project
+  hierarchy text in addition to document length/name/tokens.
 - `review_question`, `save_question_answer`, `confirm_question_for_job`,
   `approve_question_answer`, `edit_question_answer`, `mark_questions_reviewed` — Answer Bank
   integration: approved-only relevant proposals with source, low-relevance/unapproved keyword

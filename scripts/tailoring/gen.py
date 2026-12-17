@@ -6,19 +6,34 @@ Usage:  python gen.py <job folder | job key>
 import html
 import json
 import os
+import re
 import sys
 import tempfile
 from datetime import date
 from pathlib import Path
 
 RUNTIME_DIR = Path(__file__).resolve().parents[1] / "runtime"
-if str(RUNTIME_DIR) not in sys.path:
-    sys.path.insert(0, str(RUNTIME_DIR))
+SERVICES_DIR = Path(__file__).resolve().parents[1] / "services"
+for _entry in (str(RUNTIME_DIR), str(SERVICES_DIR)):
+    if _entry not in sys.path:
+        sys.path.insert(0, _entry)
 from profile_paths import applications_dir, current_dir, profile_json, resume_dir  # noqa: E402
 import cli_privacy  # noqa: E402
+import experience_model  # noqa: E402
 
 PROFILE_PATH = profile_json()
 TEMP = os.path.join(tempfile.gettempdir(), "job-agent")
+
+
+def load_profile_data():
+    if not PROFILE_PATH.is_file():
+        return {}
+    try:
+        with PROFILE_PATH.open(encoding="utf-8-sig") as profile_file:
+            data = json.load(profile_file)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def profile_identity():
@@ -64,14 +79,16 @@ RES_CSS = """
       .proj-name { font-weight: bold; }
       .proj-meta { color: #333; font-size: 9pt; }
       .job { margin-bottom: 8pt; }
-      .job-head { display: flex; justify-content: space-between; gap: 8pt; }
+      .job-head { display: flex; justify-content: space-between; gap: 8pt; align-items: baseline; break-after: avoid; }
       .job-title { font-weight: bold; font-size: 10.5pt; }
       .job-meta { white-space: nowrap; color: #333; font-size: 9.5pt; }
-      .job-company { font-style: italic; }
-      .sub { font-weight: bold; font-size: 9.5pt; margin: 3pt 0 0; }
-      .sub-meta { font-weight: normal; font-style: italic; color: #333; }
+      .job-company { font-style: italic; break-after: avoid; }
+      .sub { margin: 4pt 0 0; break-inside: auto; }
+      .sub-head { display: flex; justify-content: space-between; gap: 8pt; align-items: baseline; break-after: avoid; }
+      .sub-name { font-weight: bold; font-size: 9.8pt; }
+      .sub-meta { font-weight: normal; font-style: italic; color: #333; font-size: 9pt; white-space: nowrap; }
       ul.bullets { margin: 2pt 0 0; padding-left: 15pt; }
-      ul.bullets li { margin-bottom: 1.5pt; }
+      ul.bullets li { margin-bottom: 1.5pt; break-inside: avoid; }
       .edu { margin-bottom: 4pt; }
 """
 
@@ -170,19 +187,209 @@ def job_keys(current_only=True):
 
 
 
+_STOP_WORDS = set(
+    "the and for with that this from your you will have are our their has been must able who "
+    "what when where into such other more than using use used work working role team company "
+    "job position candidate experience years year skills ability including across within while "
+    "about under over between per plus preferred required requirements responsibilities "
+    "qualifications benefits equal opportunity employer please apply application".split()
+)
+
+
+def _relevance_tokens(text: str) -> set[str]:
+    return {
+        word for word in re.findall(r"[a-z][a-z0-9+#/.\-]{2,}", str(text or "").lower())
+        if word not in _STOP_WORDS
+    }
+
+
+def _job_description_text(cfg: dict) -> str:
+    candidates = []
+    if cfg.get("_job_folder"):
+        candidates.append(Path(str(cfg["_job_folder"])))
+    folder_name = str(cfg.get("folder") or "").strip()
+    if folder_name:
+        candidates.extend([
+            CURRENT_APPS_DIR / folder_name,
+            APPS_DIR / "history" / "archive" / folder_name,
+        ])
+    key = str(cfg.get("key") or "").strip()
+    if key:
+        for config_path in job_config_paths():
+            try:
+                config = json.loads(config_path.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError):
+                continue
+            if config.get("key") == key or config_path.parent.name == key:
+                candidates.append(config_path.parent)
+                break
+    for folder in candidates:
+        jd_path = folder / "job-description.md"
+        if jd_path.is_file():
+            try:
+                return jd_path.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                continue
+    return ""
+
+
+def _ordered_role_projects(projects: list[dict], cfg: dict, jd_text: str = "") -> list[dict]:
+    if not projects:
+        return []
+    explicit = []
+    exp_order = cfg.get("experience_project_order")
+    if isinstance(exp_order, list):
+        explicit.extend(str(item).strip() for item in exp_order if str(item).strip())
+    base_keys = {str(key).casefold() for key in PROJECTS}
+    legacy_order = cfg.get("project_order")
+    if isinstance(legacy_order, list):
+        for item in legacy_order:
+            name = str(item).strip()
+            if name and name.casefold() not in base_keys and name not in explicit:
+                explicit.append(name)
+    if explicit:
+        selected = []
+        for wanted in explicit:
+            for project in projects:
+                if project.get("name", "").casefold() == wanted.casefold() and project not in selected:
+                    selected.append(project)
+                    break
+        if selected:
+            return selected
+    if jd_text:
+        jd_tokens = _relevance_tokens(jd_text)
+        if jd_tokens:
+            indexed = list(enumerate(projects))
+            indexed.sort(
+                key=lambda pair: -len(
+                    _relevance_tokens(
+                        " ".join([pair[1].get("name", ""), *pair[1].get("details", [])])
+                    ) & jd_tokens
+                )
+            )
+            return [project for _, project in indexed]
+    return list(projects)
+
+
+def _render_bullet_list(details: list[str], indent: str) -> str:
+    if not details:
+        return ""
+    lines = [f"{indent}<ul class=\"bullets\">"]
+    for detail in details:
+        lines.append(f"{indent}  <li>{html.escape(str(detail))}</li>")
+    lines.append(f"{indent}</ul>")
+    return "\n".join(lines)
+
+
+def render_structured_experience(roles: list[dict], cfg: dict | None = None,
+                                 jd_text: str = "") -> str:
+    """Render employer → employment role → nested projects from confirmed profile data."""
+    cfg = cfg if isinstance(cfg, dict) else {}
+    blocks = []
+    for role in roles:
+        title = html.escape(str(role.get("title") or ""))
+        employer = html.escape(str(role.get("employer") or ""))
+        dates = html.escape(str(role.get("dates") or ""))
+        lines = ['    <div class="job">']
+        head_items = []
+        if title:
+            head_items.append(f'<div class="job-title">{title}</div>')
+        if dates:
+            head_items.append(f'<div class="job-meta">{dates}</div>')
+        if head_items:
+            lines.append('      <div class="job-head">')
+            lines.extend(f"        {item}" for item in head_items)
+            lines.append("      </div>")
+        if employer:
+            lines.append(f'      <div class="job-company">{employer}</div>')
+        role_bullets = _render_bullet_list(role.get("details", []), "      ")
+        if role_bullets:
+            lines.append(role_bullets)
+        projects = _ordered_role_projects(role.get("projects", []), cfg, jd_text)
+        for project in projects:
+            name = html.escape(str(project.get("name") or ""))
+            project_dates = html.escape(str(project.get("dates") or ""))
+            lines.append('      <div class="sub">')
+            sub_head = []
+            if name:
+                sub_head.append(f'<div class="sub-name">{name}</div>')
+            if project_dates:
+                sub_head.append(f'<div class="sub-meta">{project_dates}</div>')
+            if sub_head:
+                lines.append('        <div class="sub-head">')
+                lines.extend(f"          {item}" for item in sub_head)
+                lines.append("        </div>")
+            project_bullets = _render_bullet_list(project.get("details", []), "        ")
+            if project_bullets:
+                lines.append(project_bullets)
+            lines.append("      </div>")
+        lines.append("    </div>")
+        blocks.append("\n".join(lines))
+    return "\n".join(blocks)
+
+
+def render_education_from_profile(profile: dict) -> str:
+    education = profile.get("education") if isinstance(profile, dict) else None
+    if not isinstance(education, list):
+        return ""
+    lines = [f'    <p class="edu">{html.escape(str(item).strip())}</p>'
+             for item in education if str(item).strip()]
+    return "\n".join(lines)
+
+
+def render_standalone_projects(profile: dict) -> str:
+    projects = profile.get("projects") if isinstance(profile, dict) else None
+    if not isinstance(projects, list):
+        return ""
+    blocks = []
+    for item in projects:
+        text = str(item).strip()
+        if not text:
+            continue
+        blocks.append(
+            '    <div class="proj">\n'
+            f'      <div class="proj-desc">{html.escape(text)}</div>\n'
+            "    </div>"
+        )
+    return "\n".join(blocks)
+
+
 def render_resume(cfg):
     name = display_name()
     contact = contact_html()
-    projs = "\n".join(
-        f"""    <div class="proj">
-      <div class="proj-name">{PROJECTS[k]['name']}</div>
-      <div class="proj-desc"><span class="proj-meta">{PROJECTS[k]['meta']}</span> {PROJECTS[k]['desc']}</div>
+    profile = load_profile_data()
+    roles = experience_model.normalize_experience_records(profile.get("experience"))
+    structured_experience = any(role.get("projects") for role in roles)
+    jd_text = _job_description_text(cfg) if structured_experience else ""
+    project_blocks = []
+    for key in cfg.get("project_order", []):
+        if key not in PROJECTS:
+            continue
+        project = PROJECTS[key]
+        project_blocks.append(
+            f"""    <div class="proj">
+      <div class="proj-name">{project['name']}</div>
+      <div class="proj-desc"><span class="proj-meta">{project['meta']}</span> {project['desc']}</div>
     </div>"""
-        for k in cfg["project_order"]
-    )
+        )
+    if project_blocks:
+        projs = "\n".join(project_blocks)
+    else:
+        projs = render_standalone_projects(profile)
     skills = "\n".join(
         f"      <li><strong>{label}:</strong> {text}</li>" for label, text in cfg["skills"]
     )
+    if structured_experience:
+        # Structured confirmed profile experience is authoritative; legacy EXPERIENCE HTML is ignored.
+        experience_html = render_structured_experience(roles, cfg, jd_text)
+    else:
+        # Legacy precedence: use configured tailoring-base HTML when present; otherwise render
+        # confirmed flat profile experience (or standalone projects/education) without inventing data.
+        experience_html = EXPERIENCE if isinstance(EXPERIENCE, str) and EXPERIENCE.strip() else ""
+        if not experience_html.strip() and roles:
+            experience_html = render_structured_experience(roles, cfg, jd_text)
+    education_html = (EDUCATION if isinstance(EDUCATION, str) and EDUCATION.strip()
+                      else render_education_from_profile(profile))
     return f"""<!doctype html>
 <html lang="en">
   <head>
@@ -206,9 +413,9 @@ def render_resume(cfg):
 {projs}
 
     <h2>Professional Experience</h2>
-{EXPERIENCE}
+{experience_html}
     <h2>Education</h2>
-{EDUCATION}
+{education_html}
   </body>
 </html>
 """

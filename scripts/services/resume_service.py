@@ -7,6 +7,7 @@ into profile.json. Sensitive eligibility fields are never inferred.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
 import shutil
@@ -22,7 +23,7 @@ if str(_RUNTIME) not in sys.path:
     sys.path.insert(0, str(_RUNTIME))
 
 import profile_paths  # noqa: E402
-from . import privacy, profile_service, storage  # noqa: E402
+from . import experience_model, privacy, profile_service, storage  # noqa: E402
 
 SUPPORTED_EXTENSIONS = (".pdf", ".docx", ".txt", ".md")
 NOT_INFERRED = (
@@ -43,12 +44,37 @@ _LINKEDIN_RE = re.compile(
 _URL_RE = re.compile(r"(?:https?://|www\.)[^\s|,;]+", re.IGNORECASE)
 _LOCATION_RE = re.compile(r"\b([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+)*,\s*"
                            r"(?:[A-Z]{2}|[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?))\b")
+_MONTH_NAME = (
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|"
+    r"Dec(?:ember)?)"
+)
+_DATE_TOKEN = (
+    rf"(?:{_MONTH_NAME}\.?\s+(?:(?:\d{{1,2}})(?:st|nd|rd|th)?,?\s+)?(?:19|20)\d{{2}}"
+    rf"|\d{{1,2}}/\d{{4}}|(?:19|20)\d{{2}})"
+)
+_DATE_END = rf"(?:{_DATE_TOKEN}|Present|Current|Now|Ongoing)"
 _DATE_RANGE_RE = re.compile(
-    r"((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s*)?"
-    r"(?:19|20)\d{2})\s*(?:-|–|—|to)\s*"
-    r"((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s*)?"
-    r"(?:19|20)\d{2}|Present|Current|Now)",
+    rf"{_DATE_TOKEN}\s*(?:-|–|—|to)\s*{_DATE_END}",
     re.IGNORECASE,
+)
+_DETAIL_START_RE = re.compile(
+    r"^(?:ran|run|built|build|developed|led|analyzed|analysed|created|managed|"
+    r"designed|implemented|validated|verified|tested|supported|collaborated|delivered|"
+    r"performed|worked|responsible|conducted|executed|maintained|improved|reduced|"
+    r"increased|migrated|automated|coordinated|owned|drove|helped|assisted|documented|"
+    r"logged|reviewed|defined|architected|deployed|configured|integrated|debugged|"
+    r"resolved|optimized|optimised|planned|established|provided|ensured|facilitated|"
+    r"generated|prepared|presented|reported|tracked|utilized|used|wrote|authored|"
+    r"trained|mentored|participated|served|spearheaded|streamlined|orchestrated|"
+    r"engineered|programmed|scripted|collected|measured|recorded|monitored|remediated)\b",
+    re.IGNORECASE,
+)
+_PROJECT_LITERAL_RE = re.compile(
+    r"^(?:project|program)\s*[:\-–—]\s*", re.IGNORECASE
+)
+_PROJECT_CODE_RE = re.compile(
+    r"(?:/|\b[A-Z]{2,}[A-Z0-9.]*\b|\b[A-Z]{1,3}\d+[A-Z0-9.]*\b)"
 )
 _SECTION_ALIASES = {
     "summary": {"summary", "professional summary", "profile", "about", "objective"},
@@ -156,22 +182,48 @@ def _heading_key(line: str):
     return None
 
 
-def _split_sections(lines: list[str]):
+def _raw_line_is_bullet(raw: str) -> bool:
+    stripped = str(raw or "").strip()
+    return bool(re.match(r"^(?:[-*]|[\u2022\u25cf\u25aa\u25e6]|\d+[.)])(?:\s+|$)", stripped))
+
+
+def _line_entry(raw) -> dict:
+    raw_text = str(raw or "").rstrip()
+    return {
+        "raw": raw_text,
+        "text": _clean_line(raw_text),
+        "bullet": _raw_line_is_bullet(raw_text),
+        "blank_before": False,
+        "indented": bool(re.match(r"^\s+", raw_text)),
+    }
+
+
+def _split_sections_detailed(lines: list[str]):
     sections = {"header": []}
     current = "header"
+    pending_blank = False
     for line in lines:
         cleaned = _clean_line(line)
         if not cleaned:
-            if sections[current]:
-                sections[current].append("")
+            pending_blank = True
             continue
         key = _heading_key(cleaned)
         if key:
             current = key
             sections.setdefault(current, [])
+            pending_blank = False
             continue
-        sections.setdefault(current, []).append(cleaned)
-    return {key: [line for line in value if line] for key, value in sections.items()}
+        entry = _line_entry(line)
+        entry["text"] = cleaned
+        entry["blank_before"] = pending_blank
+        sections.setdefault(current, []).append(entry)
+        pending_blank = False
+    return sections
+
+
+def _split_sections(lines: list[str]):
+    detailed = _split_sections_detailed(lines)
+    return {key: [entry["text"] for entry in value] for key, value in detailed.items()}
 
 
 def _extract_identity(header_lines: list[str]) -> dict:
@@ -240,107 +292,398 @@ def _looks_like_section_item(line: str) -> bool:
         or _COMPANY_WORDS.search(line)
 
 
-def _parse_experience(lines: list[str]) -> list[dict]:
-    blocks: list[list[str]] = []
-    current: list[str] = []
-    for raw in lines:
-        cleaned = _clean_line(raw)
-        if not cleaned:
-            if current:
-                blocks.append(current)
-                current = []
-            continue
-        if current and _DATE_RANGE_RE.search(cleaned) and _DATE_RANGE_RE.search(" ".join(current)) \
-                and len(current) >= 2:
-            blocks.append(current)
-            current = []
-        current.append(cleaned)
-    if current:
-        blocks.append(current)
+def _strip_heading_delimiters(value: str) -> str:
+    text = str(value or "").strip()
+    text = _PROJECT_LITERAL_RE.sub("", text).strip()
+    text = re.sub(r"^[\s|–—,\-:;]+", "", text)
+    text = re.sub(r"[\s|–—,\-:;]+$", "", text)
+    return text.strip()
 
-    entries = []
-    for block in blocks:
-        if not block:
+
+def _heading_date_parts(text: str) -> tuple[str, str, bool]:
+    """Split a heading line into (name/remainder, date range, usable_flag)."""
+    text = _clean_line(text)
+    matches = list(_DATE_RANGE_RE.finditer(text))
+    if not matches:
+        return text, "", False
+    match = matches[-1]
+    prefix = text[:match.start()].rstrip()
+    suffix = text[match.end():].strip()
+    date_text = match.group(0).strip()
+    paired = {")": "(", "]": "[", "}": "{"}
+    if suffix and suffix[0] in paired and prefix.endswith(paired[suffix[0]]):
+        prefix = prefix[:-1].rstrip()
+        suffix = suffix[1:].strip()
+    suffix_is_delimiter = not suffix or bool(
+        re.fullmatch(r"[)\]}\.,;:\s|–—-]*", suffix)
+    )
+    if suffix and not suffix_is_delimiter:
+        if prefix:
+            return text, "", False
+        remainder = _strip_heading_delimiters(suffix)
+        return remainder, date_text, True
+    remainder = _strip_heading_delimiters((prefix + " " + suffix).strip())
+    return remainder, date_text, True
+
+
+def _looks_like_detail_line(text: str, bullet: bool = False) -> bool:
+    if bullet:
+        return True
+    if not text:
+        return True
+    if text.endswith((".", ";")):
+        return True
+    if _DETAIL_START_RE.match(text):
+        return True
+    if len(text.split()) > 18:
+        return True
+    return False
+
+
+def _looks_like_title_text(text: str) -> bool:
+    if not text or _looks_like_detail_line(text, False):
+        return False
+    if len(text.split()) > 10:
+        return False
+    return bool(_TITLE_WORDS.search(text))
+
+
+def _looks_like_company_text(text: str) -> bool:
+    if not text:
+        return False
+    return bool(_COMPANY_WORDS.search(text))
+
+
+def _looks_like_project_text(text: str, literal: bool = False) -> bool:
+    if not text:
+        return False
+    if literal or _PROJECT_LITERAL_RE.match(text):
+        return True
+    if _PROJECT_CODE_RE.search(text):
+        return True
+    if len(text.split()) <= 8 and not _looks_like_title_text(text) \
+            and not _looks_like_company_text(text):
+        return True
+    return False
+
+
+def _split_heading_parts(text: str) -> list[str]:
+    parts = [part.strip() for part in re.split(r"\s*[|–—]\s*|\s+-\s+", text)
+             if part.strip()]
+    return parts or ([text.strip()] if text.strip() else [])
+
+
+def _next_line_suggests_role(entries: list[dict], index: int) -> bool:
+    for next_index in range(index + 1, min(index + 3, len(entries))):
+        entry = entries[next_index]
+        text = _clean_line(entry.get("text", ""))
+        if not text:
             continue
-        dates = ""
-        date_index = None
-        for index, line in enumerate(block):
-            match = _DATE_RANGE_RE.search(line)
-            if match:
-                dates = match.group(0).strip()
-                date_index = index
-                break
-        title = ""
-        employer = ""
-        detail_lines = []
-        for index, line in enumerate(block):
-            if index == date_index:
-                remainder = _DATE_RANGE_RE.sub("", line)
-                remainder = remainder.strip(" |–—-,")
-                if not remainder:
-                    continue
-                line = remainder
-            if " at " in line.lower():
-                left, right = re.split(r"\bat\b", line, maxsplit=1, flags=re.IGNORECASE)
-                if not title:
-                    title = left.strip(" |–—-,")
-                if not employer:
-                    employer = right.strip(" |–—-,")
+        if entry.get("bullet") or _looks_like_detail_line(text, False):
+            return False
+        remainder, dates, has_date = _heading_date_parts(text)
+        if has_date:
+            if not remainder:
+                return True
+            if _PROJECT_LITERAL_RE.match(text):
+                return False
+            return bool(_looks_like_company_text(remainder)
+                        or _looks_like_title_text(remainder))
+        if _PROJECT_LITERAL_RE.match(text) or _looks_like_project_text(text):
+            return False
+        return bool(_looks_like_title_text(text) or _looks_like_company_text(text))
+    return False
+
+
+def _parse_experience_with_meta(entries: list[dict]) -> tuple[list[dict], list[str], list[str]]:
+    roles: list[dict] = []
+    flags: list[str] = []
+    unassigned: list[str] = []
+    current_role: dict | None = None
+    current_project: dict | None = None
+
+    def flag(message: str) -> None:
+        if message and message not in flags:
+            flags.append(message)
+
+    def add_unassigned(text: str, reason: str) -> None:
+        if text and text not in unassigned:
+            unassigned.append(text)
+        flag(f"{reason}: {text}")
+
+    def start_role(title: str = "", employer: str = "", dates: str = "") -> dict:
+        nonlocal current_role, current_project
+        role = {"title": title.strip(), "employer": employer.strip(),
+                "dates": dates.strip(), "details": [], "projects": []}
+        roles.append(role)
+        current_role = role
+        current_project = None
+        return role
+
+    def add_detail(text: str) -> None:
+        if current_project is not None:
+            current_project["details"].append(text)
+        elif current_role is not None:
+            current_role["details"].append(text)
+        else:
+            add_unassigned(text, "Experience content could not be attached to an employment record")
+
+    def start_project(name: str, dates: str = "") -> None:
+        nonlocal current_project
+        if current_role is None:
+            add_unassigned(name or dates,
+                           "Project line could not be attached to an employment record")
+            return
+        project = {"name": name.strip(), "dates": dates.strip(), "details": []}
+        current_role.setdefault("projects", []).append(project)
+        current_project = project
+
+    def role_has_content(role: dict | None) -> bool:
+        if role is None:
+            return False
+        return bool(role.get("title") or role.get("employer") or role.get("dates")
+                    or role.get("details") or role.get("projects"))
+
+    index = 0
+    while index < len(entries):
+        entry = entries[index]
+        text = _clean_line(entry.get("text", ""))
+        if not text:
+            index += 1
+            continue
+        bullet = bool(entry.get("bullet"))
+        if bullet or _looks_like_detail_line(text, False):
+            add_detail(text)
+            index += 1
+            continue
+
+        literal_project = bool(_PROJECT_LITERAL_RE.match(text))
+        work_text = _PROJECT_LITERAL_RE.sub("", text).strip() if literal_project else text
+        remainder, dates, has_date = _heading_date_parts(text)
+        if not has_date and _DATE_RANGE_RE.search(text):
+            # A date range inside a non-heading line is description text, not a timeline.
+            add_detail(text)
+            index += 1
+            continue
+
+        if has_date:
+            if not remainder:
+                if current_project is not None and not current_project.get("dates"):
+                    current_project["dates"] = dates
+                elif current_role is not None and not current_role.get("dates"):
+                    current_role["dates"] = dates
+                else:
+                    add_unassigned(text, "Ambiguous date-only experience line")
+                index += 1
                 continue
-            parts = [part.strip() for part in re.split(r"\s*[|–—]\s*|\s+-\s+", line)
-                     if part.strip()]
-            parts = [part for part in parts if not _DATE_RANGE_RE.fullmatch(part)]
-            if parts and len(parts) >= 2 and not detail_lines:
-                text_joined = " | ".join(parts)
-                if _TITLE_WORDS.search(text_joined) or _COMPANY_WORDS.search(text_joined):
-                    title_part = next((p for p in parts if _TITLE_WORDS.search(p)), parts[0])
-                    other = next((p for p in parts if p != title_part), "")
-                    if not title:
-                        title = title_part.strip(" ,")
-                    if not employer and other:
-                        employer = other.strip(" ,")
+
+            parts = _split_heading_parts(remainder)
+            title_candidate = ""
+            employer_candidate = ""
+            if " at " in remainder.lower() and len(parts) == 1:
+                left, right = re.split(r"\bat\b", remainder, maxsplit=1, flags=re.IGNORECASE)
+                left = _strip_heading_delimiters(left)
+                right = _strip_heading_delimiters(right)
+                if _looks_like_title_text(left):
+                    title_candidate = left
+                if _looks_like_company_text(right) or right:
+                    employer_candidate = right
+            else:
+                title_parts = [part for part in parts if _looks_like_title_text(part)]
+                company_parts = [part for part in parts if _looks_like_company_text(part)]
+                if len(parts) >= 2:
+                    if title_parts:
+                        title_candidate = title_parts[0]
+                    elif _looks_like_title_text(parts[0]):
+                        title_candidate = parts[0]
+                    others = [part for part in parts if part != title_candidate]
+                    if company_parts:
+                        company_others = [part for part in company_parts
+                                          if part != title_candidate]
+                        employer_candidate = company_others[0] if company_others else ""
+                    if not employer_candidate and others:
+                        employer_candidate = others[0]
+                else:
+                    if _looks_like_company_text(remainder) and not _looks_like_title_text(remainder):
+                        employer_candidate = remainder
+                    elif _looks_like_title_text(remainder):
+                        title_candidate = remainder
+                    elif _looks_like_company_text(remainder):
+                        employer_candidate = remainder
+                    else:
+                        employer_candidate = ""
+
+            project_signal = literal_project or (
+                _looks_like_project_text(remainder, literal_project)
+                and not employer_candidate
+                and not (title_candidate and len(parts) >= 2)
+            )
+            if project_signal and current_role is not None:
+                start_project(remainder, dates)
+                index += 1
+                continue
+            if not title_candidate and not employer_candidate:
+                if current_role is not None and project_signal:
+                    start_project(remainder, dates)
+                else:
+                    add_unassigned(text, "Employment heading with dates could not be classified confidently")
+                index += 1
+                continue
+
+            # Fill an open two-line role header when appropriate.
+            if current_role is not None and not current_role.get("dates"):
+                same_title = (title_candidate and current_role.get("title")
+                              and title_candidate.casefold() == current_role["title"].casefold())
+                can_fill = (
+                    (same_title and not employer_candidate and not current_role.get("employer"))
+                    or (employer_candidate and not title_candidate
+                        and not current_role.get("employer")
+                        and bool(current_role.get("title")))
+                    or (title_candidate and not current_role.get("title")
+                        and not current_role.get("employer"))
+                )
+                if can_fill:
+                    if title_candidate and not current_role.get("title"):
+                        current_role["title"] = title_candidate
+                    if employer_candidate and not current_role.get("employer"):
+                        current_role["employer"] = employer_candidate
+                    current_role["dates"] = dates
+                    index += 1
                     continue
-            if not detail_lines and (index <= 1 or not _looks_like_section_item(line)):
-                if not title and _TITLE_WORDS.search(line):
-                    title = line.strip(" ,")
-                    continue
-                if not employer and (_COMPANY_WORDS.search(line) or (title and len(line) <= 80)):
-                    employer = line.strip(" ,")
-                    continue
-            detail_lines.append(line)
-        if not title and not employer and not detail_lines:
+
+            role = start_role(title_candidate, employer_candidate, dates)
+            if not role.get("title") or not role.get("employer"):
+                flag("Employment entry is missing a recognized title or employer; review extracted fields")
+            index += 1
             continue
-        entries.append({"title": title, "employer": employer, "dates": dates,
-                        "details": detail_lines})
-    return entries
+
+        # Lines without a date range.
+        if literal_project:
+            if current_role is None:
+                add_unassigned(text, "Project heading could not be attached to an employment record")
+            else:
+                start_project(work_text)
+            index += 1
+            continue
+
+        title_like = _looks_like_title_text(text)
+        company_like = _looks_like_company_text(text)
+        project_like = _looks_like_project_text(text)
+        if current_role is None:
+            if title_like and _next_line_suggests_role(entries, index):
+                start_role(title=text)
+            elif company_like:
+                start_role(employer=text)
+                flag("Employment entry is missing a recognized title; review extracted fields")
+            elif title_like:
+                start_role(title=text)
+                flag("Employment entry may be missing employer/date details; review extracted fields")
+            else:
+                add_unassigned(text, "Experience content could not be classified confidently")
+            index += 1
+            continue
+
+        if title_like:
+            if not current_role.get("title"):
+                current_role["title"] = text
+            elif _next_line_suggests_role(entries, index):
+                start_role(title=text)
+            elif project_like or current_role.get("dates"):
+                # Likely a project heading containing a role keyword; kept under the role.
+                start_project(text)
+            else:
+                current_role["title"] = text
+            index += 1
+            continue
+        if company_like:
+            if not current_role.get("employer"):
+                current_role["employer"] = text
+            elif not current_role.get("title"):
+                start_role(employer=text)
+            else:
+                # A new role may begin with an employer line without a title; only start it when
+                # a following line carries a date range, otherwise retain as role details.
+                next_entry = entries[index + 1] if index + 1 < len(entries) else None
+                next_text = _clean_line(next_entry.get("text", "")) if next_entry else ""
+                next_remainder, next_dates, next_has_date = (
+                    _heading_date_parts(next_text) if next_text else ("", "", False)
+                )
+                if next_has_date and not next_remainder and next_dates:
+                    start_role(employer=text)
+                    flag("Employment entry is missing a recognized title; review extracted fields")
+                else:
+                    add_detail(text)
+            index += 1
+            continue
+        if project_like or not role_has_content(current_role):
+            if current_role.get("title") or current_role.get("employer"):
+                start_project(work_text)
+            else:
+                add_unassigned(text, "Experience content could not be classified confidently")
+            index += 1
+            continue
+        # Non-bullet descriptive line without a detail verb: retain with the nearest record.
+        add_detail(text)
+        flag("Unclassified experience line retained for review")
+        index += 1
+
+    entries_out = []
+    for role in roles:
+        if not (role.get("title") or role.get("employer") or role.get("dates")
+                or role.get("details") or role.get("projects")):
+            continue
+        entry = {
+            "title": role.get("title", "").strip(),
+            "employer": role.get("employer", "").strip(),
+            "dates": role.get("dates", "").strip(),
+            "details": [line for line in role.get("details", []) if line],
+        }
+        projects = []
+        for project in role.get("projects", []):
+            if not (project.get("name") or project.get("dates") or project.get("details")):
+                continue
+            projects.append({
+                "name": str(project.get("name") or "").strip(),
+                "dates": str(project.get("dates") or "").strip(),
+                "details": [line for line in project.get("details", []) if line],
+            })
+        if projects:
+            entry["projects"] = projects
+        entries_out.append(entry)
+    return entries_out, flags, unassigned
+
+
+def _parse_experience(lines: list[str]) -> list[dict]:
+    entries = []
+    for raw in lines:
+        text = _clean_line(raw)
+        if not text:
+            continue
+        entries.append({
+            "raw": str(raw),
+            "text": text,
+            "bullet": _raw_line_is_bullet(raw),
+            "blank_before": False,
+            "indented": bool(re.match(r"^\s+", str(raw))),
+        })
+    return _parse_experience_with_meta(entries)[0]
 
 
 def parse_resume_text(text: str) -> dict:
     """Conservatively extract resume content. Missing fields stay empty; nothing is invented."""
     lines = [line.rstrip() for line in str(text or "").replace("\r\n", "\n").splitlines()]
-    sections = _split_sections(lines)
+    detailed = _split_sections_detailed(lines)
+    sections = {key: [entry["text"] for entry in value] for key, value in detailed.items()}
     header = sections.get("header", [])
     identity = _extract_identity(header)
     skills = _split_list(sections.get("skills", []))
     education = _line_items(sections.get("education", []))
     projects = _line_items(sections.get("projects", []))
     certifications = _line_items(sections.get("certifications", []))
-    experience = _parse_experience(sections.get("experience", []))
-    employers = []
-    titles = []
-    dates = []
-    for entry in experience:
-        if entry.get("employer") and entry["employer"] not in employers:
-            employers.append(entry["employer"])
-        if entry.get("title") and entry["title"] not in titles:
-            titles.append(entry["title"])
-        if entry.get("dates") and entry["dates"] not in dates:
-            dates.append(entry["dates"])
-    professional_experience = [
-        " | ".join(part for part in (entry.get("title"), entry.get("employer"),
-                                     entry.get("dates")) if part)
-        for entry in experience
-    ]
+    experience, review_flags, unassigned_experience = _parse_experience_with_meta(
+        detailed.get("experience", [])
+    )
+    derived = experience_model.derive_experience_arrays(experience)
     missing_sections = [key for key in ("skills", "experience", "education", "projects",
                                         "certifications")
                         if not sections.get(key)]
@@ -348,14 +691,16 @@ def parse_resume_text(text: str) -> dict:
         "identity": identity,
         "education": education,
         "experience": experience,
-        "employers": employers,
-        "job_titles": titles,
-        "employment_dates": dates,
+        "employers": derived["employers"],
+        "job_titles": derived["job_titles"],
+        "employment_dates": derived["employment_dates"],
         "skills": skills,
         "projects": projects,
         "certifications": certifications,
-        "professional_experience": professional_experience,
+        "professional_experience": derived["professional_experience"],
         "missing_sections": missing_sections,
+        "review_flags": review_flags,
+        "unassigned_experience": unassigned_experience,
     }
 
 
@@ -684,8 +1029,79 @@ _REVIEW_EXTRA_LISTS = ("employers", "job_titles", "employment_dates",
                        "professional_experience")
 _ALLOWED_REVIEW_KEYS = {
     "identity", "experience", "missing_sections", *_REVIEW_LIST_FIELDS,
-    *_REVIEW_EXTRA_LISTS,
+    *_REVIEW_EXTRA_LISTS, "review_flags", "unassigned_experience",
 }
+_REVIEW_EXPERIENCE_KNOWN = {"title", "employer", "dates", "details", "projects"}
+_REVIEW_PROJECT_KNOWN = {"name", "dates", "details"}
+
+
+def _clean_review_details(value, field_name: str):
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [line.strip() for line in value.splitlines() if line.strip()]
+    if not isinstance(value, list) or any(not isinstance(line, str) for line in value):
+        return None
+    return [line.strip() for line in value if line.strip()]
+
+
+def _clean_review_experience(value):
+    if not isinstance(value, list):
+        return None, "experience must be a list"
+    entries = []
+    for index, item in enumerate(value):
+        if isinstance(item, str):
+            entries.append({"title": item.strip(), "employer": "", "dates": "",
+                            "details": []})
+            continue
+        if not isinstance(item, dict):
+            return None, f"experience[{index}] must be an object or string"
+        entry = {key: copy.deepcopy(val) for key, val in item.items()
+                 if key not in _REVIEW_EXPERIENCE_KNOWN}
+        for field in ("title", "employer", "dates"):
+            field_value = item.get(field, "")
+            if field_value is None:
+                field_value = ""
+            if not isinstance(field_value, str):
+                return None, f"experience[{index}].{field} must be a string"
+            entry[field] = field_value.strip()
+        details = _clean_review_details(item.get("details"), f"experience[{index}].details")
+        if details is None:
+            return None, f"experience[{index}].details must be a list"
+        entry["details"] = details
+        if "projects" in item:
+            raw_projects = item.get("projects")
+            if raw_projects is None:
+                raw_projects = []
+            if not isinstance(raw_projects, list):
+                return None, f"experience[{index}].projects must be a list"
+            projects = []
+            for project_index, project in enumerate(raw_projects):
+                if not isinstance(project, dict):
+                    return None, (f"experience[{index}].projects[{project_index}] "
+                                  "must be an object")
+                cleaned_project = {key: copy.deepcopy(val) for key, val in project.items()
+                                   if key not in _REVIEW_PROJECT_KNOWN}
+                for field in ("name", "dates"):
+                    field_value = project.get(field, "")
+                    if field_value is None:
+                        field_value = ""
+                    if not isinstance(field_value, str):
+                        return None, (f"experience[{index}].projects[{project_index}].{field} "
+                                      "must be a string")
+                    cleaned_project[field] = field_value.strip()
+                project_details = _clean_review_details(
+                    project.get("details"),
+                    f"experience[{index}].projects[{project_index}].details",
+                )
+                if project_details is None:
+                    return None, (f"experience[{index}].projects[{project_index}].details "
+                                  "must be a list")
+                cleaned_project["details"] = project_details
+                projects.append(cleaned_project)
+            entry["projects"] = projects
+        entries.append(entry)
+    return entries, ""
 
 
 def update_review_artifact(extracted: dict, root=None) -> dict:
@@ -724,44 +1140,31 @@ def update_review_artifact(extracted: dict, root=None) -> dict:
         if not isinstance(value, str):
             return {"ok": False, "error": f"identity.{field} must be a string"}
         cleaned["identity"][field] = value.strip()
-    for section in _REVIEW_LIST_FIELDS + _REVIEW_EXTRA_LISTS:
+    experience, error = _clean_review_experience(extracted.get("experience", []))
+    if experience is None:
+        return {"ok": False, "error": error}
+    cleaned["experience"] = experience
+    for section in _REVIEW_LIST_FIELDS:
         value = extracted.get(section, [])
         if value is None:
             value = []
         if not isinstance(value, list):
             return {"ok": False, "error": f"{section} must be a list"}
-        if section == "experience":
-            entries = []
-            for index, item in enumerate(value):
-                if isinstance(item, str):
-                    entries.append({"title": item.strip(), "employer": "", "dates": "",
-                                    "details": []})
-                    continue
-                if not isinstance(item, dict):
-                    return {"ok": False,
-                            "error": f"experience[{index}] must be an object or string"}
-                unknown_entry = sorted(set(item) - {"title", "employer", "dates", "details"})
-                if unknown_entry:
-                    return {"ok": False, "error": "unexpected experience fields: " +
-                                                  ", ".join(unknown_entry)}
-                details = item.get("details") or []
-                if isinstance(details, str):
-                    details = [line.strip() for line in details.splitlines() if line.strip()]
-                if not isinstance(details, list) or any(
-                        not isinstance(line, str) for line in details):
-                    return {"ok": False,
-                            "error": f"experience[{index}].details must be a list"}
-                entries.append({
-                    "title": str(item.get("title") or "").strip(),
-                    "employer": str(item.get("employer") or "").strip(),
-                    "dates": str(item.get("dates") or "").strip(),
-                    "details": [line.strip() for line in details if line.strip()],
-                })
-            cleaned[section] = entries
-        else:
-            if any(not isinstance(item, str) for item in value):
-                return {"ok": False, "error": f"{section} entries must be strings"}
-            cleaned[section] = [item.strip() for item in value if item.strip()]
+        if any(not isinstance(item, str) for item in value):
+            return {"ok": False, "error": f"{section} entries must be strings"}
+        cleaned[section] = [item.strip() for item in value if item.strip()]
+    # Derived review arrays are always recomputed from authoritative structured experience.
+    cleaned.update(experience_model.derive_experience_arrays(cleaned["experience"]))
+    for key in ("review_flags", "unassigned_experience"):
+        if key in extracted:
+            value = extracted.get(key)
+            if value is None:
+                value = []
+            if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+                return {"ok": False, "error": f"{key} must be a list of strings"}
+            cleaned[key] = [item.strip() for item in value if item.strip()]
+        elif isinstance(artifact.get("extracted", {}).get(key), list):
+            cleaned[key] = list(artifact["extracted"][key])
     if "missing_sections" in extracted:
         missing = extracted["missing_sections"]
         if not isinstance(missing, list) or any(not isinstance(item, str) for item in missing):

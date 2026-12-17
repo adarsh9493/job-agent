@@ -9,7 +9,7 @@ if str(_RUNTIME) not in sys.path:
     sys.path.insert(0, str(_RUNTIME))
 
 import profile_paths  # noqa: E402
-from . import privacy, storage  # noqa: E402
+from . import experience_model, privacy, storage  # noqa: E402
 
 SCHEMA_VERSION = 1
 
@@ -173,9 +173,7 @@ def validate_profile(profile=None, root=None) -> dict:
                 if not isinstance(item, str):
                     errors.append(f"skills[{index}] must be a string")
         elif section == "experience":
-            for index, item in enumerate(value):
-                if not isinstance(item, (dict, str)):
-                    errors.append(f"experience[{index}] must be an object or string")
+            errors.extend(experience_model.validate_experience_list(value))
     if errors:
         return {"valid": False, "status": "Invalid", "errors": errors, "warnings": warnings,
                 "path": used_path}

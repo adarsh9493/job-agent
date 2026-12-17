@@ -31,6 +31,7 @@ import profile_paths  # noqa: E402
 from . import (  # noqa: E402
     answer_bank_service as banks,
     candidate_evidence_service as evidence_service,
+    experience_model,
     jd_analysis_service,
     job_normalization,
     matching_service,
@@ -1944,6 +1945,7 @@ def _tailoring_brief(entry: dict, evidence: dict) -> dict:
             "education": list(evidence.get("education", [])),
             "certifications": list(evidence.get("certifications", [])),
             "projects": list(evidence.get("projects", [])),
+            "experience": copy.deepcopy(evidence.get("experience", [])),
             "terms": list(evidence.get("terms", [])),
             "domain_terms": list(evidence.get("domain_terms", [])),
         },
@@ -2344,7 +2346,8 @@ def approve_resume(root=None, key=None, approve=False, note="") -> dict:
 
 
 _TAILORING_EDITABLE_KEYS = (
-    "summary", "skills", "project_order", "cover_paras", "cover_company", "cover_addr",
+    "summary", "skills", "project_order", "experience_project_order",
+    "cover_paras", "cover_company", "cover_addr",
 )
 _TAILORING_STRUCTURAL_KEYS = {"key", "folder"}
 
@@ -2389,7 +2392,7 @@ def _clean_tailoring_config(config) -> tuple[dict | None, str]:
             return None, f"skills[{index}] requires both a label and text"
         cleaned_skills.append([label, text])
     cleaned["skills"] = cleaned_skills
-    for key in ("project_order", "cover_paras"):
+    for key in ("project_order", "experience_project_order", "cover_paras"):
         value = config.get(key, [])
         if value is None:
             value = []
@@ -2659,6 +2662,15 @@ def tailoring_workspace(root=None, key=None, today=None) -> dict:
     project_keys = sorted(base["PROJECTS"].keys()) if (
         isinstance(base, dict) and isinstance(base.get("PROJECTS"), dict)
     ) else []
+    experience_roles = experience_model.normalize_experience_records(
+        evidence.get("experience", [])
+    )
+    experience_project_keys = []
+    for role in experience_roles:
+        for project in role.get("projects", []):
+            name = project.get("name", "")
+            if name and name not in experience_project_keys:
+                experience_project_keys.append(name)
     docs_info = generated_documents(root, key, today)
     return {
         "ok": True,
@@ -2669,6 +2681,10 @@ def tailoring_workspace(root=None, key=None, today=None) -> dict:
         "config": config,
         "config_validation": validation,
         "project_keys": project_keys,
+        "experience_project_keys": experience_project_keys,
+        "structured_experience_available": experience_model.experience_has_structured_projects(
+            evidence.get("experience", [])
+        ),
         "tailoring_base_present": isinstance(base, dict),
         "documents": docs_info.get("documents", []) if docs_info.get("ok") else [],
         "resume": docs_info.get("resume", {}) if docs_info.get("ok") else {},

@@ -80,7 +80,8 @@ def main():
                     return result.returncode
 
             result = subprocess.run(
-                [sys.executable, VERIFY, str(temp_rpdf), str(temp_cpdf)],
+                [sys.executable, VERIFY, str(temp_rpdf), str(temp_cpdf),
+                 "--job-folder", str(folder)],
                 capture_output=True,
                 text=True,
                 check=False,

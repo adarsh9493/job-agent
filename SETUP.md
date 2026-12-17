@@ -116,9 +116,11 @@ Remove the `JOB_AGENT_PROFILE_DIR` setting to return to the default repo `my_pro
    PDF, DOCX, TXT, and MD are accepted. The original is preserved as the master resume in
    `my_profile/career/resume/` (an existing master resume is never overwritten).
 2. Extraction writes `my_profile/career/resume/resume-review.json` with contact, education,
-   experience (title, employer, dates, details), employers, job titles, employment dates, skills,
-   projects, certifications, and professional experience found in the resume. Nothing is saved to
-   `profile.json` yet.
+   experience (title, employer, employment dates, role details, and optional nested projects with
+   project name/project dates/project details), employers, job titles, employment dates, skills,
+   standalone projects, certifications, and professional experience found in the resume. Project
+   timelines stay nested under their employment role and never become separate employment dates.
+   Nothing is saved to `profile.json` yet.
 3. Inspect/edit the review artifact, then confirm explicitly:
    `python scripts/runtime/onboarding.py confirm-resume --approve`.
    Work authorization, sponsorship, immigration status, salary expectations, and legal
@@ -267,7 +269,8 @@ First-time experience:
    **Create local profile & continue** (explicit, idempotent, non-overwriting initialization).
 2. **Resume upload:** upload a PDF, DOCX, TXT, or MD file (max 10 MB). The original is preserved as
    the master resume and an existing master resume is never overwritten. Data is processed locally.
-3. **Resume review:** extracted contact, education, experience/employers/titles/dates, skills,
+3. **Resume review:** extracted contact, education, experience cards (employer/role with
+   employment dates and nested projects with separate project dates/details), skills, standalone
    projects, and certifications are shown as editable fields; remove anything incorrect and
    confirm explicitly. Work authorization, sponsorship, salary, and legal eligibility are never
    inferred. Nothing is saved to the confirmed profile until confirmation.

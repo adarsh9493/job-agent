@@ -14,7 +14,7 @@ _RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
 if str(_RUNTIME) not in sys.path:
     sys.path.insert(0, str(_RUNTIME))
 
-from . import answer_bank_service, jd_analysis_service, profile_service  # noqa: E402
+from . import answer_bank_service, experience_model, jd_analysis_service, profile_service  # noqa: E402
 from .jd_analysis_service import DOMAIN_TERMS, TECH_TERMS, terms_in  # noqa: E402
 
 SCHEMA_VERSION = 1
@@ -28,29 +28,42 @@ def _string_list(value) -> list[str]:
 
 def _experience_text(profile: dict) -> str:
     pieces = []
-    for key in ("experience", "projects", "education", "certifications", "skills"):
+    flattened = experience_model.flatten_experience_text(profile.get("experience"))
+    if flattened:
+        pieces.append(flattened)
+    for key in ("projects", "education", "certifications", "skills"):
         value = profile.get(key)
         if isinstance(value, list):
             for item in value:
                 if isinstance(item, dict):
-                    pieces.extend(str(item[k]) for k in
-                                  ("title", "employer", "dates", "details", "description")
-                                  if item.get(k))
-                    for detail in item.get("details") or []:
-                        pieces.append(str(detail))
+                    for field in ("name", "title", "meta", "description", "desc"):
+                        nested = item.get(field)
+                        if isinstance(nested, str) and nested.strip():
+                            pieces.append(nested.strip())
+                    nested_details = item.get("details")
+                    if isinstance(nested_details, str) and nested_details.strip():
+                        pieces.append(nested_details.strip())
+                    elif isinstance(nested_details, list):
+                        pieces.extend(str(detail).strip() for detail in nested_details
+                                      if str(detail).strip())
                 else:
-                    pieces.append(str(item))
-    for key in ("experience", "projects", "education", "certifications", "skills"):
-        value = profile.get(key)
-        if isinstance(value, str):
-            pieces.append(value)
+                    text = str(item).strip()
+                    if text:
+                        pieces.append(text)
+        elif isinstance(value, str) and value.strip():
+            pieces.append(value.strip())
     return "\n".join(pieces)
 
 
 def _profile_is_usable(profile: dict) -> bool:
     if not isinstance(profile, dict):
         return False
-    for key in ("skills", "experience", "projects", "education", "certifications"):
+    if experience_model.normalize_experience_records(profile.get("experience")):
+        return True
+    raw_experience = profile.get("experience")
+    if isinstance(raw_experience, str) and raw_experience.strip():
+        return True
+    for key in ("skills", "projects", "education", "certifications"):
         value = profile.get(key)
         if isinstance(value, list) and any(str(item).strip() for item in value):
             return True
@@ -82,17 +95,11 @@ def build_candidate_evidence(profile: dict | None, *, resume_text: str = "",
     education = _string_list(profile.get("education"))
     projects = _string_list(profile.get("projects"))
     certifications = _string_list(profile.get("certifications"))
-    experience = profile.get("experience") if isinstance(profile.get("experience"), list) else []
-    titles = []
-    employers = []
-    for entry in experience:
-        if isinstance(entry, dict):
-            if entry.get("title"):
-                titles.append(str(entry["title"]).strip())
-            if entry.get("employer"):
-                employers.append(str(entry["employer"]).strip())
-    titles = list(dict.fromkeys(t for t in titles if t))
-    employers = list(dict.fromkeys(e for e in employers if e))
+    experience = experience_model.copy_experience_records(profile.get("experience"))
+    titles = [entry["title"] for entry in experience if entry.get("title")]
+    employers = [entry["employer"] for entry in experience if entry.get("employer")]
+    titles = list(dict.fromkeys(titles))
+    employers = list(dict.fromkeys(employers))
     found_terms = terms_in(text, TECH_TERMS)
     domain_found = terms_in(text, DOMAIN_TERMS)
     tokens = set(re.findall(r"[a-z][a-z0-9+#/.\-]{2,}", text.lower()))

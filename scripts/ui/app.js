@@ -1231,20 +1231,42 @@ function normalizeExtracted(input) {
   for (const key of ["legal_name", "email", "phone", "location", "linkedin", "portfolio"]) {
     out.identity[key] = typeof identity[key] === "string" ? identity[key] : "";
   }
-  for (const key of ["education", "skills", "projects", "certifications", "employers", "job_titles", "employment_dates", "professional_experience", "missing_sections"]) {
+  for (const key of ["education", "skills", "projects", "certifications", "employers", "job_titles", "employment_dates", "professional_experience", "missing_sections", "review_flags", "unassigned_experience"]) {
     if (Array.isArray(src[key])) out[key] = src[key].map((item) => String(item));
   }
   if (Array.isArray(src.experience)) {
     out.experience = src.experience.map((entry) => {
       if (typeof entry === "string") {
-        return { title: entry, employer: "", dates: "", details: [] };
+        return { title: entry, employer: "", dates: "", details: [], projects: [] };
       }
       const item = entry && typeof entry === "object" ? entry : {};
+      const projects = Array.isArray(item.projects)
+        ? item.projects.map((project) => {
+          if (typeof project === "string") {
+            return { name: project, dates: "", details: [] };
+          }
+          const value = project && typeof project === "object" ? project : {};
+          return {
+            ...value,
+            name: typeof value.name === "string" ? value.name : "",
+            dates: typeof value.dates === "string" ? value.dates : "",
+            details: Array.isArray(value.details) ? value.details.map(String)
+              : (typeof value.details === "string"
+                ? value.details.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+                : []),
+          };
+        })
+        : [];
       return {
+        ...item,
         title: typeof item.title === "string" ? item.title : "",
         employer: typeof item.employer === "string" ? item.employer : "",
         dates: typeof item.dates === "string" ? item.dates : "",
-        details: Array.isArray(item.details) ? item.details.map(String) : [],
+        details: Array.isArray(item.details) ? item.details.map(String)
+          : (typeof item.details === "string"
+            ? item.details.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+            : []),
+        projects,
       };
     });
   }
@@ -1315,6 +1337,21 @@ function buildReviewForm(container, artifact, extracted) {
       el("span", { class: "small muted", text: "Sections not found in the resume: " + extracted.missing_sections.join(", ") }),
     ]));
   }
+  if (Array.isArray(extracted.review_flags) && extracted.review_flags.length) {
+    const flagList = el("ul", { class: "evidence-list" }, extracted.review_flags.map((flag) => el("li", { text: String(flag) })));
+    const flagAlert = el("div", { class: "alert alert-warning", attrs: { id: "review-flags" } }, [
+      el("strong", { text: "Manual review needed. " }),
+      document.createTextNode("Some resume content could not be assigned to an employment record with confidence. Nothing was invented; review the notes below."),
+      flagList,
+    ]);
+    container.appendChild(flagAlert);
+  }
+  if (Array.isArray(extracted.unassigned_experience) && extracted.unassigned_experience.length) {
+    container.appendChild(el("div", { class: "alert alert-info", attrs: { id: "unassigned-experience" } }, [
+      el("strong", { text: "Unassigned experience content (preserved for manual review): " }),
+      document.createTextNode(extracted.unassigned_experience.join(" · ")),
+    ]));
+  }
 
   const contactSection = el("section", { class: "card card-tight" }, [el("h2", { text: "Contact information" })]);
   const grid = el("div", { class: "grid grid-2" });
@@ -1362,7 +1399,67 @@ function buildReviewForm(container, artifact, extracted) {
         markReviewDirty();
         renderExperience();
       });
-      expMount.appendChild(el("div", { class: "entry-card" }, [
+      if (!Array.isArray(entry.projects)) entry.projects = [];
+      const projectsMount = el("div", { class: "nested-projects", attrs: { "data-role-projects": String(index + 1) } });
+      projectsMount.appendChild(el("div", { class: "row-between nested-projects-head" }, [
+        el("h4", { text: "Projects under this role" }),
+        button("Add project", "button button-secondary button-small", () => {
+          if (!Array.isArray(entry.projects)) entry.projects = [];
+          entry.projects.push({ name: "", dates: "", details: [] });
+          markReviewDirty();
+          renderExperience();
+        }, { icon: "plus", iconSize: 14 }),
+      ]));
+      if (!entry.projects.length) {
+        projectsMount.appendChild(el("p", { class: "small muted", text: "No projects added for this role." }));
+      }
+      entry.projects.forEach((project, projectIndex) => {
+        if (!project || typeof project !== "object") {
+          entry.projects[projectIndex] = { name: String(project || ""), dates: "", details: [] };
+        }
+        const currentProject = entry.projects[projectIndex];
+        if (!Array.isArray(currentProject.details)) currentProject.details = [];
+        const projectName = el("input", {
+          type: "text",
+          value: currentProject.name || "",
+          attrs: { "aria-label": `Role ${index + 1} project ${projectIndex + 1} name` },
+        });
+        projectName.addEventListener("input", () => { currentProject.name = projectName.value; markReviewDirty(); });
+        const projectDates = el("input", {
+          type: "text",
+          value: currentProject.dates || "",
+          attrs: { "aria-label": `Role ${index + 1} project ${projectIndex + 1} dates` },
+        });
+        projectDates.addEventListener("input", () => { currentProject.dates = projectDates.value; markReviewDirty(); });
+        const projectDetails = el("textarea", {
+          value: (currentProject.details || []).join("\n"),
+          attrs: { "aria-label": `Role ${index + 1} project ${projectIndex + 1} details` },
+        });
+        projectDetails.addEventListener("input", () => {
+          currentProject.details = projectDetails.value.split("\n").map((line) => line.trim()).filter(Boolean);
+          markReviewDirty();
+        });
+        const removeProject = button("Remove project", "button button-danger button-small", () => {
+          entry.projects.splice(projectIndex, 1);
+          markReviewDirty();
+          renderExperience();
+        });
+        projectsMount.appendChild(el("div", { class: "entry-card nested-project-card", attrs: { "data-project-index": String(projectIndex + 1) } }, [
+          el("div", { class: "row-between" }, [
+            el("h3", { text: `Project ${projectIndex + 1}` }),
+            removeProject,
+          ]),
+          el("div", { class: "grid grid-2" }, [
+            el("div", { class: "field" }, [el("label", { text: "Project name" }), projectName]),
+            el("div", { class: "field" }, [el("label", { text: "Project dates" }), projectDates]),
+          ]),
+          el("div", { class: "field" }, [
+            el("label", { text: "Project responsibilities / achievements (one per line)" }),
+            projectDetails,
+          ]),
+        ]));
+      });
+      expMount.appendChild(el("div", { class: "entry-card role-card", attrs: { "data-role-index": String(index + 1) } }, [
         el("div", { class: "row-between" }, [el("h3", { text: `Role ${index + 1}` }), remove]),
         el("div", { class: "grid grid-2" }, [
           el("div", { class: "field" }, [el("label", { text: "Job title" }), title]),
@@ -1370,14 +1467,15 @@ function buildReviewForm(container, artifact, extracted) {
           el("div", { class: "field" }, [el("label", { text: "Employment dates" }), dates]),
         ]),
         el("div", { class: "field" }, [
-          el("label", { text: "Responsibilities / highlights (one per line)" }),
+          el("label", { text: "Role responsibilities / highlights (one per line)" }),
           details,
         ]),
+        projectsMount,
       ]));
     });
     expMount.appendChild(el("div", { class: "row" }, [
       button("Add role", "button button-secondary button-small", () => {
-        extracted.experience.push({ title: "", employer: "", dates: "", details: [] });
+        extracted.experience.push({ title: "", employer: "", dates: "", details: [], projects: [] });
         markReviewDirty();
         renderExperience();
       }),
@@ -1530,12 +1628,27 @@ async function renderProfileForm(container, options) {
   const markProfileDirty = () => {
     if (!onboarding) return;
     if (Array.isArray(experienceEntries)) {
-      draft.experience = experienceEntries.map((entry) => ({
-        title: String(entry.title || ""),
-        employer: String(entry.employer || ""),
-        dates: String(entry.dates || ""),
-        details: Array.isArray(entry.details) ? entry.details.map(String) : [],
-      }));
+      draft.experience = experienceEntries.map((entry) => {
+        const { projects, ...metadata } = entry;
+        return {
+          ...metadata,
+          title: String(entry.title || ""),
+          employer: String(entry.employer || ""),
+          dates: String(entry.dates || ""),
+          details: Array.isArray(entry.details) ? entry.details.map(String) : [],
+          projects: Array.isArray(projects)
+            ? projects.map((project) => {
+              const { ...projectMeta } = project;
+              return {
+                ...projectMeta,
+                name: String(project.name || ""),
+                dates: String(project.dates || ""),
+                details: Array.isArray(project.details) ? project.details.map(String) : [],
+              };
+            })
+            : [],
+        };
+      });
     }
     state.profileDraft = draft;
     state.profileDraftDirty = true;
@@ -1628,13 +1741,37 @@ async function renderProfileForm(container, options) {
     certArea,
   ]));
   const experienceEntries = (Array.isArray(draft.experience) ? draft.experience : []).map((entry) => {
-    if (typeof entry === "string") return { title: entry, employer: "", dates: "", details: [] };
+    if (typeof entry === "string") {
+      return { title: entry, employer: "", dates: "", details: [], projects: [] };
+    }
     const item = entry && typeof entry === "object" ? entry : {};
+    const projects = Array.isArray(item.projects)
+      ? item.projects.map((project) => {
+        if (typeof project === "string") {
+          return { name: project, dates: "", details: [] };
+        }
+        const value = project && typeof project === "object" ? project : {};
+        return {
+          ...value,
+          name: typeof value.name === "string" ? value.name : "",
+          dates: typeof value.dates === "string" ? value.dates : "",
+          details: Array.isArray(value.details) ? value.details.map(String)
+            : (typeof value.details === "string"
+              ? value.details.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+              : []),
+        };
+      })
+      : [];
     return {
+      ...item,
       title: typeof item.title === "string" ? item.title : "",
       employer: typeof item.employer === "string" ? item.employer : "",
       dates: typeof item.dates === "string" ? item.dates : "",
-      details: Array.isArray(item.details) ? item.details.map(String) : [],
+      details: Array.isArray(item.details) ? item.details.map(String)
+        : (typeof item.details === "string"
+          ? item.details.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+          : []),
+      projects,
     };
   });
   const experienceMount = el("div");
@@ -1660,7 +1797,67 @@ async function renderProfileForm(container, options) {
         markProfileDirty();
         renderExperienceEditor();
       });
-      experienceMount.appendChild(el("div", { class: "entry-card" }, [
+      if (!Array.isArray(entry.projects)) entry.projects = [];
+      const projectsMount = el("div", { class: "nested-projects", attrs: { "data-role-projects": String(index + 1) } });
+      projectsMount.appendChild(el("div", { class: "row-between nested-projects-head" }, [
+        el("h4", { text: "Projects under this role" }),
+        button("Add project", "button button-secondary button-small", () => {
+          if (!Array.isArray(entry.projects)) entry.projects = [];
+          entry.projects.push({ name: "", dates: "", details: [] });
+          markProfileDirty();
+          renderExperienceEditor();
+        }, { icon: "plus", iconSize: 14 }),
+      ]));
+      if (!entry.projects.length) {
+        projectsMount.appendChild(el("p", { class: "small muted", text: "No projects added for this role." }));
+      }
+      entry.projects.forEach((project, projectIndex) => {
+        if (!project || typeof project !== "object") {
+          entry.projects[projectIndex] = { name: String(project || ""), dates: "", details: [] };
+        }
+        const currentProject = entry.projects[projectIndex];
+        if (!Array.isArray(currentProject.details)) currentProject.details = [];
+        const projectName = el("input", {
+          type: "text",
+          value: currentProject.name || "",
+          attrs: { "aria-label": `Role ${index + 1} project ${projectIndex + 1} name` },
+        });
+        projectName.addEventListener("input", () => { currentProject.name = projectName.value; markProfileDirty(); });
+        const projectDates = el("input", {
+          type: "text",
+          value: currentProject.dates || "",
+          attrs: { "aria-label": `Role ${index + 1} project ${projectIndex + 1} dates` },
+        });
+        projectDates.addEventListener("input", () => { currentProject.dates = projectDates.value; markProfileDirty(); });
+        const projectDetails = el("textarea", {
+          value: (currentProject.details || []).join("\n"),
+          attrs: { "aria-label": `Role ${index + 1} project ${projectIndex + 1} details` },
+        });
+        projectDetails.addEventListener("input", () => {
+          currentProject.details = projectDetails.value.split("\n").map((line) => line.trim()).filter(Boolean);
+          markProfileDirty();
+        });
+        const removeProject = button("Remove project", "button button-danger button-small", () => {
+          entry.projects.splice(projectIndex, 1);
+          markProfileDirty();
+          renderExperienceEditor();
+        });
+        projectsMount.appendChild(el("div", { class: "entry-card nested-project-card", attrs: { "data-project-index": String(projectIndex + 1) } }, [
+          el("div", { class: "row-between" }, [
+            el("h3", { text: `Project ${projectIndex + 1}` }),
+            removeProject,
+          ]),
+          el("div", { class: "grid grid-2" }, [
+            el("div", { class: "field" }, [el("label", { text: "Project name" }), projectName]),
+            el("div", { class: "field" }, [el("label", { text: "Project dates" }), projectDates]),
+          ]),
+          el("div", { class: "field" }, [
+            el("label", { text: "Project responsibilities (one per line)" }),
+            projectDetails,
+          ]),
+        ]));
+      });
+      experienceMount.appendChild(el("div", { class: "entry-card role-card", attrs: { "data-role-index": String(index + 1) } }, [
         el("div", { class: "row-between" }, [el("h3", { text: `Role ${index + 1}` }), remove]),
         el("div", { class: "grid grid-2" }, [
           el("div", { class: "field" }, [el("label", { text: "Job title" }), titleInput]),
@@ -1668,14 +1865,15 @@ async function renderProfileForm(container, options) {
           el("div", { class: "field" }, [el("label", { text: "Dates" }), datesInput]),
         ]),
         el("div", { class: "field" }, [
-          el("label", { text: "Responsibilities / highlights (one per line)" }),
+          el("label", { text: "Role responsibilities / highlights (one per line)" }),
           detailsInput,
         ]),
+        projectsMount,
       ]));
     });
     experienceMount.appendChild(el("div", { class: "row" }, [
       button("Add role", "button button-secondary button-small", () => {
-        experienceEntries.push({ title: "", employer: "", dates: "", details: [] });
+        experienceEntries.push({ title: "", employer: "", dates: "", details: [], projects: [] });
         markProfileDirty();
         renderExperienceEditor();
       }, { icon: "plus", iconSize: 14 }),
@@ -1684,7 +1882,7 @@ async function renderProfileForm(container, options) {
   renderExperienceEditor();
   formCard.appendChild(el("div", { class: "field" }, [
     el("span", { class: "field-label", text: "Experience entries (optional)" }),
-    el("span", { class: "hint", text: "Each entry supports title, employer, dates, and responsibilities. Edit from your confirmed profile only." }),
+    el("span", { class: "hint", text: "Each role supports title, employer, employment dates, role responsibilities, and nested projects with their own dates." }),
     experienceMount,
   ]));
 
@@ -1697,12 +1895,27 @@ async function renderProfileForm(container, options) {
     payload.education = educationArea.value.split("\n").map((line) => line.trim()).filter(Boolean);
     payload.projects = projectsArea.value.split("\n").map((line) => line.trim()).filter(Boolean);
     payload.certifications = certArea.value.split("\n").map((line) => line.trim()).filter(Boolean);
-    payload.experience = experienceEntries.map((entry) => ({
-      title: entry.title.trim(),
-      employer: entry.employer.trim(),
-      dates: entry.dates.trim(),
-      details: entry.details.map((line) => String(line).trim()).filter(Boolean),
-    })).filter((entry) => entry.title || entry.employer || entry.dates || entry.details.length);
+    payload.experience = experienceEntries.map((entry) => {
+      const { projects, ...metadata } = entry;
+      return {
+        ...metadata,
+        title: entry.title.trim(),
+        employer: entry.employer.trim(),
+        dates: entry.dates.trim(),
+        details: entry.details.map((line) => String(line).trim()).filter(Boolean),
+        projects: (Array.isArray(projects) ? projects : []).map((project) => {
+          const { ...projectMeta } = project;
+          return {
+            ...projectMeta,
+            name: String(project.name || "").trim(),
+            dates: String(project.dates || "").trim(),
+            details: (Array.isArray(project.details) ? project.details : [])
+              .map((line) => String(line).trim()).filter(Boolean),
+          };
+        }),
+      };
+    }).filter((entry) => entry.title || entry.employer || entry.dates || entry.details.length
+      || entry.projects.length);
     saveButton.disabled = true;
     saveButton.textContent = "Saving…";
     try {
@@ -3956,9 +4169,12 @@ function buildTailoringSection(detail, base, reload) {
     el("div", { class: "evidence-block" }, [el("h4", { text: "Transferable (label clearly)" }), listBlock((recommendations.transferable || []).map((item) => `${item.item} — ${item.basis}`), "No transferable evidence identified.")]),
     el("div", { class: "evidence-block" }, [el("h4", { text: "Do not add (no verified evidence)" }), listBlock((recommendations.do_not_add || []).map((item) => item.item), "No unsupported gaps identified.")]),
   ]));
+  const evidenceRoles = Array.isArray(evidence.experience) ? evidence.experience : [];
+  const nestedProjectCount = evidenceRoles.reduce(
+    (total, role) => total + (Array.isArray(role.projects) ? role.projects.length : 0), 0);
   briefDetails.appendChild(el("p", {
     class: "small muted",
-    text: `Verified evidence: ${(evidence.skills || []).length} skill(s), ${(evidence.titles || []).length} title(s), ${(evidence.employers || []).length} employer(s), ${(evidence.education || []).length} education item(s), ${(evidence.certifications || []).length} certification(s), ${(evidence.projects || []).length} project(s).`,
+    text: `Verified evidence: ${(evidence.skills || []).length} skill(s), ${(evidence.titles || []).length} title(s), ${(evidence.employers || []).length} employer(s), ${evidenceRoles.length} experience role(s), ${nestedProjectCount} role project(s), ${(evidence.education || []).length} education item(s), ${(evidence.certifications || []).length} certification(s), ${(evidence.projects || []).length} standalone project(s).`,
   }));
   if (Array.isArray(evidence.skills) && evidence.skills.length) {
     briefDetails.appendChild(el("p", { class: "small", text: `Verified skills: ${evidence.skills.join(", ")}` }));
@@ -3975,7 +4191,7 @@ function buildTailoringSection(detail, base, reload) {
   formCard.appendChild(el("h3", { text: "Tailoring configuration" }));
   formCard.appendChild(el("p", { class: "small muted", text: "Edit these fields instead of JSON. Saving validates every technical term against verified evidence; unsupported terms are rejected." }));
   const working = JSON.parse(JSON.stringify(config && typeof config === "object" ? config : {
-    summary: "", skills: [], project_order: [], cover_paras: [],
+    summary: "", skills: [], project_order: [], experience_project_order: [], cover_paras: [],
     cover_company: (detail.job && detail.job.company) || "",
     cover_addr: (detail.job && detail.job.location) || "",
   }));
@@ -3999,6 +4215,8 @@ function buildTailoringSection(detail, base, reload) {
   renderSkillRows();
   const projectKeys = Array.isArray(tailoring.project_keys) ? tailoring.project_keys : [];
   const projectInput = el("input", { type: "text", value: Array.isArray(working.project_order) ? working.project_order.join(", ") : "", attrs: { placeholder: projectKeys.length ? projectKeys.join(", ") : "Comma-separated project keys (optional)", "aria-label": "Project order" } });
+  const experienceProjectKeys = Array.isArray(tailoring.experience_project_keys) ? tailoring.experience_project_keys : [];
+  const experienceProjectInput = el("input", { type: "text", value: Array.isArray(working.experience_project_order) ? working.experience_project_order.join(", ") : "", attrs: { placeholder: experienceProjectKeys.length ? experienceProjectKeys.join(", ") : "Comma-separated nested project names (optional)", "aria-label": "Experience project order" } });
   const coverParas = el("textarea", { value: Array.isArray(working.cover_paras) ? working.cover_paras.join("\n") : "", attrs: { placeholder: "One cover letter paragraph per line, using only verified experience", "aria-label": "Cover letter paragraphs" } });
   const coverCompany = el("input", { type: "text", value: working.cover_company || "", attrs: { placeholder: "Cover letter company", "aria-label": "Cover letter company" } });
   const coverAddr = el("input", { type: "text", value: working.cover_addr || "", attrs: { placeholder: "Cover letter address or location", "aria-label": "Cover letter address" } });
@@ -4007,6 +4225,10 @@ function buildTailoringSection(detail, base, reload) {
   formCard.appendChild(el("div", { class: "field" }, [
     el("label", { text: "Project order (optional)" }), projectInput,
     el("span", { class: "hint", text: projectKeys.length ? `Available project keys: ${projectKeys.join(", ")}` : "No project keys were found in tailoring-base.json." }),
+  ]));
+  formCard.appendChild(el("div", { class: "field" }, [
+    el("label", { text: "Experience project order (optional)" }), experienceProjectInput,
+    el("span", { class: "hint", text: experienceProjectKeys.length ? `Available verified role projects: ${experienceProjectKeys.join(", ")}. Listing projects selects and orders them under their employment role; omitting uses JD-relevance ordering.` : "No nested role projects were found in the confirmed profile; legacy tailoring-base experience HTML is used when present." }),
   ]));
   formCard.appendChild(el("div", { class: "field" }, [el("label", { text: "Cover letter paragraphs" }), coverParas]));
   formCard.appendChild(el("div", { class: "grid grid-2" }, [
@@ -4018,6 +4240,7 @@ function buildTailoringSection(detail, base, reload) {
       summary: summaryInput.value.trim(),
       skills: skillRows.map((pair) => [String(pair[0]).trim(), String(pair[1]).trim()]).filter((pair) => pair[0] || pair[1]),
       project_order: projectInput.value.split(",").map((item) => item.trim()).filter(Boolean),
+      experience_project_order: experienceProjectInput.value.split(",").map((item) => item.trim()).filter(Boolean),
       cover_paras: coverParas.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
       cover_company: coverCompany.value.trim(),
       cover_addr: coverAddr.value.trim(),

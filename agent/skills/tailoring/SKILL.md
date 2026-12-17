@@ -19,6 +19,10 @@ description: Use when preparing application documents for a specific job. Create
   own
   `<job folder>/tailoring.json`; render with `python scripts/tailoring/gen.py <job folder>` or
   `build_all.py`. A fresh setup may not have these files — that never blocks the manual workflow.
+  Confirmed structured profile projects are authoritative for Professional Experience
+  (legacy `EXPERIENCE` HTML is ignored then); use `experience_project_order` to
+  select/reorder them. Legacy `PROJECTS`/`project_order`/`EDUCATION`
+  configs still work without structured profile projects.
 
 ## Steps
 

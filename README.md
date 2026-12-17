@@ -200,9 +200,10 @@ services and human approval gates as the terminal workflow.
   initialization → resume upload (PDF, DOCX, TXT, MD; validated type/size; local-only; an
   unconfirmed pending resume may be replaced safely with rollback, while a confirmed master
   resume is preserved and never overwritten) →
-  editable extraction review (contact, education, employers/titles/dates, experience, skills,
-  projects, certifications; unconfirmed until explicit confirm; no invented or inferred legal/
-  salary fields) → Answer Bank manager (add/edit/delete/approve/revoke; new answers start
+  editable extraction review (contact, education, employment cards with nested projects and
+  separate employment/project dates, skills, standalone projects, certifications; unconfirmed
+  until explicit confirm; no invented or inferred legal/salary fields) → Answer Bank manager
+  (add/edit/delete/approve/revoke; new answers start
   `needs_review`; restricted legal questions require per-use confirmation and cannot be approved
   for automatic reuse) → optional job preferences (target titles, locations, work modes,
   employment types, relocation, salary floor, exclusions, notice period, start date, cover letter
@@ -235,12 +236,17 @@ services and human approval gates as the terminal workflow.
   historical job/JD/match snapshot or tuned documents (service mutations return HTTP 409
   `submission_locked`, the workspace hides mutation controls, and only follow-up notes/tracker sync
   remain allowed), and any changed JD is recorded separately as a post-submission review flag.
-- **Resume tailoring:** generate a tailoring brief from verified profile evidence, review
-  recommended emphasis and "do not add" unsupported gaps, edit the reviewable tailoring
-  configuration form (summary, skill groups, project order, cover-letter paragraphs/company/
+- **Resume tailoring:** generate a tailoring brief from verified profile evidence (including
+  structured employment roles and their nested projects), review recommended emphasis and "do not
+  add" unsupported gaps, edit the reviewable tailoring configuration form (summary, skill groups,
+  legacy project order, verified role-project selection/order, cover-letter paragraphs/company/
   address), validate terms against evidence, generate PDFs via the existing builder, preview or
-  download them, and explicitly approve or reject the generated version. Master resume bytes are
-  never changed; generated files live in the existing profile job/generated folders. Before
+  download them, and explicitly approve or reject the generated version. When confirmed profile
+  experience has nested projects, it is authoritative for the generated Professional Experience
+  section (one employer/role with projects underneath); legacy `tailoring-base.json` `EXPERIENCE`
+  HTML remains the fallback for legacy/flat configurations and is not combined with structured
+  experience. Master resume bytes are never changed; generated files live in the existing profile
+  job/generated folders. Before
   regeneration every distinct existing PDF copy is archived under the job folder's `versions/`
   folder with collision-safe names; if generation fails, all overwritten copies are restored
   byte-for-byte, newly created stray PDFs are removed, and the master resume is never touched.
@@ -276,12 +282,58 @@ services and human approval gates as the terminal workflow.
   approved profile directories after an allowlist check, never exposes vault/credentials, and
   preserves the Git-ignored profile root and `JOB_AGENT_PROFILE_DIR` isolation. Profile/resume
   content stays local except for discovery requests to company career boards. Every reachable runtime/tailoring/maintenance CLI entry point uses the shared CLI privacy boundary for stdout, stderr, argparse errors, exceptions, and tracebacks; direct service diagnostic/error strings are root-aware redacted while internal operational paths remain functional.
+
+### Structured experience model and tailoring compatibility
+
+Confirmed `profile.json` schema version 1 keeps legacy experience entries valid and extends an
+employment record with an optional nested `projects` list:
+
+```json
+{
+  "title": "Lead Software Validation Engineer",
+  "employer": "Ford Motor Company (Contractor)",
+  "dates": "February 2021 - Present",
+  "details": ["Verified role-level responsibility"],
+  "projects": [
+    {"name": "FNV3 / FNV3.X", "dates": "January 2023 - Present",
+     "details": ["Verified project-specific responsibility"]}
+  ]
+}
+```
+
+- **Resume review/profile editors** show one employment card per employer/role with employment
+  dates at the role level and nested project cards underneath (project name, project dates, and
+  project details). Projects can be added, edited, and removed independently; legacy string/flat
+  records remain editable; unknown optional metadata on existing records is preserved.
+- **Evidence/matching** flatten role-level and project-level details once each into verified
+  evidence and preserve the structured relationship in `evidence.experience`. Project dates are
+  never treated as employment dates and do not produce inferred years of experience.
+- **Job-specific project selection:** `tailoring.json` accepts optional
+  `experience_project_order` (comma-separated project names in the UI) to select and order
+  verified projects under their employment role. Omitting it renders verified projects in JD
+  relevance order. Legacy `project_order` continues to select/reorder legacy `tailoring-base.json`
+  `PROJECTS` entries.
+- **Generator precedence:** when confirmed profile experience contains nested projects, the
+  structured confirmed profile experience is authoritative for Professional Experience; the
+  legacy `tailoring-base.json` `EXPERIENCE` HTML string is ignored for that resume (preventing
+  duplicate employment history). Legacy `PROJECTS`/`project_order`, `EDUCATION` when present, and
+  existing legacy configurations keep working. When no structured profile projects exist, legacy
+  `tailoring-base.json` `EXPERIENCE` HTML remains the source when present; otherwise flat confirmed
+  experience is rendered from the profile.
+- **PDF verification** checks document length/name/template tokens plus, when structured projects
+  are present, one expected employment entry, employment dates, selected project names/dates and
+  detail association, and duplicate/misassociation failures.
+- **Testing:** run `python -m unittest -v tests.test_experience_architecture` for the focused
+  end-to-end experience pipeline, then the full suite, `tests.test_ui_browser`, and
+  `scripts/maintenance/validate_all.py` using temporary profiles only.
+
 - **Limitations:** discovery requires network access to approved company boards; requests use
   bounded retries and failures are isolated per company, and companies without a scanner adapter
   are reported as unsearched. The existing workflow has no automatic JD fetcher, so JDs are
   attached/pasted (or retried through the manual attach/replace form) by the user for evaluated
-  roles. PDF generation uses the existing `build_all.py` pipeline (Playwright +
-  `tailoring-base.json`) and surfaces failures honestly. The local server binds loopback only, has
+  roles. PDF generation uses the existing `build_all.py` pipeline (Playwright + structured
+  confirmed profile experience, or legacy `tailoring-base.json` HTML for legacy configurations)
+  and surfaces failures honestly. The local server binds loopback only, has
   no authentication layer, and is intended for one user on one computer. Terminal workflow commands
   remain available.
 
@@ -335,8 +387,11 @@ python scripts/runtime/workflow.py follow-up <key> --note "Recruiter screen book
   explanation; B/C/incomplete are never hidden by default; filters/omitted are explicit. `inspect`
   shows the full analysis.
 - **Resume tailoring:** `prepare-resume` writes a tailoring brief containing only verified evidence
-  and gaps, rejects `tailoring.json` terms absent from verified evidence, keeps the master resume
-  unchanged, and delegates generation to existing `build_all.py` (writing job-folder and generated
+  (including structured experience roles/nested projects) and gaps, rejects `tailoring.json` terms
+  absent from verified evidence, keeps the master resume unchanged, and delegates generation to
+  existing `build_all.py` (writing job-folder and generated copies). `experience_project_order`
+  selects/reorders verified role projects for a job; legacy `PROJECTS`/`EXPERIENCE`/`EDUCATION`/
+  `project_order` configurations remain supported.
   resume/cover-letter locations). `review-resume --approve` records explicit user review; the match
   score cannot be inflated by inserting unsupported keywords.
 - **Application questions:** `review-question` searches for similar questions, proposes only

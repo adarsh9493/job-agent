@@ -7,6 +7,7 @@ No module here reads legacy ``data/`` or writes real profile data on import.
 from . import (  # noqa: F401
     answer_bank_service,
     candidate_evidence_service,
+    experience_model,
     jd_analysis_service,
     job_normalization,
     matching_service,
@@ -25,6 +26,7 @@ from . import (  # noqa: F401
 __all__ = [
     "answer_bank_service",
     "candidate_evidence_service",
+    "experience_model",
     "jd_analysis_service",
     "job_normalization",
     "matching_service",
