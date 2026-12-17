@@ -5,6 +5,31 @@ maintenance brief; every phase records its test state here.
 
 ## [Unreleased] - architecture overhaul (branch `development/job-agent-overhaul`)
 
+### Phase 9.7 - comprehensive privacy remediation and output-boundary hardening
+
+- Redesigned the shared privacy boundary in `scripts/services/privacy.py`: root-aware path recognition;
+  structural scanning that no longer truncates dotted components (`Dr. Smith`, `v1.2`) or special
+  characters (`&`, `=`, `#`, `?`) inside legitimate path components; POSIX paths (including case
+  variants, application/profile paths, and non-fixed roots), Windows drive and root-relative paths,
+  UNC paths (backslash and forward-slash, spaced server/share names, and share roots), extended
+  Windows paths (`\\?\` and `\\?\UNC\...`), and local/remote `file://` URL variants.
+- Preserved ordinary HTTPS URL path components while redacting local filesystem paths embedded in
+  query parameters/fragments. Redacted local filesystem paths in non-HTTP URI schemes (`vscode://`,
+  `s3://`, `ftp://`). Avoided false-positive redaction of clearly prose directory references such as
+  `/data directory` while keeping genuine path protection.
+- Added a shared CLI output/exception boundary (`scripts/runtime/cli_privacy.py`) covering normal JSON
+  and text output, argparse errors, startup/shutdown errors, unhandled exceptions, and redacted
+  tracebacks for `workflow.py`, `match_job.py`, `onboarding.py`, and `ui_server.py`. All CLI emitters,
+  API `_sanitize`/dispatch, and server JSON serialization pass the actual profile root into redaction.
+- Sanitized legacy `tracker_error` values when loading/saving workflow state and before returning
+  already-recorded submission data or API/HTTP/CLI outputs. Migrated old path-derived workflow keys to
+  safe deterministic keys without changing legitimate existing keys; removed path/user fragments from
+  generated keys and folder names and added collision-resistant deterministic suffixes when different
+  sanitized titles collide.
+- Updated readiness reports to sanitize fields with the resolved profile root and added independent
+  synthetic Phase 9.7 tests covering F1-F14 across scanner, services, persistence, API, server, CLI,
+  integration, idempotency, and identifier collision handling.
+
 ### Phase 9.6 - privacy output-boundary remediation
 
 - Replaced English diagnostic-word path endings with structural scanning. A path span ends at a

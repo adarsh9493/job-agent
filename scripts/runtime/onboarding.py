@@ -36,15 +36,18 @@ from services import (  # noqa: E402
     resume_service,
     tracker_service,
 )
+import cli_privacy  # noqa: E402
+
+_ACTIVE_ROOT = None
 
 
 def _emit(payload) -> None:
-    print(json.dumps(privacy.redact_sensitive(payload), ensure_ascii=False,
+    print(json.dumps(privacy.redact_sensitive(payload, root=_ACTIVE_ROOT), ensure_ascii=False,
                      separators=(",", ":")))
 
 
 def _emit_text(text) -> None:
-    print(privacy.redact_text(text))
+    print(privacy.redact_text(text, root=_ACTIVE_ROOT))
 
 
 def _parse_value(text: str):
@@ -55,7 +58,9 @@ def _parse_value(text: str):
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    global _ACTIVE_ROOT
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
+    _ACTIVE_ROOT = cli_privacy.redaction_root(None)
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("init", help="initialize the profile tree, blank profile.json, and empty bank")
@@ -102,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "status":
         report = readiness.build_readiness_report()
         if args.text:
-            _emit_text(readiness.render_report_text(report))
+            _emit_text(readiness.render_report_text(report, root=_ACTIVE_ROOT))
         else:
             _emit(report)
         return 0
@@ -161,4 +166,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

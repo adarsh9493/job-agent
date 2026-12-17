@@ -32,17 +32,19 @@ from services import (  # noqa: E402
     privacy,
     profile_service,
 )
+import cli_privacy  # noqa: E402
 
 TIERS = {"A", "B", "C"}
+_ACTIVE_ROOT = None
 
 
 def _emit(payload) -> None:
-    print(json.dumps(privacy.redact_sensitive(payload), ensure_ascii=False,
+    print(json.dumps(privacy.redact_sensitive(payload, root=_ACTIVE_ROOT), ensure_ascii=False,
                      separators=(",", ":")))
 
 
 def _emit_text(text) -> None:
-    print(privacy.redact_text(text))
+    print(privacy.redact_text(text, root=_ACTIVE_ROOT))
 
 
 def _read_text(path: str | None) -> str:
@@ -102,7 +104,8 @@ def _load_jobs_json(path: str) -> list[dict]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    global _ACTIVE_ROOT
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", default=None,
                         help="explicit profile root (default: JOB_AGENT_PROFILE_DIR/my_profile)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -139,6 +142,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     root = Path(args.root) if args.root else None
+    _ACTIVE_ROOT = cli_privacy.redaction_root(root)
 
     if args.command == "analyze":
         job = _job_from_args(args)
@@ -186,4 +190,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

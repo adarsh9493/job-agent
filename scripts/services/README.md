@@ -125,19 +125,20 @@ Delegates workbook creation/schema to the existing `scripts/runtime/tracker.py` 
 - `find_forbidden_keys(payload)` — forbidden SSN/ID/bank/card key paths (paths only, never values).
 - `redact_secrets(payload)` — recursive redaction of secret-looking keys/strings for safe logging
   (preserves the non-secret domain key `work_authorization`).
-- `redact_text(value, root=None)` — scans and redacts profile/POSIX/Windows absolute paths by
-  component (including lowercase/mixed-case directories with spaces or repeated spaces, trailing
-  separators, UNC shares, multiple paths per line with intervening diagnostics preserved when
-  structurally delimited, paths immediately followed by query parameters or punctuation, and
-  local/remote `file://` paths while leaving remote HTTPS URL paths intact), embedded URL
-  credentials, bearer/non-Bearer authorization
-  tokens and multi-parameter authorization headers (Digest/custom parameters), quoted/escaped/
-  unterminated credential values, plain secret assignments, and sensitive query parameters while
-  preserving unrelated trailing query parameters, sentence punctuation, and actionable diagnostic
-  text. No language-based word list is used to infer path endings. Unquoted paths containing spaces
-  are inherently ambiguous: scanning continues through the candidate until a structural delimiter,
-  line break, or another recognized absolute path. This can consume adjacent prose; quote paths or
-  separate them with reliable punctuation when preserving the suffix matters.
+- `redact_text(value, root=None)` ? the single string-output boundary (also used by CLI adapters,
+  the API/server, and persisted diagnostic fields). Recognizes the supplied profile root, then
+  redacts POSIX paths (case variants, spaced/dotted components, special characters, application/
+  profile roots), Windows drive/root-relative/extended (`\\?\`) paths, UNC paths (backslash and
+  forward-slash, spaced server/share names, share roots), local/remote `file://` authorities and
+  paths, and local filesystem paths embedded in non-HTTP URI schemes or HTTP(S) query/fragment
+  values. Ordinary remote HTTPS URL path components and unrelated query parameters are preserved.
+  Also redacts embedded URL credentials, bearer/non-Bearer authorization tokens and multi-parameter
+  authorization headers (Digest/custom parameters), quoted/escaped/unterminated credential values,
+  plain secret assignments, and sensitive query parameters while preserving sentence punctuation
+  and actionable diagnostic text. Unquoted paths containing spaces are inherently ambiguous:
+  scanning continues through the candidate until a structural delimiter, line break, or another
+  recognized absolute path, which can consume adjacent prose; quote paths or separate them with
+  reliable punctuation when preserving the suffix matters.
 - `redact_sensitive(payload, root=None)` — recursive redaction for diagnostic payloads/responses
   and terminal adapter JSON output (paths, credentials, and secret keys); `redact_secrets` shares
   the quote-aware credential assignment and sensitive-query handling.

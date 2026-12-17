@@ -28,6 +28,7 @@ for _entry in (str(_RUNTIME_DIR), str(_SCRIPTS_DIR)):
 
 import profile_paths  # noqa: E402
 from services import privacy, ui_api_service  # noqa: E402
+import cli_privacy  # noqa: E402
 
 UI_DIR = _SCRIPTS_DIR / "ui"
 STATIC_FILES = {
@@ -61,7 +62,8 @@ class UIHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", CSP)
 
     def _send_json(self, status: int, payload: dict) -> None:
-        body = json.dumps(privacy.redact_sensitive(payload), ensure_ascii=False,
+        root = getattr(self.server, "profile_root", None)
+        body = json.dumps(privacy.redact_sensitive(payload, root=root), ensure_ascii=False,
                           separators=(",", ":")).encode("utf-8")
         try:
             self.send_response(status)
@@ -269,7 +271,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         server = create_server(root=args.profile_dir, host=args.host, port=args.port)
     except (OSError, ValueError) as error:
-        print(f"Could not start Job Agent UI: {error}", file=sys.stderr)
+        safe_error = privacy.redact_text(
+            str(error), root=cli_privacy.redaction_root(args.profile_dir)
+        )
+        print(f"Could not start Job Agent UI: {safe_error}", file=sys.stderr)
         return 1
     host, port = server.server_address[:2]
     url = f"http://{host}:{port}"
@@ -294,4 +299,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

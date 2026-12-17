@@ -529,6 +529,104 @@ def _preserve_corrupt_workflow(path: Path) -> str:
         return ""
 
 
+def _legacy_opportunity_key(job: dict) -> str:
+    company = job_normalization.clean_text(job.get("company")).lower()
+    title = job_normalization.clean_text(job.get("title")).lower()
+    location = job_normalization.clean_text(job.get("location")).lower()
+    raw_id = job_normalization.clean_text(job.get("job_id"))
+    job_id = re.sub(r"[^a-z0-9]", "", raw_id.lower())
+    url = job_normalization.canonical_url(job.get("url"))
+    seed = "|".join((company, title, location, job_id, url))
+    digest = hashlib.sha1(seed.encode("utf-8", "replace")).hexdigest()[:8]
+    slug = _key_part(f"{company} {title}")
+    return f"{slug or 'job'}-{digest}"
+
+
+def _migrate_legacy_keys(state: dict, root=None) -> dict:
+    """Migrate old path-derived keys to safe deterministic keys without touching normal keys."""
+    opportunities = state.get("opportunities")
+    if not isinstance(opportunities, dict):
+        return state
+    taken = set(opportunities)
+    mapping = {}
+    for old_key, entry in list(opportunities.items()):
+        if not isinstance(entry, dict):
+            continue
+        job = entry.get("job") if isinstance(entry.get("job"), dict) else {}
+        if _legacy_opportunity_key(job) != old_key:
+            continue
+        job_without_key = {key: value for key, value in job.items() if key != "key"}
+        new_key = opportunity_key(job_without_key, root=root)
+        if new_key == old_key:
+            continue
+        if new_key in taken and new_key != old_key:
+            suffix = hashlib.sha1(old_key.encode("utf-8", "replace")).hexdigest()[:4]
+            new_key = f"{new_key}-{suffix}"
+        mapping[old_key] = new_key
+        taken.add(new_key)
+    if not mapping:
+        return state
+    migrated = {}
+    for old_key, entry in opportunities.items():
+        new_key = mapping.get(old_key, old_key)
+        if new_key != old_key and isinstance(entry, dict):
+            entry["key"] = new_key
+            if isinstance(entry.get("job"), dict):
+                entry["job"]["key"] = new_key
+            if isinstance(entry.get("match"), dict) and "workflow_key" in entry["match"]:
+                entry["match"]["workflow_key"] = new_key
+        migrated[new_key] = entry
+    state["opportunities"] = migrated
+    if isinstance(state.get("order"), list):
+        state["order"] = [mapping.get(key, key) for key in state["order"]]
+    if state.get("active_job") in mapping:
+        state["active_job"] = mapping[state["active_job"]]
+    return state
+
+
+def _sanitize_workflow_diagnostics(state: dict, root=None) -> dict:
+    """Sanitize persisted diagnostic/error fields in place; preserve normal workflow data."""
+    redaction_root = profile_paths.profile_root(root)
+    _migrate_legacy_keys(state, root=redaction_root)
+    opportunities = state.get("opportunities")
+    if not isinstance(opportunities, dict):
+        return state
+    for entry in opportunities.values():
+        if not isinstance(entry, dict):
+            continue
+        resume = entry.get("resume")
+        if isinstance(resume, dict):
+            for field in ("last_error", "invalidated_reason"):
+                if isinstance(resume.get(field), str) and resume[field]:
+                    resume[field] = privacy.redact_text(resume[field], root=redaction_root)
+        submission = entry.get("submission")
+        if isinstance(submission, dict):
+            for field in ("tracker_error", "confirmation_file", "approval_note"):
+                if isinstance(submission.get(field), str) and submission[field]:
+                    submission[field] = privacy.redact_text(
+                        submission[field], root=redaction_root
+                    )
+        questions = entry.get("questions")
+        if isinstance(questions, list):
+            for record in questions:
+                if not isinstance(record, dict):
+                    continue
+                for field in ("reason", "invalidated_reason"):
+                    if isinstance(record.get(field), str) and record[field]:
+                        record[field] = privacy.redact_text(
+                            record[field], root=redaction_root
+                        )
+        history = entry.get("history")
+        if isinstance(history, list):
+            for event in history:
+                if isinstance(event, dict) and isinstance(event.get("note"), str) \
+                        and event["note"]:
+                    event["note"] = privacy.redact_text(
+                        event["note"], root=redaction_root
+                    )
+    return state
+
+
 def load_workflow_state(root=None) -> dict:
     path = profile_paths.workflow_path(root)
     data = storage.read_json(path, default=None)
@@ -580,12 +678,13 @@ def load_workflow_state(root=None) -> dict:
         if key not in state["order"]:
             state["order"].append(key)
         _normalize_opportunity_entry(state["opportunities"][key], key)
-    return state
+    return _sanitize_workflow_diagnostics(state, root=root)
 
 
 def save_workflow_state(state: dict, root=None) -> None:
     state["schema_version"] = SCHEMA_VERSION
     state["updated_at"] = storage.today()
+    _sanitize_workflow_diagnostics(state, root=root)
     storage.write_json(profile_paths.workflow_path(root), state)
 
 
@@ -602,34 +701,62 @@ def _key_part(value, fallback="job") -> str:
     return (text[:60] or fallback).strip("-")
 
 
-def opportunity_key(job: dict) -> str:
+def opportunity_key(job: dict, root=None) -> str:
     if job.get("key"):
-        return str(job["key"])
-    company = job_normalization.clean_text(job.get("company")).lower()
-    title = job_normalization.clean_text(job.get("title")).lower()
+        existing = str(job["key"])
+        sanitized = privacy.redact_text(existing, root=root)
+        if sanitized == existing and "/" not in existing and "\\" not in existing:
+            return existing
+        digest = hashlib.sha1(existing.encode("utf-8", "replace")).hexdigest()[:8]
+        return f"job-{digest}"
+    original_company = job_normalization.clean_text(job.get("company"))
+    original_title = job_normalization.clean_text(job.get("title"))
+    company = original_company.lower()
+    title = original_title.lower()
     location = job_normalization.clean_text(job.get("location")).lower()
     raw_id = job_normalization.clean_text(job.get("job_id"))
     job_id = re.sub(r"[^a-z0-9]", "", raw_id.lower())
     url = job_normalization.canonical_url(job.get("url"))
-    seed = "|".join((company, title, location, job_id, url))
-    digest = hashlib.sha1(seed.encode("utf-8", "replace")).hexdigest()[:8]
-    slug = _key_part(f"{company} {title}")
+    seed_parts = [company, title, location, job_id, url]
+    # Derive the human-readable slug only from redacted text so usernames/paths never enter
+    # persisted identifiers. The opaque digest still distinguishes distinct raw postings; when
+    # redaction changes text, include the original case-sensitive fields so two different
+    # sensitive titles that sanitize to the same placeholder cannot collide.
+    safe_company = privacy.redact_text(original_company, root=root)
+    safe_title = privacy.redact_text(original_title, root=root)
+    if safe_company != original_company or safe_title != original_title:
+        seed_parts.extend((original_company, original_title))
+    digest = hashlib.sha1(
+        "|".join(seed_parts).encode("utf-8", "replace")
+    ).hexdigest()[:8]
+    slug = _key_part(f"{safe_company.lower()} {safe_title.lower()}")
     return f"{slug or 'job'}-{digest}"
 
 
-def _folder_name(job: dict, today: date) -> str:
+def _folder_name(job: dict, today: date, root=None) -> str:
     def clean(value, fallback=""):
         text = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value or "").strip()).strip("_.")
         return text[:48] or fallback
 
-    company = clean(job.get("company"), "Company")
-    title = clean(job.get("title"), "Role")
+    raw_company = str(job.get("company") or "")
+    raw_title = str(job.get("title") or "")
+    safe_company = privacy.redact_text(raw_company, root=root)
+    safe_title = privacy.redact_text(raw_title, root=root)
+    company = clean(safe_company, "Company")
+    title = clean(safe_title, "Role")
     ident = clean(job.get("job_id"), "")
     date_part = job.get("posted") or today.isoformat()
     date_part = str(date_part)[:10] if isinstance(date_part, str) else today.isoformat()
     parts = [company, title]
     if ident:
         parts.append(ident)
+    if safe_company != raw_company or safe_title != raw_title:
+        # Different untrusted titles may sanitize to the same placeholder; keep a deterministic
+        # opaque suffix so folders cannot collide or leak the raw text.
+        fingerprint = hashlib.sha1(
+            f"{raw_company}|{raw_title}|{ident}".encode("utf-8", "replace")
+        ).hexdigest()[:8]
+        parts.append(fingerprint)
     parts.append(date_part)
     return "_".join(parts)
 
@@ -1078,7 +1205,7 @@ def _invalidate_after_jd_change(entry: dict, note: str) -> bool:
 
 def _upsert_entry(state: dict, job: dict, jd_text: str, match_result: dict,
                   root=None, today=None, jd_meta=None) -> dict:
-    key = opportunity_key(job)
+    key = opportunity_key(job, root=root)
     today = today or date.today()
     existing = state["opportunities"].get(key)
     if existing and is_submission_protected(existing):
@@ -1314,7 +1441,8 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
                 state, job, jd_text, {}, root=root, today=today,
                 jd_meta={"source": "scanner"} if jd_text and not reuse_existing_jd else None,
             )
-            protected_keys.add(existing_key or entry.get("key") or opportunity_key(job))
+            protected_keys.add(existing_key or entry.get("key")
+                               or opportunity_key(job, root=root))
             results.append(copy.deepcopy(entry["match"]))
             continue
         ignore_folder = ""
@@ -1746,7 +1874,7 @@ def _resolve_folder(entry: dict, root=None, today=None) -> Path:
         if path.is_absolute() or path.exists():
             return path
         return profile_paths.current_dir(root) / path
-    return profile_paths.current_dir(root) / _folder_name(job, today)
+    return profile_paths.current_dir(root) / _folder_name(job, today, root=root)
 
 
 def _write_job_artifacts(entry: dict, folder: Path, root=None) -> dict:
@@ -3094,8 +3222,11 @@ def _sync_tracker_for_submission(entry: dict, root=None, note="") -> dict:
         if existing.get("applied"):
             submission["tracker_recorded"] = True
             submission["tracker_error"] = ""
-            return {"ok": True, "status": "duplicate", "applied": True,
-                    "duplicate": True, "existing": existing}
+            return privacy.redact_sensitive(
+                {"ok": True, "status": "duplicate", "applied": True,
+                 "duplicate": True, "existing": existing},
+                root=root,
+            )
         if existing.get("tracker_missing"):
             error = "tracker workbook is missing; workflow state preserved"
             submission["tracker_error"] = error
@@ -3138,13 +3269,20 @@ def record_submission(root=None, key=None, confirm=False, confirmation_file=None
                 "requires_human_approval": True, "workflow_state": entry.get("state")}
     if is_submission_protected(entry):
         tracker_result = _sync_tracker_for_submission(entry, root, note)
+        tracker_warning = privacy.redact_text(
+            str(submission.get("tracker_error") or ""), root=root
+        )
+        submission["tracker_error"] = tracker_warning
         state["opportunities"][key] = entry
         save_workflow_state(state, root)
-        return {"ok": True, "workflow_key": key, "workflow_state": entry.get("state"),
-                "already_recorded": True, "tracker": tracker_result,
-                "tracker_recorded": bool(submission.get("tracker_recorded")),
-                "tracker_warning": submission.get("tracker_error", ""),
-                "message": "submission was already recorded; no duplicate tracker entry created"}
+        return privacy.redact_sensitive(
+            {"ok": True, "workflow_key": key, "workflow_state": entry.get("state"),
+             "already_recorded": True, "tracker": tracker_result,
+             "tracker_recorded": bool(submission.get("tracker_recorded")),
+             "tracker_warning": tracker_warning,
+             "message": "submission was already recorded; no duplicate tracker entry created"},
+            root=root,
+        )
     if confirmation_file is not None:
         path = Path(confirmation_file)
         if not path.is_file():
@@ -3158,21 +3296,23 @@ def record_submission(root=None, key=None, confirm=False, confirmation_file=None
         "submitted_at": _now(),
         "note": str(note or ""),
     })
+    tracker_warning = privacy.redact_text(
+        str(submission.get("tracker_error") or ""), root=root
+    )
+    submission["tracker_error"] = tracker_warning
     _transition(entry, STAGE_SUBMITTED, "user recorded submission")
     state["opportunities"][key] = entry
     save_workflow_state(state, root)
-    return {
-        "ok": True,
-        "workflow_key": key,
-        "workflow_state": entry["state"],
-        "submitted_by_user": True,
-        "tracker": tracker_result,
-        "tracker_recorded": bool(submission.get("tracker_recorded")),
-        "tracker_warning": submission.get("tracker_error", ""),
-        "recovery": ("Start the tracker with onboarding tracker-init or tracker.py init, then "
-                     "record-submission again to sync; workflow state is preserved."
-                     if not submission.get("tracker_recorded") else ""),
-    }
+    return privacy.redact_sensitive(
+        {"ok": True, "workflow_key": key, "workflow_state": entry["state"],
+         "submitted_by_user": True, "tracker": tracker_result,
+         "tracker_recorded": bool(submission.get("tracker_recorded")),
+         "tracker_warning": tracker_warning,
+         "recovery": ("Start the tracker with onboarding tracker-init or tracker.py init, then "
+                      "record-submission again to sync; workflow state is preserved."
+                      if not submission.get("tracker_recorded") else "")},
+        root=root,
+    )
 
 
 def follow_up(root=None, key=None, note="") -> dict:

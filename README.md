@@ -254,18 +254,20 @@ services and human approval gates as the terminal workflow.
   supports preview/download without exposing local paths.
 - **Security/privacy:** static files are allowlisted with path-traversal rejection; the API
   rejects browser-supplied filesystem paths/roots, validates all inputs server-side, checks
-  same-origin requests for mutations, sends CSP/nosniff/frame-deny/no-store headers, redacts
-  secrets, strips POSIX/Windows local paths (including lowercase/mixed-case directory paths with
-  spaces or repeated spaces, trailing separators, `/var/tmp/...`, multiple paths per diagnostic
-  while keeping intervening text, and local `file://` URL paths), URL credentials, bearer/non-Bearer
-  authorization tokens and multi-parameter authorization headers (for example Digest parameters),
-  quoted/escaped/unterminated credential values, and sensitive query parameters (`token`, `key`,
-  `api_key`, etc.) from API responses, CLI JSON output, and diagnostics while preserving actionable
-  error suffixes, sentence punctuation, and unrelated trailing query parameters. Unquoted local
-  paths with spaces are ambiguous and may consume adjacent prose; quoting or punctuation provides
-  a reliable boundary. UNC and remote `file://` paths are also redacted. The server independently
-  applies recursive path/credential redaction at response serialization. The UI serves generated
-  PDFs only from
+  same-origin requests for mutations, sends CSP/nosniff/frame-deny/no-store headers, and uses one
+  shared redaction boundary for API responses, server JSON serialization, CLI stdout/stderr/text/JSON,
+  exception tracebacks, and argparse messages. Redaction is root-aware when the profile root is
+  known and strips POSIX paths (including case variants, spaced/dotted directory names, special
+  characters, and application roots), Windows drive/root-relative/extended paths, UNC paths,
+  local/remote `file://` URLs, embedded local paths in non-HTTP URI schemes and HTTP(S) query
+  values/fragments, URL credentials, bearer/non-Bearer and multi-parameter authorization headers,
+  quoted/escaped/unterminated credential values, and sensitive query parameters while preserving
+  ordinary HTTPS URL path components, unrelated query parameters, sentence punctuation, and
+  actionable diagnostic suffixes. Unquoted paths containing spaces remain inherently ambiguous and
+  may consume adjacent prose; quoting or punctuation provides a reliable boundary. Generated
+  workflow keys and folder names are derived from sanitized text with deterministic collision-safe
+  digests, and legacy/raw tracker errors are sanitized on load/save and before output. The server
+  independently applies recursive path/credential redaction. The UI serves generated PDFs only from
   approved profile directories after an allowlist check, never exposes vault/credentials, and
   preserves the Git-ignored profile root and `JOB_AGENT_PROFILE_DIR` isolation. Profile/resume
   content stays local except for discovery requests to company career boards.

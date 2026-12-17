@@ -40,15 +40,18 @@ for _entry in (str(_RUNTIME_DIR), str(_SCRIPTS_DIR)):
         sys.path.insert(0, _entry)
 
 from services import privacy, workflow_service  # noqa: E402
+import cli_privacy  # noqa: E402
+
+_ACTIVE_ROOT = None
 
 
 def _emit(payload) -> None:
-    print(json.dumps(privacy.redact_sensitive(payload), ensure_ascii=False,
+    print(json.dumps(privacy.redact_sensitive(payload, root=_ACTIVE_ROOT), ensure_ascii=False,
                      separators=(",", ":")))
 
 
 def _emit_text(text) -> None:
-    print(privacy.redact_text(text))
+    print(privacy.redact_text(text, root=_ACTIVE_ROOT))
 
 
 def _load_postings(args) -> list:
@@ -72,7 +75,8 @@ def _load_postings(args) -> list:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    global _ACTIVE_ROOT
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", default=None,
                         help="explicit profile root (default: env/default my_profile)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -174,6 +178,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     root = Path(args.root) if args.root else None
+    _ACTIVE_ROOT = cli_privacy.redaction_root(root)
 
     if args.command == "discover":
         postings = _load_postings(args)
@@ -285,4 +290,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

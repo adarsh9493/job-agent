@@ -313,10 +313,10 @@ def build_readiness_report(root=None) -> dict:
         "generated_at": storage.today(),
         "report_notes": {"vault_read": False, "personal_values_included": False},
     }
-    return privacy.redact_secrets(report)
+    return privacy.redact_sensitive(report, root=profile_paths.profile_root(root))
 
 
-def render_report_text(report: dict) -> str:
+def render_report_text(report: dict, root=None) -> str:
     """Plain-text summary for terminal display (contains no profile field values)."""
     lines = [f"Profile root: {report['profile_root']}",
              f"Overall: {report['overall']['status']}"]
@@ -326,4 +326,4 @@ def render_report_text(report: dict) -> str:
         lines.append("Next steps:")
         lines.extend(f"  {index}. {step}" for index, step in
                      enumerate(report["next_steps"], start=1))
-    return privacy.redact_text("\n".join(lines))
+    return privacy.redact_text("\n".join(lines), root=root)

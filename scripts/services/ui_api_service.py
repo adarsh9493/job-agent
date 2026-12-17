@@ -55,18 +55,18 @@ class UIError(Exception):
         self.extra = extra or {}
 
 
-def _sanitize(value):
+def _sanitize(value, root=None):
     if isinstance(value, dict):
         cleaned = {}
         for key, nested in value.items():
             if key in _SANITIZE_DROP_KEYS:
                 continue
-            cleaned[key] = _sanitize(nested)
+            cleaned[key] = _sanitize(nested, root=root)
         return cleaned
     if isinstance(value, list):
-        return [_sanitize(item) for item in value]
+        return [_sanitize(item, root=root) for item in value]
     if isinstance(value, str):
-        return privacy.redact_text(value)
+        return privacy.redact_text(value, root=root)
     return value
 
 
@@ -127,7 +127,7 @@ def startup_state(root=None) -> dict:
     """Resolve the first screen from the existing readiness/profile services without writing."""
     read = profile_service.read_profile(root)
     if not read["exists"]:
-        report = _sanitize(readiness_service.build_readiness_report(root))
+        report = _sanitize(readiness_service.build_readiness_report(root), root=root)
         return {
             "ok": True,
             "screen": "onboarding",
@@ -164,10 +164,10 @@ def startup_state(root=None) -> dict:
                 "migrated automatically.",
                 "Reload this page after fixing the problem; no files are overwritten by startup.",
             ],
-            "readiness": _sanitize(readiness_service.build_readiness_report(root)),
+            "readiness": _sanitize(readiness_service.build_readiness_report(root), root=root),
         }
 
-    report = _sanitize(readiness_service.build_readiness_report(root))
+    report = _sanitize(readiness_service.build_readiness_report(root), root=root)
     operations = report.get("operations", {})
     profile_ready = operations.get("profile", {}).get("status") == "Ready"
     resume_ready = operations.get("resume_tailoring", {}).get("status") == "Ready"
@@ -210,9 +210,9 @@ def initialize_onboarding(root=None) -> dict:
     ok = bool(profile_result.get("ok") and bank_result.get("ok") and pref_result.get("ok"))
     return {
         "ok": ok,
-        "profile": _sanitize(profile_result),
-        "answer_bank": _sanitize(bank_result),
-        "preferences": _sanitize(pref_result),
+        "profile": _sanitize(profile_result, root=root),
+        "answer_bank": _sanitize(bank_result, root=root),
+        "preferences": _sanitize(pref_result, root=root),
         "startup": startup_state(root),
     }
 
@@ -226,7 +226,7 @@ def get_profile(root=None) -> dict:
         return {"ok": True, "exists": True, "valid": False, "profile": None,
                 "errors": list(read.get("errors", [])),
                 "warnings": list(read.get("warnings", []))}
-    validation = _sanitize(profile_service.validate_profile(read["profile"], root=root))
+    validation = _sanitize(profile_service.validate_profile(read["profile"], root=root), root=root)
     return {
         "ok": True,
         "exists": True,
@@ -255,14 +255,14 @@ def save_profile(payload, root=None) -> dict:
                       extra={"details": {"errors": saved.get("errors", [])}})
     return {"ok": True, "profile": saved["profile"],
             "validation": _sanitize(profile_service.validate_profile(saved["profile"],
-                                                                    root=root)),
+                                                                    root=root), root=root),
             "startup": startup_state(root)}
 
 
 def get_readiness(root=None) -> dict:
     return {"ok": True, "readiness": _sanitize(
         readiness_service.build_readiness_report(root)
-    )}
+    , root=root)}
 
 
 def get_resume_status(root=None) -> dict:
@@ -306,7 +306,7 @@ def upload_resume(payload, root=None, max_bytes: int = MAX_UPLOAD_BYTES) -> dict
         error = str(result.get("error", "could not process resume"))
         status = 409 if ("existing" in error or "confirmed" in error) else 400
         raise UIError(status, error, code="resume_setup_failed",
-                      extra={"details": _sanitize(result)})
+                      extra={"details": _sanitize(result, root=root)})
     return {
         "ok": True,
         "status": "needs_review",
@@ -366,7 +366,7 @@ def list_answers(root=None, status: str | None = None) -> dict:
     if status is not None and status not in banks.VALID_STATUSES:
         raise UIError(400, "unknown answer status filter", code="invalid_status")
     entries = banks.list_answers(root=root, status=status, include_answers=True)
-    summary = _sanitize(banks.summary(root=root))
+    summary = _sanitize(banks.summary(root=root), root=root)
     return {"ok": True, "answers": entries, "summary": summary}
 
 
@@ -383,7 +383,7 @@ def add_answer(payload, root=None) -> dict:
                       code="invalid_answer")
     entry = next((item for item in banks.list_answers(root=root)
                   if item["question"] == result["question"]), None)
-    return {"ok": True, "answer": entry or _sanitize(result)}
+    return {"ok": True, "answer": entry or _sanitize(result, root=root)}
 
 
 def update_answer(payload, root=None) -> dict:
@@ -400,7 +400,7 @@ def update_answer(payload, root=None) -> dict:
                       code="invalid_answer")
     entry = next((item for item in banks.list_answers(root=root)
                   if item["question"] == result["question"]), None)
-    return {"ok": True, "answer": entry or _sanitize(result)}
+    return {"ok": True, "answer": entry or _sanitize(result, root=root)}
 
 
 def delete_answer(payload, root=None) -> dict:
@@ -428,10 +428,10 @@ def approve_answer(payload, root=None) -> dict:
     if not result.get("ok"):
         raise UIError(400, str(result.get("error", "could not approve answer")),
                       code="approval_failed",
-                      extra={"details": _sanitize(result)})
+                      extra={"details": _sanitize(result, root=root)})
     entry = next((item for item in banks.list_answers(root=root)
                   if item["question"] == result["question"]), None)
-    return {"ok": True, "answer": entry or _sanitize(result)}
+    return {"ok": True, "answer": entry or _sanitize(result, root=root)}
 
 
 def revoke_answer(payload, root=None) -> dict:
@@ -447,7 +447,7 @@ def revoke_answer(payload, root=None) -> dict:
                       code="invalid_answer")
     entry = next((item for item in banks.list_answers(root=root)
                   if item["question"] == result["question"]), None)
-    return {"ok": True, "answer": entry or _sanitize(result)}
+    return {"ok": True, "answer": entry or _sanitize(result, root=root)}
 
 
 def get_preferences(root=None) -> dict:
@@ -481,8 +481,8 @@ def initialize_tracker(root=None) -> dict:
     if not result.get("ok"):
         raise UIError(400, str(result.get("error", "could not initialize tracker")),
                       code="tracker_failed")
-    return {"ok": True, "tracker": _sanitize(result),
-            "readiness": _sanitize(readiness_service.build_readiness_report(root))}
+    return {"ok": True, "tracker": _sanitize(result, root=root),
+            "readiness": _sanitize(readiness_service.build_readiness_report(root), root=root)}
 
 
 def _redact_paths(text, root=None) -> str:
@@ -570,7 +570,7 @@ def _workspace_view(root, key: str) -> dict:
         "documents": [_document_view(key, doc)
                       for doc in workspace.get("documents", [])],
         "resume": resume,
-    }, root=root))
+    }, root=root), root=root)
 
 
 def _discovery_config(root=None) -> dict:
@@ -601,7 +601,7 @@ def _discovery_config(root=None) -> dict:
 
 
 def get_discovery_config(root=None) -> dict:
-    return _sanitize(privacy.redact_sensitive(_discovery_config(root), root=root))
+    return _sanitize(privacy.redact_sensitive(_discovery_config(root), root=root), root=root)
 
 
 def add_company(payload, root=None) -> dict:
@@ -673,7 +673,7 @@ def run_discovery(payload, root=None, scan_fetcher=None) -> dict:
         "warnings": result.get("warnings", []),
         "generated_at": result.get("generated_at", ""),
         "filters": {"include_adjacent": include_adjacent, "max_days": max_days},
-    }, root=root))
+    }, root=root), root=root)
 
 
 def _compact_filtered(items) -> list[dict]:
@@ -712,7 +712,7 @@ def list_opportunities(root=None, *, tiers=None, include_incomplete=True,
             "companies_status": config["companies_status"],
             "preferences": config["preferences"],
         }, root=root),
-    }, root=root))
+    }, root=root), root=root)
 
 
 def get_opportunity(key: str, root=None) -> dict:
@@ -781,7 +781,7 @@ def get_opportunity(key: str, root=None) -> dict:
             "verified_sources": match.get("candidate_sources", {}),
             "candidate_warnings": match.get("candidate_warnings", []),
         },
-    }, root=root))
+    }, root=root), root=root)
 
 
 def select_opportunity_action(root, key: str) -> dict:
@@ -793,7 +793,7 @@ def select_opportunity_action(root, key: str) -> dict:
         "workflow_key": key,
         "workflow_state": result.get("workflow_state"),
         "next_steps": result.get("next_steps", []),
-    })
+    }, root=root)
 
 
 def attach_job_description_for_opportunity(payload, root, key: str,
@@ -863,7 +863,7 @@ def attach_job_description_for_opportunity(payload, root, key: str,
         "snapshot_preserved": bool(result.get("snapshot_preserved")),
         "post_submission_change": result.get("post_submission_change"),
         "reanalysed": not bool(result.get("snapshot_preserved")),
-    })
+    }, root=root)
 
 
 def list_documents_view(root, key: str) -> dict:
@@ -877,7 +877,7 @@ def list_documents_view(root, key: str) -> dict:
         "workflow_key": key,
         "documents": [_document_view(key, doc) for doc in info.get("documents", [])],
         "resume": resume,
-    })
+    }, root=root)
 
 
 def get_tailoring_workspace(root, key: str) -> dict:
@@ -918,7 +918,7 @@ def generate_tailoring(root, key: str, builder=None) -> dict:
             "unsupported_terms": result.get("unsupported_terms"),
             "recovery": result.get("recovery"),
             "workflow_state": result.get("workflow_state"),
-        })
+        }, root=root)
         raise UIError(status, _redact_paths(message, root), code="tailoring_failed",
                       extra={"details": details})
     view = _workspace_view(root, key)
@@ -962,7 +962,7 @@ def review_question_action(payload, root, key: str) -> dict:
     result = workflow_service.review_question(root, key, question)
     if not result.get("ok"):
         _raise_service_error(result, "invalid_question", "could not review question", root)
-    return _sanitize(result)
+    return _sanitize(result, root=root)
 
 
 def save_job_answer_action(payload, root, key: str) -> dict:
@@ -975,7 +975,7 @@ def save_job_answer_action(payload, root, key: str) -> dict:
     )
     if not result.get("ok"):
         _raise_service_error(result, "invalid_answer", "could not save answer", root)
-    return _sanitize(result)
+    return _sanitize(result, root=root)
 
 
 def edit_job_answer_action(payload, root, key: str) -> dict:
@@ -986,7 +986,7 @@ def edit_job_answer_action(payload, root, key: str) -> dict:
     result = workflow_service.edit_question_answer(root, key, question, answer)
     if not result.get("ok"):
         _raise_service_error(result, "invalid_answer", "could not edit answer", root)
-    return _sanitize(result)
+    return _sanitize(result, root=root)
 
 
 def approve_job_answer_action(payload, root, key: str) -> dict:
@@ -999,7 +999,7 @@ def approve_job_answer_action(payload, root, key: str) -> dict:
     result = workflow_service.approve_question_answer(root, key, question, approve=True)
     if not result.get("ok"):
         _raise_service_error(result, "approval_failed", "could not approve answer", root)
-    return _sanitize(result)
+    return _sanitize(result, root=root)
 
 
 def confirm_job_answer_action(payload, root, key: str) -> dict:
@@ -1023,7 +1023,7 @@ def confirm_job_answer_action(payload, root, key: str) -> dict:
     )
     if not result.get("ok"):
         _raise_service_error(result, "confirmation_failed", "could not confirm answer", root)
-    return _sanitize(result)
+    return _sanitize(result, root=root)
 
 
 def mark_questions_reviewed_action(payload, root, key: str) -> dict:
@@ -1044,7 +1044,7 @@ def mark_questions_reviewed_action(payload, root, key: str) -> dict:
             "details": {"blockers": blockers,
                         "errors": [f"unresolved question: {item}" for item in blockers]},
         })
-    return _sanitize(result)
+    return _sanitize(result, root=root)
 
 
 def confirm_legal_action(payload, root, key: str) -> dict:
@@ -1060,14 +1060,14 @@ def confirm_legal_action(payload, root, key: str) -> dict:
     )
     if not result.get("ok"):
         _raise_service_error(result, "confirmation_failed", "could not confirm constraint", root)
-    return _sanitize(result)
+    return _sanitize(result, root=root)
 
 
 def get_submission(root, key: str) -> dict:
     result = workflow_service.submission_review(root, key)
     if not result.get("ok"):
         _raise_service_error(result, "not_found", "opportunity not found", root)
-    return _sanitize(result)
+    return _sanitize(result, root=root)
 
 
 def approve_submission_action(payload, root, key: str) -> dict:
@@ -1088,7 +1088,7 @@ def approve_submission_action(payload, root, key: str) -> dict:
         raise UIError(status, message, code="approval_failed", extra={
             "details": {"blockers": blockers, "errors": blockers},
         })
-    return _sanitize(result)
+    return _sanitize(result, root=root)
 
 
 def record_submission_action(payload, root, key: str) -> dict:
@@ -1101,7 +1101,7 @@ def record_submission_action(payload, root, key: str) -> dict:
     result = workflow_service.record_submission(root, key, confirm=True, note=note)
     if not result.get("ok"):
         _raise_service_error(result, "record_failed", "could not record submission", root)
-    response = _sanitize(privacy.redact_sensitive(result, root=root))
+    response = _sanitize(privacy.redact_sensitive(result, root=root), root=root)
     if response.get("recovery"):
         response["recovery"] = _redact_paths(response["recovery"], root)
     return response
@@ -1114,7 +1114,7 @@ def follow_up_action(payload, root, key: str) -> dict:
     result = workflow_service.follow_up(root, key, note=note)
     if not result.get("ok"):
         _raise_service_error(result, "not_found", "opportunity not found", root)
-    return _sanitize(result)
+    return _sanitize(result, root=root)
 
 
 def _application_identity(item: dict) -> set[str]:
@@ -1256,7 +1256,7 @@ def list_applications_data(root=None) -> dict:
         })
 
     tracker_ok = bool(tracker_result.get("ok"))
-    tracker_summary_view = _sanitize(tracker_summary) if tracker_summary.get("ok") else None
+    tracker_summary_view = _sanitize(tracker_summary, root=root) if tracker_summary.get("ok") else None
     return _sanitize({
         "ok": True,
         "applications": records,
@@ -1276,7 +1276,7 @@ def list_applications_data(root=None) -> dict:
                         "tracker workbook is missing or unavailable; create an empty tracker "
                         "or record a submission to populate it"),
         },
-    })
+    }, root=root)
 
 
 def update_tracker_action(payload, root=None) -> dict:
@@ -1319,12 +1319,12 @@ def update_tracker_action(payload, root=None) -> dict:
     return _sanitize({
         "ok": True,
         "updated": {key: result.get(key) for key in ("row", "changed") if key in result},
-    })
+    }, root=root)
 
 
 def dashboard_data(root=None) -> dict:
     state = workflow_service.load_workflow_state(root)
-    readiness = _sanitize(readiness_service.build_readiness_report(root))
+    readiness = _sanitize(readiness_service.build_readiness_report(root), root=root)
     by_tier = {"A": 0, "B": 0, "C": 0, "Incomplete": 0}
     by_workflow_state: dict[str, int] = {}
     review_items: list[dict] = []
@@ -1410,7 +1410,7 @@ def dashboard_data(root=None) -> dict:
     tracker_view = None
     follow_ups_needed = []
     if tracker_summary.get("ok"):
-        tracker_view = _sanitize(tracker_summary)
+        tracker_view = _sanitize(tracker_summary, root=root)
         follow_ups_needed = copy.deepcopy(tracker_summary.get("followups_due") or [])
 
     activity.sort(key=lambda item: item.get("at", ""), reverse=True)
@@ -1440,7 +1440,7 @@ def dashboard_data(root=None) -> dict:
         },
         "workflow_stages": list(workflow_service.STAGES),
         "tracker_statuses": tracker_service.valid_statuses(),
-    })
+    }, root=root)
 
 
 def resumes_overview(root=None) -> dict:
@@ -1485,7 +1485,7 @@ def resumes_overview(root=None) -> dict:
             "source_filename": ((review or {}).get("source_resume") or {}).get("filename", ""),
         },
         "generated": generated,
-    })
+    }, root=root)
 
 
 def read_generated_document(key: str, name: str, root=None) -> dict:
@@ -1547,9 +1547,9 @@ def _opportunity_route(segments: list[str]):
     return None, []
 
 
-def dispatch(method: str, path: str, payload=None, *, root=None,
-             max_upload_bytes: int = MAX_UPLOAD_BYTES, scan_fetcher=None,
-             resume_builder=None) -> tuple[int, dict]:
+def _dispatch_routes(method: str, path: str, payload=None, *, root=None,
+                     max_upload_bytes: int = MAX_UPLOAD_BYTES, scan_fetcher=None,
+                     resume_builder=None) -> tuple[int, dict]:
     """Route one local API request and return (HTTP status, JSON payload)."""
     try:
         method = method.upper()
@@ -1683,3 +1683,14 @@ def dispatch(method: str, path: str, payload=None, *, root=None,
         return error.status, privacy.redact_sensitive(response, root=root)
     except Exception:
         return 500, {"ok": False, "error": "internal server error", "code": "internal_error"}
+
+
+def dispatch(method: str, path: str, payload=None, *, root=None,
+             max_upload_bytes: int = MAX_UPLOAD_BYTES, scan_fetcher=None,
+             resume_builder=None) -> tuple[int, dict]:
+    """Route one local API request and apply the final root-aware response redaction."""
+    status, response = _dispatch_routes(
+        method, path, payload, root=root, max_upload_bytes=max_upload_bytes,
+        scan_fetcher=scan_fetcher, resume_builder=resume_builder,
+    )
+    return status, privacy.redact_sensitive(response, root=root)
