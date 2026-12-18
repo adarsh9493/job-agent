@@ -6,11 +6,21 @@ New metadata is stored in an optional top-level ``metadata`` mapping keyed by qu
     {"status": "approved" | "needs_review" | "restricted",
      "created_at": "YYYY-MM-DD", "updated_at": "YYYY-MM-DD", "approved_at": "..."}
 
+Optional Phase 1 metadata fields (all backward-compatible, never inferred):
+``question_id``, ``original_question``, ``category``, ``answer_type``, ``sensitivity``,
+``reuse_policy``, ``source`` (onboarding/application/manual), ``scope`` (global/application),
+``catalog_version``, ``confirmed_at``, ``reviewed_at``, ``structured_value``, and
+``explicit_confirmation_required``.
+
 Answers without metadata (legacy files) are never assumed approved: they are reported as
 ``needs_review``, or ``restricted`` when the question is legal/immigration/sensitive.
+Application-specific answers use ``scope="application"`` in the data model but are deliberately
+rejected by the global bank writer; they must stay in opportunity/workflow state until an explicit
+save-for-future action.
 """
 from __future__ import annotations
 
+import copy
 import re
 import sys
 from pathlib import Path
@@ -20,13 +30,27 @@ if str(_RUNTIME) not in sys.path:
     sys.path.insert(0, str(_RUNTIME))
 
 import profile_paths  # noqa: E402
-from . import privacy, storage  # noqa: E402
+from . import privacy, question_catalog_service, storage  # noqa: E402
 
 VERSION = 1
 STATUS_APPROVED = "approved"
 STATUS_NEEDS_REVIEW = "needs_review"
 STATUS_RESTRICTED = "restricted"
 VALID_STATUSES = (STATUS_APPROVED, STATUS_NEEDS_REVIEW, STATUS_RESTRICTED)
+
+SOURCE_ONBOARDING = "onboarding"
+SOURCE_APPLICATION = "application"
+SOURCE_MANUAL = "manual"
+VALID_SOURCES = question_catalog_service.VALID_ANSWER_SOURCES
+SCOPE_GLOBAL = "global"
+SCOPE_APPLICATION = "application"
+VALID_SCOPES = question_catalog_service.VALID_ANSWER_SCOPES
+_REUSABLE = question_catalog_service.REUSE_REUSABLE_AFTER_APPROVAL
+_PER_APPLICATION = question_catalog_service.REUSE_PER_APPLICATION_CONFIRMATION
+_RESERVED_METADATA_KEYS = {
+    "status", "approved", "approved_at", "created_at", "updated_at", "reason",
+    "needs_confirmation", "restricted",
+}
 
 STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "by", "do", "does", "for", "from", "have", "how",
@@ -94,7 +118,7 @@ def _read_raw(path: Path):
 
 
 def _effective_status(question: str, metadata_entry) -> str:
-    if privacy.is_sensitive_question(question):
+    if privacy.is_sensitive_question(question) or _metadata_requires_restriction(metadata_entry):
         return STATUS_RESTRICTED
     if isinstance(metadata_entry, dict):
         status = metadata_entry.get("status")
@@ -103,11 +127,134 @@ def _effective_status(question: str, metadata_entry) -> str:
     return STATUS_NEEDS_REVIEW
 
 
+def _metadata_requires_restriction(metadata_entry) -> bool:
+    """True when optional catalog/metadata policy requires restricted per-use handling."""
+    if not isinstance(metadata_entry, dict):
+        return False
+    if metadata_entry.get("sensitivity") in question_catalog_service.SENSITIVE_SENSITIVITIES:
+        return True
+    if metadata_entry.get("reuse_policy") == _PER_APPLICATION:
+        return True
+    return metadata_entry.get("explicit_confirmation_required") is True
+
+
+def _restricted_reason(question: str, metadata_entry) -> str:
+    reason = privacy.sensitive_reason(question)
+    if reason:
+        return reason
+    if isinstance(metadata_entry, dict):
+        sensitivity = metadata_entry.get("sensitivity")
+        if sensitivity:
+            return f"restricted: sensitivity classification '{sensitivity}'"
+        if metadata_entry.get("reuse_policy") == _PER_APPLICATION:
+            return "restricted: requires explicit confirmation per application"
+        if metadata_entry.get("explicit_confirmation_required") is True:
+            return "restricted: explicit confirmation required"
+    return "sensitive question"
+
+
+def validate_answer_metadata(metadata, *, question=None, catalog_entry=None) -> dict:
+    """Validate optional Answer Bank metadata fields; never mutates or stores the input."""
+    errors: list[str] = []
+    if metadata is None:
+        return {"valid": True, "errors": []}
+    if not isinstance(metadata, dict):
+        return {"valid": False, "errors": ["metadata must be an object"]}
+    for field in ("question_id", "original_question", "category", "catalog_version"):
+        if field in metadata and not (
+                isinstance(metadata[field], str) and metadata[field].strip()):
+            errors.append(f"metadata.{field} must be a non-empty string")
+    if "answer_type" in metadata \
+            and metadata.get("answer_type") not in question_catalog_service.SUPPORTED_ANSWER_TYPES:
+        errors.append(
+            f"metadata.answer_type must be one of: "
+            f"{', '.join(question_catalog_service.SUPPORTED_ANSWER_TYPES)}"
+        )
+    if "sensitivity" in metadata \
+            and metadata.get("sensitivity") not in question_catalog_service.SUPPORTED_SENSITIVITIES:
+        errors.append(
+            f"metadata.sensitivity must be one of: "
+            f"{', '.join(question_catalog_service.SUPPORTED_SENSITIVITIES)}"
+        )
+    if "reuse_policy" in metadata \
+            and metadata.get("reuse_policy") not in question_catalog_service.SUPPORTED_REUSE_POLICIES:
+        errors.append(
+            f"metadata.reuse_policy must be one of: "
+            f"{', '.join(question_catalog_service.SUPPORTED_REUSE_POLICIES)}"
+        )
+    if "source" in metadata and metadata.get("source") not in VALID_SOURCES:
+        errors.append(f"metadata.source must be one of: {', '.join(VALID_SOURCES)}")
+    if "scope" in metadata and metadata.get("scope") not in VALID_SCOPES:
+        errors.append(f"metadata.scope must be one of: {', '.join(VALID_SCOPES)}")
+    if "explicit_confirmation_required" in metadata \
+            and not isinstance(metadata.get("explicit_confirmation_required"), bool):
+        errors.append("metadata.explicit_confirmation_required must be true or false")
+    for field in ("confirmed_at", "reviewed_at", "created_at", "updated_at", "approved_at",
+                  "reason"):
+        if field in metadata and not isinstance(metadata[field], str):
+            errors.append(f"metadata.{field} must be a string")
+    if "status" in metadata and metadata.get("status") not in VALID_STATUSES:
+        errors.append(f"metadata.status must be one of: {', '.join(VALID_STATUSES)}")
+    sensitivity = metadata.get("sensitivity")
+    reuse_policy = metadata.get("reuse_policy")
+    explicit = metadata.get("explicit_confirmation_required")
+    if sensitivity in question_catalog_service.SENSITIVE_SENSITIVITIES:
+        if reuse_policy != _PER_APPLICATION:
+            errors.append(
+                f"metadata with sensitivity {sensitivity!r} must use "
+                f"reuse_policy {_PER_APPLICATION!r}"
+            )
+        if explicit is not True:
+            errors.append(
+                f"metadata with sensitivity {sensitivity!r} must set "
+                "explicit_confirmation_required=true"
+            )
+    if reuse_policy == _PER_APPLICATION and explicit is not True:
+        errors.append(
+            "metadata with reuse_policy per_application_confirmation must set "
+            "explicit_confirmation_required=true"
+        )
+    if explicit is True and reuse_policy != _PER_APPLICATION:
+        errors.append(
+            "metadata with explicit_confirmation_required=true must use "
+            f"reuse_policy {_PER_APPLICATION!r}"
+        )
+    if reuse_policy == _REUSABLE and explicit is True:
+        errors.append(
+            "metadata with reuse_policy reusable_after_approval must not set "
+            "explicit_confirmation_required=true"
+        )
+    if isinstance(catalog_entry, dict):
+        if "question_id" in metadata and catalog_entry.get("id") \
+                and metadata["question_id"] != catalog_entry.get("id"):
+            errors.append("metadata.question_id does not match catalog_entry.id")
+        if "category" in metadata and catalog_entry.get("category_id") \
+                and metadata["category"] != catalog_entry.get("category_id"):
+            errors.append("metadata.category does not match catalog_entry.category_id")
+    return {"valid": not errors, "errors": errors}
+
+
+def _apply_new_metadata(question: str, existing_entry, new_metadata) -> dict:
+    entry = copy.deepcopy(existing_entry) if isinstance(existing_entry, dict) else {}
+    if isinstance(new_metadata, dict):
+        for key, value in new_metadata.items():
+            if key in _RESERVED_METADATA_KEYS:
+                continue
+            entry[key] = copy.deepcopy(value)
+    entry.setdefault("original_question", question)
+    entry.setdefault("source", SOURCE_MANUAL)
+    entry.setdefault("scope", SCOPE_GLOBAL)
+    return entry
+
+
 def _entry(question: str, answer, raw: dict) -> dict:
     metadata = raw.get("metadata") or {}
     meta = metadata.get(question) if isinstance(metadata, dict) else {}
     meta = meta if isinstance(meta, dict) else {}
     status = _effective_status(question, meta)
+    reuse_policy = meta.get("reuse_policy")
+    if reuse_policy not in question_catalog_service.SUPPORTED_REUSE_POLICIES:
+        reuse_policy = _PER_APPLICATION if status == STATUS_RESTRICTED else _REUSABLE
     entry = {
         "question": question,
         "answer": answer,
@@ -117,11 +264,28 @@ def _entry(question: str, answer, raw: dict) -> dict:
         "restricted": status == STATUS_RESTRICTED,
         "created_at": meta.get("created_at", ""),
         "updated_at": meta.get("updated_at", ""),
+        "question_id": meta.get("question_id", ""),
+        "original_question": meta.get("original_question", question),
+        "category": meta.get("category", ""),
+        "answer_type": meta.get("answer_type", ""),
+        "sensitivity": meta.get("sensitivity", ""),
+        "reuse_policy": reuse_policy,
+        "source": meta.get("source", SOURCE_MANUAL),
+        "scope": meta.get("scope", SCOPE_GLOBAL),
+        "catalog_version": meta.get("catalog_version", ""),
+        "confirmed_at": meta.get("confirmed_at", ""),
+        "reviewed_at": meta.get("reviewed_at", ""),
+        "explicit_confirmation_required": meta.get(
+            "explicit_confirmation_required", status == STATUS_RESTRICTED
+        ),
     }
+    if "structured_value" in meta:
+        entry["structured_value"] = copy.deepcopy(meta["structured_value"])
     if meta.get("approved_at"):
         entry["approved_at"] = meta["approved_at"]
     if status == STATUS_RESTRICTED:
-        entry["reason"] = privacy.sensitive_reason(question) or "sensitive question"
+        entry["reason"] = privacy.sensitive_reason(question) or meta.get("reason") \
+            or _restricted_reason(question, meta)
     return entry
 
 
@@ -183,30 +347,44 @@ def count(path=None, root=None) -> int:
     return 0 if error else len(raw["answers"])
 
 
-def add_question(question: str, answer: str, path=None, root=None) -> dict:
+def add_question(question: str, answer: str, path=None, root=None,
+                 *, metadata=None) -> dict:
     """Add or replace a question/answer. New/edited answers always need explicit approval."""
     question = str(question or "").strip()
     answer = str(answer or "").strip()
     if not question or not answer:
         return {"ok": False, "error": "question and answer must not be empty"}
+    validation = validate_answer_metadata(metadata, question=question)
+    if not validation["valid"]:
+        return {"ok": False, "error": "invalid answer metadata: " + "; ".join(validation["errors"])}
+    if isinstance(metadata, dict) and metadata.get("scope") == SCOPE_APPLICATION:
+        return {"ok": False,
+                "error": "application-specific answers must not be stored in the global "
+                         "Answer Bank automatically"}
     resolved = _resolve_path(path, root)
     raw, error = _read_raw(resolved)
     if error:
         return {"ok": False, "error": error}
     existing = question in raw["answers"]
-    metadata = raw.setdefault("metadata", {})
-    previous = metadata.get(question) if isinstance(metadata.get(question), dict) else {}
+    metadata_map = raw.setdefault("metadata", {})
+    previous = metadata_map.get(question) if isinstance(metadata_map.get(question), dict) else {}
+    entry = _apply_new_metadata(question, previous, metadata)
     status = (STATUS_RESTRICTED if privacy.is_sensitive_question(question)
-              else STATUS_NEEDS_REVIEW)
-    entry = {
-        "status": status,
-        "created_at": previous.get("created_at") or storage.today(),
-        "updated_at": storage.today(),
-    }
+              or _metadata_requires_restriction(entry) else STATUS_NEEDS_REVIEW)
+    entry["status"] = status
+    entry["created_at"] = previous.get("created_at") or storage.today()
+    entry["updated_at"] = storage.today()
+    entry.pop("approved_at", None)
+    if existing:
+        # Replacing an existing answer invalidates any prior user confirmation/review date.
+        entry.pop("confirmed_at", None)
+        entry.pop("reviewed_at", None)
     if status == STATUS_RESTRICTED:
-        entry["reason"] = privacy.sensitive_reason(question) or "sensitive question"
+        entry["reason"] = _restricted_reason(question, entry)
+    else:
+        entry.pop("reason", None)
     raw["answers"][question] = answer
-    metadata[question] = entry
+    metadata_map[question] = entry
     _write_bank(resolved, raw)
     return {
         "ok": True,
@@ -215,37 +393,50 @@ def add_question(question: str, answer: str, path=None, root=None) -> dict:
         "status": status,
         "updated": existing,
         "answer_count": len(raw["answers"]),
+        "metadata": copy.deepcopy(entry),
     }
 
 
-def update_answer(question: str, answer: str, path=None, root=None) -> dict:
+def update_answer(question: str, answer: str, path=None, root=None,
+                  *, metadata=None) -> dict:
     """Update an existing answer; it reverts to needs_review/restricted until re-approved."""
     question = str(question or "").strip()
     answer = str(answer or "").strip()
     if not question or not answer:
         return {"ok": False, "error": "question and answer must not be empty"}
+    validation = validate_answer_metadata(metadata, question=question)
+    if not validation["valid"]:
+        return {"ok": False, "error": "invalid answer metadata: " + "; ".join(validation["errors"])}
     resolved = _resolve_path(path, root)
     raw, error = _read_raw(resolved)
     if error:
         return {"ok": False, "error": error}
     if question not in raw["answers"]:
         return {"ok": False, "error": "question not found"}
-    metadata = raw.setdefault("metadata", {})
-    previous = metadata.get(question) if isinstance(metadata.get(question), dict) else {}
+    metadata_map = raw.setdefault("metadata", {})
+    previous = metadata_map.get(question) if isinstance(metadata_map.get(question), dict) else {}
+    if isinstance(metadata, dict) and metadata.get("scope") == SCOPE_APPLICATION:
+        return {"ok": False,
+                "error": "application-specific answers must not be stored in the global "
+                         "Answer Bank automatically"}
+    entry = _apply_new_metadata(question, previous, metadata)
     status = (STATUS_RESTRICTED if privacy.is_sensitive_question(question)
-              else STATUS_NEEDS_REVIEW)
-    entry = {
-        "status": status,
-        "created_at": previous.get("created_at") or storage.today(),
-        "updated_at": storage.today(),
-    }
+              or _metadata_requires_restriction(entry) else STATUS_NEEDS_REVIEW)
+    entry["status"] = status
+    entry["created_at"] = previous.get("created_at") or storage.today()
+    entry["updated_at"] = storage.today()
+    entry.pop("approved_at", None)
+    entry.pop("confirmed_at", None)
+    entry.pop("reviewed_at", None)
     if status == STATUS_RESTRICTED:
-        entry["reason"] = privacy.sensitive_reason(question) or "sensitive question"
+        entry["reason"] = _restricted_reason(question, entry)
+    else:
+        entry.pop("reason", None)
     raw["answers"][question] = answer
-    metadata[question] = entry
+    metadata_map[question] = entry
     _write_bank(resolved, raw)
     return {"ok": True, "question": question, "answer": answer, "status": status,
-            "answer_count": len(raw["answers"])}
+            "answer_count": len(raw["answers"]), "metadata": copy.deepcopy(entry)}
 
 
 def delete_answer(question: str, path=None, root=None) -> dict:
@@ -257,9 +448,9 @@ def delete_answer(question: str, path=None, root=None) -> dict:
     if question not in raw["answers"]:
         return {"ok": False, "error": "question not found"}
     del raw["answers"][question]
-    metadata = raw.get("metadata")
-    if isinstance(metadata, dict):
-        metadata.pop(question, None)
+    metadata_map = raw.get("metadata")
+    if isinstance(metadata_map, dict):
+        metadata_map.pop(question, None)
     _write_bank(resolved, raw)
     return {"ok": True, "deleted": question, "answer_count": len(raw["answers"])}
 
@@ -273,7 +464,9 @@ def approve_answer(question: str, path=None, root=None) -> dict:
         return {"ok": False, "error": error}
     if question not in raw["answers"]:
         return {"ok": False, "error": "question not found"}
-    if privacy.is_sensitive_question(question):
+    metadata_map = raw.setdefault("metadata", {})
+    previous = metadata_map.get(question) if isinstance(metadata_map.get(question), dict) else {}
+    if privacy.is_sensitive_question(question) or _metadata_requires_restriction(previous):
         return {
             "ok": False,
             "question": question,
@@ -281,15 +474,17 @@ def approve_answer(question: str, path=None, root=None) -> dict:
             "error": "sensitive/legal questions require explicit user confirmation per use "
                      "and cannot be approved for automatic reuse",
         }
-    metadata = raw.setdefault("metadata", {})
-    previous = metadata.get(question) if isinstance(metadata.get(question), dict) else {}
-    entry = {
-        "status": STATUS_APPROVED,
-        "created_at": previous.get("created_at") or storage.today(),
-        "updated_at": storage.today(),
-        "approved_at": storage.today(),
-    }
-    metadata[question] = entry
+    entry = copy.deepcopy(previous) if isinstance(previous, dict) else {}
+    entry.setdefault("original_question", question)
+    entry.setdefault("source", SOURCE_MANUAL)
+    entry.setdefault("scope", SCOPE_GLOBAL)
+    entry["status"] = STATUS_APPROVED
+    entry["created_at"] = previous.get("created_at") or storage.today()
+    entry["updated_at"] = storage.today()
+    entry["approved_at"] = storage.today()
+    entry["reviewed_at"] = storage.today()
+    entry.pop("reason", None)
+    metadata_map[question] = entry
     _write_bank(resolved, raw)
     return {"ok": True, "question": question, "status": STATUS_APPROVED,
             "approved_at": entry["approved_at"]}
@@ -303,18 +498,24 @@ def revoke_approval(question: str, path=None, root=None) -> dict:
         return {"ok": False, "error": error}
     if question not in raw["answers"]:
         return {"ok": False, "error": "question not found"}
+    metadata_map = raw.setdefault("metadata", {})
+    previous = metadata_map.get(question) if isinstance(metadata_map.get(question), dict) else {}
+    entry = copy.deepcopy(previous) if isinstance(previous, dict) else {}
+    entry.setdefault("original_question", question)
+    entry.setdefault("source", SOURCE_MANUAL)
+    entry.setdefault("scope", SCOPE_GLOBAL)
     status = (STATUS_RESTRICTED if privacy.is_sensitive_question(question)
-              else STATUS_NEEDS_REVIEW)
-    metadata = raw.setdefault("metadata", {})
-    previous = metadata.get(question) if isinstance(metadata.get(question), dict) else {}
-    entry = {
-        "status": status,
-        "created_at": previous.get("created_at") or storage.today(),
-        "updated_at": storage.today(),
-    }
+              or _metadata_requires_restriction(entry) else STATUS_NEEDS_REVIEW)
+    entry["status"] = status
+    entry["created_at"] = previous.get("created_at") or storage.today()
+    entry["updated_at"] = storage.today()
+    entry["reviewed_at"] = storage.today()
+    entry.pop("approved_at", None)
     if status == STATUS_RESTRICTED:
-        entry["reason"] = privacy.sensitive_reason(question) or "sensitive question"
-    metadata[question] = entry
+        entry["reason"] = _restricted_reason(question, entry)
+    else:
+        entry.pop("reason", None)
+    metadata_map[question] = entry
     _write_bank(resolved, raw)
     return {"ok": True, "question": question, "status": status}
 
@@ -385,12 +586,14 @@ def answer_for_application(question: str, limit: int = 3, path=None, root=None) 
 
 
 def confirm_new_answer(question: str, answer: str, approve: bool = False,
-                       path=None, root=None) -> dict:
-    """Save a user-provided answer; approval requires an explicit approve=True action."""
-    added = add_question(question, answer, path=path, root=root)
+                       path=None, root=None, *, metadata=None) -> dict:
+    """Save a user-provided answer; approval requires explicit approve=True action."""
+    added = add_question(question, answer, path=path, root=root, metadata=metadata)
     if not added.get("ok"):
         return added
-    if approve and not privacy.is_sensitive_question(question):
+    metadata_entry = metadata if isinstance(metadata, dict) else {}
+    if approve and not privacy.is_sensitive_question(question) \
+            and not _metadata_requires_restriction(metadata_entry):
         approval = approve_answer(question, path=path, root=root)
         if not approval.get("ok"):
             return {**added, "approved": False, "approval_error": approval.get("error")}

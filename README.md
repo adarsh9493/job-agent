@@ -51,6 +51,18 @@ require explicit user confirmation per use. A missing bank returns setup guidanc
 invented answers. See [scripts/services/README.md](scripts/services/README.md) for the reusable
 onboarding service interfaces used by the terminal helper and intended for the future UI/API.
 
+A shared, read-only application question catalog lives at
+`scripts/services/question_catalog.json` and is loaded/validated by
+`scripts/services/question_catalog_service.py` (9 categories, 57 canonical questions, version
+`1.0.0`). It contains question definitions, categories, aliases, answer types, sensitivity/reuse
+policies, and profile/preferences source references — never personal answers or defaults. Answer
+Bank entries may carry optional backward-compatible catalog metadata (`question_id`, category,
+answer type, sensitivity, reuse policy, source, scope, catalog version, confirmation dates,
+structured value) while legacy schema v1 files remain readable and unmodified until edited. See
+[scripts/services/QUESTION_CATALOG.md](scripts/services/QUESTION_CATALOG.md) for the catalog
+format, validation rules, and how to add questions or aliases. Guided questionnaire UI and
+application-question matching are deliberately deferred to later phases.
+
 ## Onboarding (terminal)
 
 All onboarding commands accept an isolated profile root through `JOB_AGENT_PROFILE_DIR`; the

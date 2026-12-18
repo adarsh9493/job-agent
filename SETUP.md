@@ -175,6 +175,17 @@ Existing legacy answer-bank files are preserved and read as `needs_review` (or `
 you explicitly approve individual answers; nothing is imported or migrated from legacy `data/`.
 When the bank is missing, commands return setup guidance instead of invented answers.
 
+The shared application question catalog is stored at `scripts/services/question_catalog.json` and
+validated by `scripts/services/question_catalog_service.py` (9 categories, 57 questions, catalog
+version `1.0.0`). It is read-only shared data separate from personal answers and contains no
+defaults. Optional Answer Bank metadata can reference catalog question IDs, categories, answer
+types, sensitivity/reuse policies, source (`onboarding`/`application`/`manual`), scope, catalog
+version, confirmation/review dates, and structured values while schema version 1 remains
+backward-compatible. Application-specific answers are modeled with `scope: "application"` and must
+not be written into the global Answer Bank automatically; application-question matching and the
+guided onboarding questionnaire are deferred to later phases. See
+[scripts/services/QUESTION_CATALOG.md](scripts/services/QUESTION_CATALOG.md) for details.
+
 ### Excel tracker
 
 Create it only when requested with `python scripts/runtime/onboarding.py tracker-init` or

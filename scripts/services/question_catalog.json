@@ -1,0 +1,1571 @@
+{
+  "schema_version": 1,
+  "catalog_version": "1.0.0",
+  "updated_at": "2026-12-17",
+  "title": "Job Agent Application Question Catalog",
+  "description": "Version-controlled canonical application questions shared by all installations. Personal answers are stored only in the user's profile Answer Bank, never here.",
+  "categories": [
+    {
+      "id": "personal_contact",
+      "name": "Personal and contact information",
+      "description": "Identity and contact details commonly requested at the start of an application.",
+      "order": 10
+    },
+    {
+      "id": "employment_preferences",
+      "name": "Employment preferences",
+      "description": "Preferred employment type, work mode, location, schedule, and travel preferences.",
+      "order": 20
+    },
+    {
+      "id": "work_authorization",
+      "name": "Work authorization and sponsorship",
+      "description": "Legal work authorization and employer sponsorship questions requiring explicit user confirmation.",
+      "order": 30
+    },
+    {
+      "id": "education_professional",
+      "name": "Education and professional background",
+      "description": "Education, credentials, and professional experience sourced from confirmed profile data where available.",
+      "order": 40
+    },
+    {
+      "id": "compensation",
+      "name": "Compensation",
+      "description": "Compensation expectations requiring explicit user input and per-application confirmation.",
+      "order": 50
+    },
+    {
+      "id": "availability_relocation",
+      "name": "Availability and relocation",
+      "description": "Start availability, notice period, relocation, travel availability, and shift availability.",
+      "order": 60
+    },
+    {
+      "id": "employment_conflicts",
+      "name": "Previous employment and potential conflicts",
+      "description": "Employer-specific employment history and legal conflict/disclosure questions.",
+      "order": 70
+    },
+    {
+      "id": "voluntary_demographics",
+      "name": "Voluntary demographic and self-identification questions",
+      "description": "Optional voluntary self-identification questions. Never inferred, never required, and always explicitly confirmed per application.",
+      "order": 80
+    },
+    {
+      "id": "other_common",
+      "name": "Other common application questions",
+      "description": "Common screening, reference, sourcing, and application-process questions.",
+      "order": 90
+    }
+  ],
+  "questions": [
+    {
+      "id": "personal.legal_name",
+      "question": "What is your legal name?",
+      "category_id": "personal_contact",
+      "description": "Your full legal name as it appears on government-issued identification; sourced from the confirmed profile when available.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Full legal name",
+        "Legal name",
+        "Name on identification"
+      ],
+      "required": true,
+      "onboarding_suitable": true,
+      "sensitivity": "personal_contact",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "identity.legal_name",
+      "order": 1
+    },
+    {
+      "id": "personal.preferred_name",
+      "question": "What name would you prefer to be called?",
+      "category_id": "personal_contact",
+      "description": "The name you want employers to use in conversation and correspondence.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Preferred name",
+        "Chosen name",
+        "Name you go by"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "personal_contact",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 2
+    },
+    {
+      "id": "personal.email",
+      "question": "What is your email address?",
+      "category_id": "personal_contact",
+      "description": "Your primary job-search email address; sourced from the confirmed profile when available.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Email address",
+        "Contact email",
+        "Job email"
+      ],
+      "required": true,
+      "onboarding_suitable": true,
+      "sensitivity": "personal_contact",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "identity.email",
+      "order": 3
+    },
+    {
+      "id": "personal.phone",
+      "question": "What is your phone number?",
+      "category_id": "personal_contact",
+      "description": "Your primary contact phone number; sourced from the confirmed profile when available.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Phone number",
+        "Mobile number",
+        "Contact phone"
+      ],
+      "required": true,
+      "onboarding_suitable": true,
+      "sensitivity": "personal_contact",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "identity.phone",
+      "order": 4
+    },
+    {
+      "id": "personal.current_location",
+      "question": "What is your current city, state, and ZIP code?",
+      "category_id": "personal_contact",
+      "description": "Your current city, state/region, and postal code used on application forms.",
+      "answer_type": "location",
+      "choices": null,
+      "aliases": [
+        "Current city and state",
+        "City state ZIP",
+        "Current address location"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "personal_contact",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "identity.location",
+      "order": 5
+    },
+    {
+      "id": "personal.preferred_contact_method",
+      "question": "How would you prefer employers to contact you?",
+      "category_id": "personal_contact",
+      "description": "Your preferred channel for interview scheduling and follow-up.",
+      "answer_type": "single_choice",
+      "choices": [
+        {
+          "value": "email",
+          "label": "Email"
+        },
+        {
+          "value": "phone",
+          "label": "Phone"
+        },
+        {
+          "value": "text_message",
+          "label": "Text message"
+        },
+        {
+          "value": "no_preference",
+          "label": "No preference"
+        }
+      ],
+      "aliases": [
+        "Preferred contact method",
+        "Best way to contact you"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "personal_contact",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 6
+    },
+    {
+      "id": "preferences.preferred_employment_types",
+      "question": "Which employment types are you open to?",
+      "category_id": "employment_preferences",
+      "description": "Select every employment arrangement you would consider.",
+      "answer_type": "multi_choice",
+      "choices": [
+        {
+          "value": "full_time",
+          "label": "Full-time"
+        },
+        {
+          "value": "part_time",
+          "label": "Part-time"
+        },
+        {
+          "value": "contract",
+          "label": "Contract"
+        },
+        {
+          "value": "temporary",
+          "label": "Temporary"
+        },
+        {
+          "value": "internship",
+          "label": "Internship"
+        }
+      ],
+      "aliases": [
+        "Employment type preference",
+        "Preferred employment type",
+        "Open to full-time or contract"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "preference",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "preferences.employment_types",
+      "order": 1
+    },
+    {
+      "id": "preferences.full_time_or_contract",
+      "question": "Do you prefer full-time or contract work?",
+      "category_id": "employment_preferences",
+      "description": "Your primary preference if an employer asks for one selection.",
+      "answer_type": "single_choice",
+      "choices": [
+        {
+          "value": "full_time",
+          "label": "Full-time"
+        },
+        {
+          "value": "contract",
+          "label": "Contract"
+        },
+        {
+          "value": "either",
+          "label": "Either"
+        }
+      ],
+      "aliases": [
+        "Full-time or contract preference",
+        "Full time vs contract"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "preference",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "preferences.employment_types",
+      "order": 2
+    },
+    {
+      "id": "preferences.work_mode",
+      "question": "Which work modes are you open to?",
+      "category_id": "employment_preferences",
+      "description": "Select all work arrangements you would accept.",
+      "answer_type": "multi_choice",
+      "choices": [
+        {
+          "value": "remote",
+          "label": "Remote"
+        },
+        {
+          "value": "hybrid",
+          "label": "Hybrid"
+        },
+        {
+          "value": "onsite",
+          "label": "Onsite"
+        }
+      ],
+      "aliases": [
+        "Remote hybrid onsite preference",
+        "Work arrangement preference",
+        "Preferred work mode"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "preference",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "preferences.work_modes",
+      "order": 3
+    },
+    {
+      "id": "preferences.travel_willingness",
+      "question": "Are you willing to travel for work?",
+      "category_id": "employment_preferences",
+      "description": "Your general willingness to travel for business.",
+      "answer_type": "single_choice",
+      "choices": [
+        {
+          "value": "yes",
+          "label": "Yes"
+        },
+        {
+          "value": "limited",
+          "label": "Limited travel only"
+        },
+        {
+          "value": "no",
+          "label": "No"
+        }
+      ],
+      "aliases": [
+        "Willingness to travel",
+        "Travel willingness",
+        "Open to business travel"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "preference",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 4
+    },
+    {
+      "id": "preferences.preferred_work_locations",
+      "question": "What is your preferred primary work location?",
+      "category_id": "employment_preferences",
+      "description": "Your main preferred city, state/region, and country; preference locations are maintained in profile preferences.",
+      "answer_type": "location",
+      "choices": null,
+      "aliases": [
+        "Preferred work locations",
+        "Preferred locations",
+        "Where do you want to work?"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "preference",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "preferences.locations",
+      "order": 5
+    },
+    {
+      "id": "preferences.work_schedule",
+      "question": "Which work schedules are you available for?",
+      "category_id": "employment_preferences",
+      "description": "Select all schedules you would consider.",
+      "answer_type": "multi_choice",
+      "choices": [
+        {
+          "value": "standard_business_hours",
+          "label": "Standard business hours"
+        },
+        {
+          "value": "flexible_schedule",
+          "label": "Flexible schedule"
+        },
+        {
+          "value": "rotating_shifts",
+          "label": "Rotating shifts"
+        },
+        {
+          "value": "evening_shifts",
+          "label": "Evening shifts"
+        },
+        {
+          "value": "night_shifts",
+          "label": "Night shifts"
+        },
+        {
+          "value": "weekend_shifts",
+          "label": "Weekend shifts"
+        }
+      ],
+      "aliases": [
+        "Preferred work schedule",
+        "Schedule preference",
+        "Availability schedule"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "preference",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 6
+    },
+    {
+      "id": "work_authorization.status",
+      "question": "What is your current work authorization or visa status?",
+      "category_id": "work_authorization",
+      "description": "Describe your current legal work authorization for the relevant country exactly as you choose; never inferred from a resume or profile.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Work authorization status",
+        "Visa type",
+        "Immigration status",
+        "Employment authorization type"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "work_authorization",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 1
+    },
+    {
+      "id": "work_authorization.legally_authorized",
+      "question": "Are you legally authorized to work in the country where this job is located?",
+      "category_id": "work_authorization",
+      "description": "Answer strictly for the country where the application is located; never inferred from nationality, education, location, or other answers.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Are you authorized to work in this country?",
+        "Do you have the legal right to work here?",
+        "Authorized to work"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "work_authorization",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 2
+    },
+    {
+      "id": "work_authorization.sponsorship_required_now",
+      "question": "Do you now require employer visa sponsorship to work in the country where this job is located?",
+      "category_id": "work_authorization",
+      "description": "Ask only about current sponsorship need. This is intentionally separate from future sponsorship and is never inferred.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Do you currently require visa sponsorship?",
+        "Do you need sponsorship now?",
+        "Current sponsorship requirement"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "work_authorization",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 3
+    },
+    {
+      "id": "work_authorization.sponsorship_required_future",
+      "question": "Will you require employer visa sponsorship in the future?",
+      "category_id": "work_authorization",
+      "description": "Ask only about future sponsorship need. This is intentionally separate from current sponsorship and is never inferred.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Will you need sponsorship in the future?",
+        "Future sponsorship requirement",
+        "Will you require future visa sponsorship?"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "work_authorization",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 4
+    },
+    {
+      "id": "work_authorization.other_restrictions",
+      "question": "Are there any other legal restrictions on your authorization to work in the relevant country?",
+      "category_id": "work_authorization",
+      "description": "Examples include work-hour limits or employment conditions; answer explicitly and never infer.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Other employment authorization restrictions",
+        "Other work authorization restrictions"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "work_authorization",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 5
+    },
+    {
+      "id": "work_authorization.other_restrictions_details",
+      "question": "Please describe any other legal restrictions on your authorization to work.",
+      "category_id": "work_authorization",
+      "description": "Provide details only when you answered yes to other work authorization restrictions.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Describe work authorization restrictions",
+        "Employment authorization restriction details"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "work_authorization",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": {
+        "question_id": "work_authorization.other_restrictions",
+        "equals": true
+      },
+      "profile_source": null,
+      "order": 6
+    },
+    {
+      "id": "education.highest_level",
+      "question": "What is your highest level of education completed?",
+      "category_id": "education_professional",
+      "description": "Select your highest completed level; sourced from confirmed profile education when available.",
+      "answer_type": "single_choice",
+      "choices": [
+        {
+          "value": "high_school",
+          "label": "High school or equivalent"
+        },
+        {
+          "value": "associate",
+          "label": "Associate degree"
+        },
+        {
+          "value": "bachelor",
+          "label": "Bachelor's degree"
+        },
+        {
+          "value": "master",
+          "label": "Master's degree"
+        },
+        {
+          "value": "doctorate",
+          "label": "Doctorate"
+        },
+        {
+          "value": "professional_degree",
+          "label": "Professional degree"
+        },
+        {
+          "value": "other",
+          "label": "Other"
+        }
+      ],
+      "aliases": [
+        "Highest education level",
+        "Highest degree",
+        "Education level"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "professional_background",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "education",
+      "order": 1
+    },
+    {
+      "id": "education.degree",
+      "question": "What degree did you earn or are you pursuing?",
+      "category_id": "education_professional",
+      "description": "Name the degree as confirmed in your profile education entries; avoid conflicting duplicate copies.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Degree",
+        "Degree earned",
+        "Degree name"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "professional_background",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "education",
+      "order": 2
+    },
+    {
+      "id": "education.field_of_study",
+      "question": "What was your field of study or major?",
+      "category_id": "education_professional",
+      "description": "Your major or field of study from confirmed profile education.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Major",
+        "Field of study",
+        "Area of study"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "professional_background",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "education",
+      "order": 3
+    },
+    {
+      "id": "education.certifications",
+      "question": "Which professional certifications or licenses do you hold?",
+      "category_id": "education_professional",
+      "description": "List verified certifications or professional licenses; do not include license or credential numbers in this answer.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Professional certifications",
+        "Certifications and licenses",
+        "Licenses and certifications"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "professional_background",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "certifications",
+      "order": 4
+    },
+    {
+      "id": "experience.total_professional_experience",
+      "question": "How many total years of professional experience do you have?",
+      "category_id": "education_professional",
+      "description": "Use your confirmed professional history; do not infer tenure from unrelated dates.",
+      "answer_type": "numeric",
+      "choices": null,
+      "aliases": [
+        "Total years of experience",
+        "Years of professional experience",
+        "Total professional experience"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "professional_background",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "experience",
+      "order": 5
+    },
+    {
+      "id": "experience.relevant_experience",
+      "question": "How many years of directly relevant experience do you have for this type of role?",
+      "category_id": "education_professional",
+      "description": "Use verified experience relevant to the role type; this is distinct from total professional experience.",
+      "answer_type": "numeric",
+      "choices": null,
+      "aliases": [
+        "Relevant experience",
+        "Years of relevant experience",
+        "Related experience"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "professional_background",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "experience",
+      "order": 6
+    },
+    {
+      "id": "experience.leadership_experience",
+      "question": "Do you have leadership or people-management experience?",
+      "category_id": "education_professional",
+      "description": "Whether your confirmed professional experience includes formal leadership or people management.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Leadership experience",
+        "Management experience",
+        "People management experience"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "professional_background",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "experience",
+      "order": 7
+    },
+    {
+      "id": "compensation.desired_salary",
+      "question": "What is your desired annual salary?",
+      "category_id": "compensation",
+      "description": "Enter an explicit annual amount in your local currency; never inferred from a resume or profile.",
+      "answer_type": "numeric",
+      "choices": null,
+      "aliases": [
+        "Desired salary",
+        "Salary expectation",
+        "Expected salary",
+        "Target salary"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "compensation",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": "preferences.salary_expectations",
+      "order": 1
+    },
+    {
+      "id": "compensation.minimum_salary",
+      "question": "What is the minimum annual salary you would accept?",
+      "category_id": "compensation",
+      "description": "Enter an explicit minimum annual amount; never inferred from a resume or profile.",
+      "answer_type": "numeric",
+      "choices": null,
+      "aliases": [
+        "Minimum acceptable salary",
+        "Salary floor",
+        "Minimum salary"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "compensation",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": "preferences.salary_floor",
+      "order": 2
+    },
+    {
+      "id": "compensation.salary_range",
+      "question": "What annual salary range are you targeting?",
+      "category_id": "compensation",
+      "description": "Provide an explicit minimum and maximum annual range; never inferred from a resume or profile.",
+      "answer_type": "range",
+      "choices": null,
+      "aliases": [
+        "Salary range",
+        "Target compensation range",
+        "Expected salary range"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "compensation",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": "preferences.salary_expectations",
+      "order": 3
+    },
+    {
+      "id": "compensation.hourly_rate",
+      "question": "What hourly rate would you expect for this role?",
+      "category_id": "compensation",
+      "description": "Enter an explicit hourly rate expectation; never inferred from a resume or profile.",
+      "answer_type": "numeric",
+      "choices": null,
+      "aliases": [
+        "Hourly rate expectation",
+        "Hourly pay expectation",
+        "Expected hourly rate"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "compensation",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 4
+    },
+    {
+      "id": "compensation.flexibility",
+      "question": "How flexible are you on compensation?",
+      "category_id": "compensation",
+      "description": "Describe your compensation negotiation flexibility explicitly.",
+      "answer_type": "single_choice",
+      "choices": [
+        {
+          "value": "flexible",
+          "label": "Flexible"
+        },
+        {
+          "value": "negotiable",
+          "label": "Negotiable"
+        },
+        {
+          "value": "within_posted_range",
+          "label": "Within posted range"
+        },
+        {
+          "value": "firm",
+          "label": "Firm"
+        },
+        {
+          "value": "prefer_not_to_answer",
+          "label": "Prefer not to answer",
+          "is_decline": true
+        }
+      ],
+      "aliases": [
+        "Compensation flexibility",
+        "Salary flexibility",
+        "Negotiation flexibility"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "compensation",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 5
+    },
+    {
+      "id": "availability.start_date",
+      "question": "When are you available to start a new role?",
+      "category_id": "availability_relocation",
+      "description": "Earliest date you can begin a new role; reference preferences start_date when present.",
+      "answer_type": "date",
+      "choices": null,
+      "aliases": [
+        "Availability to start",
+        "Earliest start date",
+        "Start date",
+        "Available start date"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "preference",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "preferences.start_date",
+      "order": 1
+    },
+    {
+      "id": "availability.notice_period",
+      "question": "What is your notice period at your current job?",
+      "category_id": "availability_relocation",
+      "description": "How much notice you need to give before starting; reference preferences notice_period when present.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Notice period",
+        "How much notice do you need?",
+        "Required notice"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "preference",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "preferences.notice_period",
+      "order": 2
+    },
+    {
+      "id": "availability.relocation_willingness",
+      "question": "Are you willing to relocate for this role?",
+      "category_id": "availability_relocation",
+      "description": "Whether you are open to relocating for a position.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Willingness to relocate",
+        "Open to relocation",
+        "Willing to relocate"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "preference",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": "preferences.relocation",
+      "order": 3
+    },
+    {
+      "id": "availability.relocation_locations",
+      "question": "Which locations would you prefer to relocate to?",
+      "category_id": "availability_relocation",
+      "description": "List preferred relocation locations when you are willing to relocate.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Preferred relocation locations",
+        "Relocation preferences",
+        "Relocation locations"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "preference",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": {
+        "question_id": "availability.relocation_willingness",
+        "equals": true
+      },
+      "profile_source": null,
+      "order": 4
+    },
+    {
+      "id": "availability.travel_availability",
+      "question": "What travel availability or restrictions should employers know about?",
+      "category_id": "availability_relocation",
+      "description": "Describe constraints such as travel percentage, region, or scheduling restrictions; asked only when willing or open to limited travel.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Travel availability",
+        "Travel restrictions",
+        "Travel constraints"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "preference",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": {
+        "question_id": "preferences.travel_willingness",
+        "not_equals": "no"
+      },
+      "profile_source": null,
+      "order": 5
+    },
+    {
+      "id": "availability.shift_work_willingness",
+      "question": "Are you willing to work different shifts such as evenings, nights, weekends, or rotating schedules?",
+      "category_id": "availability_relocation",
+      "description": "Your availability for shift work beyond standard business hours.",
+      "answer_type": "single_choice",
+      "choices": [
+        {
+          "value": "yes",
+          "label": "Yes"
+        },
+        {
+          "value": "no",
+          "label": "No"
+        },
+        {
+          "value": "depends",
+          "label": "Depends on the schedule"
+        }
+      ],
+      "aliases": [
+        "Shift work willingness",
+        "Willingness to work shifts",
+        "Different shifts",
+        "Shift availability"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "preference",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 6
+    },
+    {
+      "id": "employment.previous_employment_with_employer",
+      "question": "Have you previously worked for this employer?",
+      "category_id": "employment_conflicts",
+      "description": "Employer-specific question; answer for the specific organization you are applying to.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Previous employment with this company",
+        "Have you worked here before?",
+        "Former employee"
+      ],
+      "required": false,
+      "onboarding_suitable": false,
+      "sensitivity": "none",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 1
+    },
+    {
+      "id": "employment.current_employment_with_employer",
+      "question": "Are you currently employed by this employer?",
+      "category_id": "employment_conflicts",
+      "description": "Employer-specific question about current employment with this organization.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Current employment with this company",
+        "Do you currently work here?",
+        "Current employee"
+      ],
+      "required": false,
+      "onboarding_suitable": false,
+      "sensitivity": "none",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 2
+    },
+    {
+      "id": "employment.relatives_at_employer",
+      "question": "Do you have any relatives or close personal relationships with employees at this organization?",
+      "category_id": "employment_conflicts",
+      "description": "Employer-specific conflict-of-interest disclosure; requires explicit confirmation and is never inferred.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Relatives employed by the organization",
+        "Family members at company",
+        "Relationship with employee"
+      ],
+      "required": false,
+      "onboarding_suitable": false,
+      "sensitivity": "legal",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 3
+    },
+    {
+      "id": "employment.potential_conflicts",
+      "question": "Do you have any potential conflicts of interest related to this employer or role?",
+      "category_id": "employment_conflicts",
+      "description": "Disclose any actual or potential conflict of interest for this employer or role; requires explicit confirmation.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Conflict of interest",
+        "Conflicts of interest",
+        "Potential conflict"
+      ],
+      "required": false,
+      "onboarding_suitable": false,
+      "sensitivity": "legal",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 4
+    },
+    {
+      "id": "employment.non_compete_restrictions",
+      "question": "Are you subject to a non-compete, non-solicitation, or other employment restriction?",
+      "category_id": "employment_conflicts",
+      "description": "Whether an existing agreement or legal restriction limits the work you can accept; requires explicit confirmation.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Non-compete agreement",
+        "Employment restrictions",
+        "Non-solicitation restriction",
+        "Non-compete"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "legal",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 5
+    },
+    {
+      "id": "employment.non_compete_details",
+      "question": "Please describe any non-compete, non-solicitation, or other employment restrictions.",
+      "category_id": "employment_conflicts",
+      "description": "Provide details only when you answered yes to employment restrictions.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Describe employment restrictions",
+        "Non-compete details",
+        "Restriction details"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "legal",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": {
+        "question_id": "employment.non_compete_restrictions",
+        "equals": true
+      },
+      "profile_source": null,
+      "order": 6
+    },
+    {
+      "id": "demographics.gender",
+      "question": "What is your gender identity?",
+      "category_id": "voluntary_demographics",
+      "description": "Optional voluntary self-identification. Never inferred from a name, resume, photograph, or other data; requires explicit confirmation per application.",
+      "answer_type": "single_choice",
+      "choices": [
+        {
+          "value": "woman",
+          "label": "Woman"
+        },
+        {
+          "value": "man",
+          "label": "Man"
+        },
+        {
+          "value": "nonbinary",
+          "label": "Non-binary"
+        },
+        {
+          "value": "self_describe",
+          "label": "Self-describe"
+        },
+        {
+          "value": "prefer_not_to_answer",
+          "label": "Prefer not to answer",
+          "is_decline": true
+        }
+      ],
+      "aliases": [
+        "Gender",
+        "Gender identity",
+        "Voluntary gender"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "voluntary_demographic",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 1
+    },
+    {
+      "id": "demographics.race",
+      "question": "How do you identify your race?",
+      "category_id": "voluntary_demographics",
+      "description": "Optional voluntary self-identification. Select all that apply or decline. Never inferred; requires explicit confirmation per application.",
+      "answer_type": "multi_choice",
+      "choices": [
+        {
+          "value": "american_indian_or_alaska_native",
+          "label": "American Indian or Alaska Native"
+        },
+        {
+          "value": "asian",
+          "label": "Asian"
+        },
+        {
+          "value": "black_or_african_american",
+          "label": "Black or African American"
+        },
+        {
+          "value": "native_hawaiian_or_pacific_islander",
+          "label": "Native Hawaiian or Other Pacific Islander"
+        },
+        {
+          "value": "white",
+          "label": "White"
+        },
+        {
+          "value": "other",
+          "label": "Other"
+        },
+        {
+          "value": "prefer_not_to_answer",
+          "label": "Prefer not to answer",
+          "is_decline": true
+        }
+      ],
+      "aliases": [
+        "Race",
+        "Racial identity",
+        "Voluntary race"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "voluntary_demographic",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 2
+    },
+    {
+      "id": "demographics.ethnicity",
+      "question": "Are you of Hispanic, Latino, or Spanish origin?",
+      "category_id": "voluntary_demographics",
+      "description": "Optional voluntary self-identification. Never inferred; requires explicit confirmation per application.",
+      "answer_type": "single_choice",
+      "choices": [
+        {
+          "value": "yes",
+          "label": "Yes"
+        },
+        {
+          "value": "no",
+          "label": "No"
+        },
+        {
+          "value": "prefer_not_to_answer",
+          "label": "Prefer not to answer",
+          "is_decline": true
+        }
+      ],
+      "aliases": [
+        "Ethnicity",
+        "Hispanic or Latino origin",
+        "Voluntary ethnicity"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "voluntary_demographic",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 3
+    },
+    {
+      "id": "demographics.disability_status",
+      "question": "Do you have a disability or condition that affects your ability to perform major life activities?",
+      "category_id": "voluntary_demographics",
+      "description": "Optional voluntary self-identification. Never inferred; requires explicit confirmation per application.",
+      "answer_type": "single_choice",
+      "choices": [
+        {
+          "value": "yes",
+          "label": "Yes"
+        },
+        {
+          "value": "no",
+          "label": "No"
+        },
+        {
+          "value": "prefer_not_to_answer",
+          "label": "Prefer not to answer",
+          "is_decline": true
+        }
+      ],
+      "aliases": [
+        "Disability status",
+        "Disability self-identification",
+        "Voluntary disability status"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "voluntary_demographic",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 4
+    },
+    {
+      "id": "demographics.veteran_status",
+      "question": "What is your veteran status?",
+      "category_id": "voluntary_demographics",
+      "description": "Optional voluntary self-identification. Never inferred; requires explicit confirmation per application.",
+      "answer_type": "single_choice",
+      "choices": [
+        {
+          "value": "protected_veteran",
+          "label": "Protected veteran"
+        },
+        {
+          "value": "active_duty",
+          "label": "Active duty service member"
+        },
+        {
+          "value": "reserve_or_national_guard",
+          "label": "Reserve or National Guard member"
+        },
+        {
+          "value": "not_a_veteran",
+          "label": "Not a veteran"
+        },
+        {
+          "value": "prefer_not_to_answer",
+          "label": "Prefer not to answer",
+          "is_decline": true
+        }
+      ],
+      "aliases": [
+        "Veteran status",
+        "Military service status",
+        "Voluntary veteran status"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "voluntary_demographic",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 5
+    },
+    {
+      "id": "demographics.other_self_identification",
+      "question": "Is there any other voluntary self-identification information you would like to provide?",
+      "category_id": "voluntary_demographics",
+      "description": "Optional free-text self-identification. Never inferred and never reused without explicit confirmation per application.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Other self-identification",
+        "Additional demographic information",
+        "Voluntary self-identification"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "voluntary_demographic",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 6
+    },
+    {
+      "id": "other.background_check_willingness",
+      "question": "Are you willing to undergo a background check?",
+      "category_id": "other_common",
+      "description": "Whether you are willing to undergo a background check if requested; requires explicit confirmation and is never inferred.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Background check consent",
+        "Willing to undergo a background check",
+        "Background check"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "legal",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 1
+    },
+    {
+      "id": "other.drug_screening_willingness",
+      "question": "Are you willing to undergo a drug screening?",
+      "category_id": "other_common",
+      "description": "Whether you are willing to undergo a drug screening if requested; requires explicit confirmation and is never inferred.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Drug screening consent",
+        "Willing to take a drug test",
+        "Drug test"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "legal",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 2
+    },
+    {
+      "id": "other.references_available",
+      "question": "Are professional references available upon request?",
+      "category_id": "other_common",
+      "description": "Whether you can provide professional references if requested; do not enter another person's contact details here.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "References available",
+        "Professional references availability",
+        "References upon request"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "none",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 3
+    },
+    {
+      "id": "other.how_heard",
+      "question": "How did you hear about this position?",
+      "category_id": "other_common",
+      "description": "Application-specific source; answer for the specific posting.",
+      "answer_type": "single_choice",
+      "choices": [
+        {
+          "value": "company_website",
+          "label": "Company website"
+        },
+        {
+          "value": "employee_referral",
+          "label": "Employee referral"
+        },
+        {
+          "value": "job_board",
+          "label": "Job board"
+        },
+        {
+          "value": "recruiter",
+          "label": "Recruiter"
+        },
+        {
+          "value": "social_media",
+          "label": "Social media"
+        },
+        {
+          "value": "other",
+          "label": "Other"
+        }
+      ],
+      "aliases": [
+        "How did you hear about us?",
+        "Referral source",
+        "Source of application"
+      ],
+      "required": false,
+      "onboarding_suitable": false,
+      "sensitivity": "none",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 4
+    },
+    {
+      "id": "other.how_heard_details",
+      "question": "Please specify how you heard about this position.",
+      "category_id": "other_common",
+      "description": "Provide details only when you selected Other as the source.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "How did you hear about us details",
+        "Referral details",
+        "Other source details"
+      ],
+      "required": false,
+      "onboarding_suitable": false,
+      "sensitivity": "none",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": {
+        "question_id": "other.how_heard",
+        "equals": "other"
+      },
+      "profile_source": null,
+      "order": 5
+    },
+    {
+      "id": "other.previous_application",
+      "question": "Have you previously applied for a position with this employer?",
+      "category_id": "other_common",
+      "description": "Employer-specific application history question; answer for this organization.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Previous application",
+        "Applied here before",
+        "Prior application to this employer"
+      ],
+      "required": false,
+      "onboarding_suitable": false,
+      "sensitivity": "none",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 6
+    },
+    {
+      "id": "other.driver_license",
+      "question": "Do you have a valid driver's license?",
+      "category_id": "other_common",
+      "description": "Yes/no availability only. Never enter a driver's license number in this answer.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Valid driver's license",
+        "Driver license availability",
+        "Driving license"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "personal_contact",
+      "reuse_policy": "reusable_after_approval",
+      "explicit_confirmation_required": false,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 7
+    },
+    {
+      "id": "other.minimum_age_confirmation",
+      "question": "Are you at least 18 years of age?",
+      "category_id": "other_common",
+      "description": "Legal age eligibility question; answer explicitly and never infer from other data.",
+      "answer_type": "boolean",
+      "choices": null,
+      "aliases": [
+        "Age 18 or older",
+        "Minimum age requirement",
+        "Are you 18?"
+      ],
+      "required": false,
+      "onboarding_suitable": true,
+      "sensitivity": "legal",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 8
+    },
+    {
+      "id": "other.additional_information",
+      "question": "Is there any other information you would like to share with the employer?",
+      "category_id": "other_common",
+      "description": "Optional application-specific free-text response; do not repeat sensitive identifiers.",
+      "answer_type": "text",
+      "choices": null,
+      "aliases": [
+        "Additional information",
+        "Anything else we should know?",
+        "Other information"
+      ],
+      "required": false,
+      "onboarding_suitable": false,
+      "sensitivity": "none",
+      "reuse_policy": "per_application_confirmation",
+      "explicit_confirmation_required": true,
+      "conditional_on": null,
+      "profile_source": null,
+      "order": 9
+    }
+  ]
+}

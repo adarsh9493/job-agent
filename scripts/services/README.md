@@ -69,6 +69,33 @@ read legacy `data/` or the backup ZIP. Optional `root=` parameters isolate tempo
 Resume extraction never infers work authorization, sponsorship, immigration status, salary
 expectations, or legal declarations.
 
+See [QUESTION_CATALOG.md](QUESTION_CATALOG.md) for the catalog schema, policy rules, and how to add
+questions/aliases. The catalog is shared, read-only, version-controlled data at
+`scripts/services/question_catalog.json`; it never contains personal answers or defaults.
+
+### `question_catalog_service`
+
+- `CATALOG_SCHEMA_VERSION`, `SUPPORTED_ANSWER_TYPES` (`single_choice`, `multi_choice`, `boolean`,
+  `text`, `numeric`, `date`, `range`, `location`), `SUPPORTED_SENSITIVITIES`,
+  `SUPPORTED_REUSE_POLICIES`, `VALID_ANSWER_SOURCES`, `VALID_ANSWER_SCOPES`,
+  `FORBIDDEN_DEFAULT_FIELDS`, `ALLOWED_PROFILE_SOURCES`.
+- `load_catalog(path=None)` — reads and validates the JSON catalog (default
+  `scripts/services/question_catalog.json`), raising `QuestionCatalogError` with clear aggregated
+  errors for unreadable/malformed catalogs.
+- `validate_catalog(catalog, source=...)` — validates schema/catalog versions, unique question and
+  category IDs, category references, answer types, choice definitions, aliases, conditional
+  references/cycles, sensitivity/reuse/explicit-confirmation combinations, demographic/legal
+  strict rules, forbidden default fields, and profile/preferences source boundaries; returns a
+  defensive deep copy.
+- `grouped_questions(catalog=None)` / `list_questions(catalog=None)` /
+  `get_question(question_id, catalog=None)` / `catalog_summary(catalog=None)` — return
+  categories/questions in predictable catalog order with defensive copies; loading never writes to
+  the catalog or personal profile.
+- The shipped catalog has **9 categories / 57 questions** in catalog version `1.0.0`. Only approved
+  non-sensitive answers may be reused; legal/immigration/compensation/voluntary-demographic entries
+  enforce explicit confirmation and per-application confirmation in metadata validation and in the
+  Answer Bank service (`_effective_status`/`approve_answer`).
+
 ### `answer_bank_service`
 
 Preserves schema version 1 (`version`, `updated_at`, `answers` as `question -> answer`) and the
@@ -76,25 +103,40 @@ existing matching algorithm (exact, normalized containment, token overlap). Appr
 in an optional top-level `metadata` map keyed by question, so legacy files stay readable and are
 never auto-approved.
 
+Optional Phase 1 metadata fields extend metadata without schema migration: `question_id`,
+`original_question`, `category`, `answer_type`, `sensitivity`, `reuse_policy`, `source`
+(`onboarding`/`application`/`manual`), `scope` (`global`/`application`), `catalog_version`,
+`confirmed_at`, `reviewed_at`, `structured_value`, and `explicit_confirmation_required`.
+`validate_answer_metadata(metadata, ...)` validates these fields. `add_question`/`update_answer`
+accept optional keyword-only `metadata=`; `confirm_new_answer` forwards it. Metadata is preserved
+across update/approve/revoke; editing resets approval and clears prior confirmed/reviewed dates.
+Application-scoped metadata is modeled but rejected by the global bank writer (application-specific
+answers stay in opportunity/workflow state in later phases).
+
 Statuses:
 
 - `approved` — explicitly approved by the user; may be reused automatically.
 - `needs_review` — new, edited, or legacy unapproved answer; ask the user before use.
 - `restricted` — legal/immigration/sensitive question; requires explicit confirmation per use and
-  can never be approved for automatic reuse.
+  can never be approved for automatic reuse. Sensitive metadata (`compensation`,
+  `work_authorization`, `legal`, `voluntary_demographic`, or `per_application_confirmation` policy)
+  also forces restricted handling even when the question wording does not match the regex.
 
 Functions:
 
 - `initialize(path=None, root=None)` — create an empty bank only if missing; never overwrite.
-- `add_question(question, answer, ...)` — add/replace; starts `needs_review` or `restricted`.
+- `validate_answer_metadata(metadata, *, question=None, catalog_entry=None)` — validates optional
+  metadata fields and sensitivity/reuse combinations.
+- `add_question(question, answer, ..., *, metadata=None)` — add/replace; starts `needs_review` or
+  `restricted`; optional catalog metadata is preserved.
 - `update_answer`, `delete_answer`, `list_answers`, `count`.
 - `find_similar(question, limit=3, approved_only=False, ...)` — ranked matches with `status`,
-  `approved`, `needs_confirmation`, `restricted`, timestamps.
+  `approved`, `needs_confirmation`, `restricted`, timestamps, and optional catalog metadata.
 - `retrieve_approved_answers(question, ...)` — approved-only results.
 - `answer_for_application(question, ...)` — returns an approved answer or
   `requires_confirmation: true` with pending candidates and a next step.
-- `confirm_new_answer(question, answer, approve=False, ...)` — save a user answer; only
-  explicit `approve=True` approves it (sensitive questions stay restricted).
+- `confirm_new_answer(question, answer, approve=False, ..., *, metadata=None)` — save a user
+  answer; only explicit `approve=True` approves it (sensitive questions/metadata stay restricted).
 - `approve_answer`, `revoke_approval`, `needs_review_questions`, `review`.
 - `summary(path=None, root=None)` — safe readiness counts only (no question/answer text).
 - `setup_guidance(...)` — setup instructions for a missing bank.
