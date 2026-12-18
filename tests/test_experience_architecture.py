@@ -1731,7 +1731,7 @@ class ExperienceBrowserUiTests(unittest.TestCase):
                         "Updated camera validation detail",
                     )
                     page.get_by_role("button", name="Confirm profile details").click()
-                    page.wait_for_selector("text=Add a saved answer", timeout=15000)
+                    page.wait_for_selector("text=Questionnaire progress", timeout=15000)
                     # Confirmed profile editor shows nested projects and keeps them editable.
                     page.locator("a[data-onboarding-step='profile']").click()
                     page.wait_for_selector("text=Complete your profile")

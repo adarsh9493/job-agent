@@ -344,7 +344,7 @@ STEP_MARKERS = {
     "resume": "Add your master resume",
     "review": "Review extracted information",
     "profile": "Complete your profile",
-    "answers": "Add a saved answer",
+    "answers": "Questionnaire progress",
     "preferences": "Target job titles",
     "readiness": "Profile readiness",
 }
@@ -535,7 +535,7 @@ class OnboardingBrowserTests(unittest.TestCase):
                     phone_input = page.locator("input[aria-label='Phone']")
                     name_input.fill("Unsaved Draft Name")
                     page.locator("a[data-onboarding-step='answers']").click()
-                    page.wait_for_selector("text=Add a saved answer")
+                    page.wait_for_selector("text=Questionnaire progress")
                     self.assertEqual(assert_ok(call(root, "GET", "/api/profile"))["profile"]
                                      ["identity"].get("legal_name", ""), "")
                     page.locator("a[data-onboarding-step='profile']").click()
@@ -554,7 +554,7 @@ class OnboardingBrowserTests(unittest.TestCase):
                     page.locator("input[aria-label='Email']").fill("fixture@example.com")
                     page.locator("input[aria-label='Phone']").fill("555-010-0100")
                     page.get_by_role("button", name="Save profile").click()
-                    page.wait_for_selector("text=Add a saved answer")
+                    page.wait_for_selector("text=Questionnaire progress")
                     page.locator("a[data-onboarding-step='profile']").click()
                     page.wait_for_selector("text=Complete your profile")
                     self.assertEqual(
@@ -566,59 +566,106 @@ class OnboardingBrowserTests(unittest.TestCase):
                         "fixture@example.com",
                     )
 
-                    # Answer Bank: approval and restricted statuses remain unchanged on navigation.
+                    # Answer Bank: canonical statuses remain unchanged on navigation.
                     page.locator("a[data-onboarding-step='answers']").click()
-                    page.wait_for_selector("text=Add a saved answer")
-                    page.locator("input[placeholder^='e.g., Will you require']").fill(
-                        "Willing to relocate?"
+                    page.wait_for_selector("text=Questionnaire progress")
+                    preferred_card = page.locator("[data-question-id='personal.preferred_name']")
+                    preferred_card.locator("input[type='text']").fill("Fixture Preferred")
+                    preferred_card.get_by_role("button", name="Save", exact=True).click()
+                    page.wait_for_selector(
+                        "[data-question-id='personal.preferred_name']"
+                        "[data-status='answered_needs_review']"
                     )
-                    page.locator("textarea[placeholder='Your answer']").fill("Yes")
-                    page.get_by_role("button", name="Add answer").click()
-                    page.wait_for_selector("text=needs review", timeout=5000)
-                    page.get_by_role("button", name="Approve", exact=True).first.click()
-                    page.wait_for_selector(".answer-item.answer-status-approved")
-                    page.locator("input[placeholder^='e.g., Will you require']").fill(
-                        "Do you require visa sponsorship?"
+                    preferred_card = page.locator("[data-question-id='personal.preferred_name']")
+                    preferred_card.get_by_role("button", name="Approve", exact=True).click()
+                    page.wait_for_selector(
+                        "[data-question-id='personal.preferred_name']"
+                        "[data-status='answered_approved']"
                     )
-                    page.locator("textarea[placeholder='Your answer']").fill("No")
-                    page.get_by_role("button", name="Add answer").click()
-                    page.wait_for_selector(".answer-item.answer-status-restricted")
+                    restricted_card = page.locator(
+                        "[data-question-id='work_authorization.legally_authorized']"
+                    )
+                    restricted_card.locator("input[type='radio'][value='true']").check()
+                    restricted_card.get_by_role("button", name="Save", exact=True).click()
+                    page.wait_for_selector("dialog.confirm-dialog[open]")
+                    page.locator(
+                        "dialog.confirm-dialog button.confirm-primary"
+                    ).click()
+                    page.wait_for_selector("dialog.confirm-dialog", state="detached")
+                    page.wait_for_selector(
+                        "[data-question-id='work_authorization.legally_authorized']"
+                        "[data-status='requires_confirmation']"
+                    )
                     page.locator("a[data-onboarding-step='preferences']").click()
                     page.wait_for_selector("text=Target job titles")
                     page.locator("a[data-onboarding-step='answers']").click()
-                    page.wait_for_selector("text=Add a saved answer")
-                    page.wait_for_selector(".answer-item.answer-status-approved")
+                    page.wait_for_selector("text=Questionnaire progress")
+                    page.wait_for_selector(
+                        "[data-question-id='personal.preferred_name']"
+                        "[data-status='answered_approved']"
+                    )
                     self.assertEqual(
-                        page.locator(".answer-item.answer-status-approved").count(), 1)
+                        page.locator(
+                            "[data-question-id='personal.preferred_name']"
+                            "[data-status='answered_approved']"
+                        ).count(),
+                        1,
+                    )
                     self.assertEqual(
-                        page.locator(".answer-item.answer-status-restricted").count(), 1)
+                        page.locator(
+                            "[data-question-id='work_authorization.legally_authorized']"
+                            "[data-status='requires_confirmation']"
+                        ).count(),
+                        1,
+                    )
                     listing = assert_ok(call(root, "GET", "/api/answers"))["answers"]
                     by_question = {item["question"]: item["status"] for item in listing}
-                    self.assertEqual(by_question["Willing to relocate?"], "approved")
-                    self.assertEqual(by_question["Do you require visa sponsorship?"],
-                                     "restricted")
+                    self.assertEqual(
+                        by_question["What name would you prefer to be called?"],
+                        "approved",
+                    )
+                    self.assertEqual(
+                        by_question[
+                            "Are you legally authorized to work in the country where "
+                            "this job is located?"
+                        ],
+                        "restricted",
+                    )
 
-                    # Unsaved Answer Bank edits survive step navigation without being saved.
-                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
-                    card.get_by_role("button", name="Edit", exact=True).click()
-                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
-                    card.locator("textarea[aria-label='Edit answer']").fill(
-                        "Yes, unsaved draft answer"
+                    # Unsaved questionnaire drafts survive step navigation without being saved.
+                    preferred_card = page.locator("[data-question-id='personal.preferred_name']")
+                    preferred_card.locator("input[type='text']").fill(
+                        "Fixture unsaved draft answer"
                     )
                     page.locator("a[data-onboarding-step='preferences']").click()
                     page.wait_for_selector("text=Target job titles")
                     page.locator("a[data-onboarding-step='answers']").click()
-                    page.wait_for_selector("text=Add a saved answer")
-                    edit_area = page.locator("textarea[aria-label='Edit answer']")
-                    edit_area.wait_for()
-                    self.assertEqual(edit_area.input_value(), "Yes, unsaved draft answer")
+                    page.wait_for_selector("text=Questionnaire progress")
+                    edit_input = page.locator(
+                        "[data-question-id='personal.preferred_name'] input[type='text']"
+                    )
+                    edit_input.wait_for()
+                    self.assertEqual(
+                        edit_input.input_value(), "Fixture unsaved draft answer"
+                    )
+                    self.assertEqual(
+                        assert_ok(call(root, "GET", "/api/questionnaire/questions/"
+                                       "personal.preferred_name"))["question"]
+                        ["answer_status"],
+                        "approved",
+                    )
                     stored = {
                         item["question"]: item
                         for item in assert_ok(call(root, "GET", "/api/answers"))["answers"]
                     }
-                    self.assertEqual(stored["Willing to relocate?"]["answer"], "Yes")
-                    self.assertEqual(stored["Willing to relocate?"]["status"], "approved")
-                    page.get_by_role("button", name="Cancel", exact=True).click()
+                    self.assertEqual(
+                        stored["What name would you prefer to be called?"]["answer"],
+                        "Fixture Preferred",
+                    )
+                    self.assertEqual(
+                        stored["What name would you prefer to be called?"]["status"],
+                        "approved",
+                    )
 
                     # Preferences: unsaved edits survive navigation, save persists.
                     page.locator("a[data-onboarding-step='preferences']").click()
@@ -626,7 +673,7 @@ class OnboardingBrowserTests(unittest.TestCase):
                     titles = page.locator("textarea[aria-label='Target job titles (optional)']")
                     titles.fill("ADAS Validation Engineer")
                     page.locator("a[data-onboarding-step='answers']").click()
-                    page.wait_for_selector("text=Add a saved answer")
+                    page.wait_for_selector("text=Questionnaire progress")
                     saved = assert_ok(call(root, "GET", "/api/preferences"))["preferences"]
                     self.assertNotIn("target_titles", saved)
                     page.locator("a[data-onboarding-step='preferences']").click()
@@ -694,11 +741,11 @@ class OnboardingBrowserTests(unittest.TestCase):
                     page.wait_for_selector("text=Welcome to Job Agent")
                     assert_navigator_numbering(self, page, "welcome")
                     page.locator("a[data-onboarding-step='answers']").click()
-                    page.wait_for_selector("text=Add a saved answer")
+                    page.wait_for_selector("text=Questionnaire progress")
                     page.locator("a[data-onboarding-step='preferences']").click()
                     page.wait_for_selector("text=Target job titles")
                     page.go_back()
-                    page.wait_for_selector("text=Add a saved answer")
+                    page.wait_for_selector("text=Questionnaire progress")
                     self.assertEqual(page.url, f"{base}#/onboarding/answers")
                     assert_navigator_numbering(self, page, "answers")
                     page.go_back()
@@ -706,7 +753,7 @@ class OnboardingBrowserTests(unittest.TestCase):
                     self.assertEqual(page.url, f"{base}#/onboarding/welcome")
                     assert_navigator_numbering(self, page, "welcome")
                     page.go_forward()
-                    page.wait_for_selector("text=Add a saved answer")
+                    page.wait_for_selector("text=Questionnaire progress")
                     self.assertEqual(page.url, f"{base}#/onboarding/answers")
                     assert_navigator_numbering(self, page, "answers")
                     page.go_forward()
@@ -834,7 +881,7 @@ class OnboardingBrowserTests(unittest.TestCase):
 
                     # Current invalid step keeps danger semantics and its numeric indicator.
                     page.locator("a[data-onboarding-step='answers']").click()
-                    page.wait_for_selector("text=Add a saved answer")
+                    page.wait_for_selector("text=Questionnaire progress")
                     assert_navigator_numbering(self, page, "answers")
                     invalid_current = page.locator(
                         "[data-onboarding-step-item='answers']"
@@ -903,7 +950,7 @@ class OnboardingBrowserTests(unittest.TestCase):
                         page.set_viewport_size({"width": width, "height": height})
                         page.goto(f"{base}#/onboarding/answers",
                                   wait_until="networkidle")
-                        page.wait_for_selector("text=Add a saved answer")
+                        page.wait_for_selector("text=Questionnaire progress")
                         assert_navigator_numbering(self, page, "answers")
                         overflow = page.evaluate("""() => ({
                           doc: document.documentElement.scrollWidth,
@@ -1061,15 +1108,20 @@ class OnboardingBrowserTests(unittest.TestCase):
                         "Alpha Edited Draft"
                     )
                     page.locator("a[data-onboarding-step='answers']").click()
-                    page.wait_for_selector("text=Add a saved answer")
-                    page.locator("input[placeholder^='e.g., Will you require']").fill(
-                        "Willing to relocate?"
+                    page.wait_for_selector("text=Questionnaire progress")
+                    preferred_card = page.locator("[data-question-id='personal.preferred_name']")
+                    preferred_card.locator("input[type='text']").fill("Fixture Preferred")
+                    preferred_card.get_by_role("button", name="Save", exact=True).click()
+                    page.wait_for_selector(
+                        "[data-question-id='personal.preferred_name']"
+                        "[data-status='answered_needs_review']"
                     )
-                    page.locator("textarea[placeholder='Your answer']").fill("Yes")
-                    page.get_by_role("button", name="Add answer").click()
-                    page.wait_for_selector("text=needs review", timeout=5000)
-                    page.get_by_role("button", name="Approve", exact=True).first.click()
-                    page.wait_for_selector(".answer-item.answer-status-approved")
+                    preferred_card = page.locator("[data-question-id='personal.preferred_name']")
+                    preferred_card.get_by_role("button", name="Approve", exact=True).click()
+                    page.wait_for_selector(
+                        "[data-question-id='personal.preferred_name']"
+                        "[data-status='answered_approved']"
+                    )
                     page.locator("a[data-onboarding-step='preferences']").click()
                     page.wait_for_selector("text=Target job titles")
                     page.locator(
@@ -1121,7 +1173,9 @@ class OnboardingBrowserTests(unittest.TestCase):
                         item["question"]: item["status"]
                         for item in assert_ok(call(root, "GET", "/api/answers"))["answers"]
                     }
-                    self.assertEqual(answers["Willing to relocate?"], "approved")
+                    self.assertEqual(
+                        answers["What name would you prefer to be called?"], "approved"
+                    )
                     saved_prefs = assert_ok(call(root, "GET", "/api/preferences"))[
                         "preferences"]
                     self.assertEqual(saved_prefs["target_titles"],
@@ -1151,7 +1205,7 @@ class OnboardingBrowserTests(unittest.TestCase):
 
                     # Confirming locks the master resume; later upload is rejected with explanation.
                     page.get_by_role("button", name="Confirm profile details").click()
-                    page.wait_for_selector("text=Add a saved answer", timeout=15000)
+                    page.wait_for_selector("text=Questionnaire progress", timeout=15000)
                     self.assertEqual(
                         profile_paths.profile_json(root).read_text(encoding="utf-8")
                         .count("Beta User") >= 1,

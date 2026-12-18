@@ -1152,15 +1152,25 @@ class UiAcceptanceBrowserTests(unittest.TestCase):
                     contact = page.locator(".card", has_text="Contact information").first
                     contact.locator("input").nth(0).fill("Fixture User")
                     page.get_by_role("button", name="Confirm profile details").click()
-                    page.wait_for_selector("text=Answer Bank", timeout=10000)
-                    page.locator("input[placeholder^='e.g., Will you require']").fill(
-                        "Willing to relocate?"
+                    preferred_card = page.locator(
+                        "[data-question-id='personal.preferred_name']"
                     )
-                    page.locator("textarea[placeholder='Your answer']").fill("Yes")
-                    page.get_by_role("button", name="Add answer").click()
-                    page.wait_for_selector("text=needs review", timeout=5000)
-                    page.get_by_role("button", name="Approve").first.click()
-                    page.wait_for_selector("text=approved", timeout=5000)
+                    preferred_card.locator("input[type='text']").fill("Fixture Preferred")
+                    preferred_card.get_by_role("button", name="Save", exact=True).click()
+                    page.wait_for_selector(
+                        "[data-question-id='personal.preferred_name']"
+                        "[data-status='answered_needs_review']",
+                        timeout=10000,
+                    )
+                    preferred_card = page.locator(
+                        "[data-question-id='personal.preferred_name']"
+                    )
+                    preferred_card.get_by_role("button", name="Approve", exact=True).click()
+                    page.wait_for_selector(
+                        "[data-question-id='personal.preferred_name']"
+                        "[data-status='answered_approved']",
+                        timeout=10000,
+                    )
                     page.get_by_role("button", name="Continue to preferences").click()
                     page.wait_for_selector("text=Target job titles", timeout=10000)
                     page.locator("textarea[aria-label='Target job titles (optional)']").fill(
@@ -1244,7 +1254,9 @@ class UiAcceptanceBrowserTests(unittest.TestCase):
 
                     # Answer Bank.
                     page.get_by_role("button", name="Answer Bank", exact=True).click()
-                    page.wait_for_selector("text=Willing to relocate?", timeout=15000)
+                    page.wait_for_selector(
+                        "text=What name would you prefer to be called?", timeout=15000
+                    )
                     page.wait_for_selector("text=Do you require visa sponsorship?", timeout=15000)
                     answer_text = page.locator(".answer-list").inner_text()
                     self.assertIn("approved", answer_text)

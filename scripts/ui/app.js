@@ -15,6 +15,9 @@ const state = {
   preferencesDraftDirty: false,
   answerNewDraft: null,
   answerEditDraft: null,
+  questionnaireDrafts: {},
+  questionnaireErrors: {},
+  questionnaireExpanded: {},
   toastTimer: null,
   opportunityKey: null,
 };
@@ -918,6 +921,7 @@ window.addEventListener("beforeunload", (event) => {
     || state.answerEditDraft
     || (state.answerNewDraft
         && (state.answerNewDraft.question || state.answerNewDraft.answer))
+    || hasUnsavedQuestionnaireDrafts()
   );
   if (!dirty) return undefined;
   event.preventDefault();
@@ -2251,12 +2255,1341 @@ function renderAnswerBankManager(container, options = {}) {
   refresh();
 }
 
+/* ---------------------------------------------------------------- canonical questionnaire (Phase 3A onboarding) */
+
+function hasUnsavedQuestionnaireDrafts() {
+  const drafts = state.questionnaireDrafts || {};
+  return Object.keys(drafts).some((questionId) => {
+    const entry = drafts[questionId];
+    return Boolean(entry && entry.dirty);
+  });
+}
+
+function cloneQuestionnaireValue(value) {
+  if (Array.isArray(value)) return value.slice();
+  if (value && typeof value === "object") return { ...value };
+  return value;
+}
+
+function safeQuestionDomId(value) {
+  return String(value || "question").replace(/[^A-Za-z0-9_-]/g, "-");
+}
+
+function questionnaireChoiceLabel(choice) {
+  if (!choice || typeof choice !== "object") return "";
+  const label = choice.label === undefined || choice.label === null ? choice.value : choice.label;
+  return String(label === undefined || label === null ? "" : label);
+}
+
+function isLongQuestionnaireText(question) {
+  const id = String((question && question.id) || "");
+  return id.endsWith("_details")
+    || id.endsWith("additional_information")
+    || id.endsWith("relocation_locations");
+}
+
+function questionIsProfileSourced(question) {
+  const q = question || {};
+  return Boolean(
+    q.profile_source
+    || q.source_of_truth
+    || q.from_source_of_truth
+    || q.origin === "profile"
+    || q.origin === "preferences"
+  );
+}
+
+function questionRequiresConfirmation(question) {
+  const q = question || {};
+  return Boolean(
+    q.explicit_confirmation_required === true
+    || q.reuse_policy === "per_application_confirmation"
+    || q.status === "requires_confirmation"
+    || q.status === "restricted"
+    || q.answer_status === "restricted"
+    || q.requires_confirmation === true
+  );
+}
+
+function questionIsConditionalInvalid(question) {
+  const q = question || {};
+  return Boolean(
+    q.conditional_invalid
+    || q.status === "conditional_unavailable"
+    || q.state === "conditional_unavailable"
+    || (q.available === false && q.answered === true)
+  );
+}
+
+function questionSourceInfo(question) {
+  const q = question || {};
+  const source = String(q.profile_source || q.source_of_truth || q.authoritative_source || "");
+  if (!source && q.origin !== "profile" && q.origin !== "preferences") return null;
+  const isPreferences = source.startsWith("preferences.") || q.origin === "preferences";
+  if (isPreferences) {
+    return {
+      kind: "preferences",
+      label: "Job Preferences",
+      detail: `Job Preferences (${source || "preferences"})`,
+      source: source || "preferences",
+      step: "preferences",
+      actionLabel: "Edit in Job Preferences",
+      badge: "From Job Preferences",
+    };
+  }
+  const isIdentity = source.startsWith("identity.");
+  return {
+    kind: isIdentity ? "profile" : "profile-section",
+    label: "Profile",
+    detail: isIdentity
+      ? `Profile (${source})`
+      : `Profile section (${source || "profile"})`,
+    source: source || "profile",
+    step: "profile",
+    actionLabel: "Edit in Profile",
+    badge: isIdentity ? "From Profile" : "From Profile section",
+  };
+}
+
+function questionStatusBadge(question) {
+  const q = question || {};
+  const status = String(q.status || q.state || "not_answered");
+  if (status === "answered_needs_review" || status === "needs_review") {
+    return { text: "Needs review", className: "pill-review" };
+  }
+  if (status === "answered_approved" || status === "approved") {
+    return { text: "Approved", className: "pill-approved" };
+  }
+  if (status === "answered_from_profile") {
+    return { text: "From source of truth", className: "pill-primary" };
+  }
+  if (status === "requires_confirmation" || status === "restricted") {
+    return { text: "Requires confirmation", className: "pill-restricted" };
+  }
+  if (status === "skipped") {
+    return { text: "Skipped", className: "pill-optional" };
+  }
+  if (status === "conditional_unavailable") {
+    return { text: "Conditional unavailable", className: "pill-restricted" };
+  }
+  return { text: "Not answered", className: "pill-neutral" };
+}
+
+function initialQuestionDraftValue(question) {
+  const q = question || {};
+  const raw = q.structured_value !== undefined ? q.structured_value : q.value;
+  const type = String(q.answer_type || "");
+  if (type === "boolean") {
+    return typeof raw === "boolean" ? raw : null;
+  }
+  if (type === "multi_choice") {
+    return Array.isArray(raw) ? raw.map((item) => String(item)) : [];
+  }
+  if (type === "single_choice") {
+    return typeof raw === "string" ? raw : "";
+  }
+  if (type === "range") {
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const min = raw.min === undefined || raw.min === null ? raw.minimum : raw.min;
+      const max = raw.max === undefined || raw.max === null ? raw.maximum : raw.max;
+      return {
+        min: min === undefined || min === null ? "" : String(min),
+        max: max === undefined || max === null ? "" : String(max),
+      };
+    }
+    if (Array.isArray(raw) && raw.length === 2) {
+      return { min: String(raw[0] ?? ""), max: String(raw[1] ?? "") };
+    }
+    return { min: "", max: "" };
+  }
+  if (raw === undefined || raw === null) return "";
+  return String(raw);
+}
+
+function normalizeQuestionDraft(question, draftValue) {
+  const q = question || {};
+  const type = String(q.answer_type || "");
+  const choices = Array.isArray(q.choices) ? q.choices : [];
+
+  if (type === "boolean") {
+    if (typeof draftValue !== "boolean") {
+      return { valid: false, error: "Choose Yes or No." };
+    }
+    return { valid: true, value: draftValue, display: draftValue ? "Yes" : "No" };
+  }
+
+  if (type === "text" || type === "location") {
+    const text = String(draftValue ?? "").trim();
+    if (!text) {
+      return { valid: false, error: type === "location" ? "Enter a location." : "Enter an answer." };
+    }
+    return { valid: true, value: text, display: text };
+  }
+
+  if (type === "date") {
+    const text = String(draftValue ?? "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+      return { valid: false, error: "Enter a date in YYYY-MM-DD format." };
+    }
+    return { valid: true, value: text, display: text };
+  }
+
+  if (type === "numeric") {
+    const text = String(draftValue ?? "").trim();
+    if (!text) return { valid: false, error: "Enter a number." };
+    const number = Number(text);
+    if (!Number.isFinite(number)) {
+      return { valid: false, error: "Enter a finite number." };
+    }
+    return { valid: true, value: number, display: text };
+  }
+
+  if (type === "range") {
+    const range = draftValue && typeof draftValue === "object" && !Array.isArray(draftValue)
+      ? draftValue : {};
+    const minText = String(range.min ?? "").trim();
+    const maxText = String(range.max ?? "").trim();
+    if (!minText || !maxText) {
+      return { valid: false, error: "Enter both a minimum and a maximum value." };
+    }
+    const min = Number(minText);
+    const max = Number(maxText);
+    if (!Number.isFinite(min) || !Number.isFinite(max)) {
+      return { valid: false, error: "Enter finite numbers for minimum and maximum." };
+    }
+    if (min > max) {
+      return { valid: false, error: "Minimum must not exceed maximum." };
+    }
+    return {
+      valid: true,
+      value: { min, max },
+      display: `${minText} to ${maxText}`,
+    };
+  }
+
+  if (type === "single_choice") {
+    const selected = typeof draftValue === "string" ? draftValue : "";
+    if (!selected) return { valid: false, error: "Choose an option." };
+    const choice = choices.find((item) => String(item.value) === selected);
+    if (!choice) return { valid: false, error: "Choose one of the available options." };
+    return { valid: true, value: choice.value, display: questionnaireChoiceLabel(choice) };
+  }
+
+  if (type === "multi_choice") {
+    const selected = Array.isArray(draftValue) ? draftValue.map((item) => String(item)) : [];
+    if (!selected.length) return { valid: false, error: "Select at least one option." };
+    const selectedSet = new Set(selected);
+    const ordered = choices.filter((item) => selectedSet.has(String(item.value)));
+    if (ordered.length !== selectedSet.size) {
+      return { valid: false, error: "One or more selected options are not available." };
+    }
+    return {
+      valid: true,
+      value: ordered.map((item) => item.value),
+      display: ordered.map((item) => questionnaireChoiceLabel(item)).join(", "),
+    };
+  }
+
+  return { valid: false, error: "This answer type is not supported by the questionnaire interface." };
+}
+
+function describeQuestionCondition(question, questionMap) {
+  const q = question || {};
+  const condition = q.conditional_on;
+  if (!condition || typeof condition !== "object") {
+    return "This question is available only when its prerequisite condition is satisfied.";
+  }
+  const parentId = String(condition.question_id || "");
+  const parent = questionMap && questionMap[parentId] ? questionMap[parentId] : null;
+  const parentLabel = parent && parent.question ? String(parent.question) : (parentId || "the prerequisite question");
+  let operator = condition.operator;
+  let expected = condition.value;
+  if (!operator) {
+    operator = ["equals", "not_equals", "in", "answered"].find((key) =>
+      Object.prototype.hasOwnProperty.call(condition, key)
+    );
+    if (operator) expected = condition[operator];
+  }
+  const labelFor = (value) => {
+    if (typeof value === "boolean") return value ? "Yes" : "No";
+    if (parent && Array.isArray(parent.choices)) {
+      const match = parent.choices.find((choice) => String(choice.value) === String(value));
+      if (match) return questionnaireChoiceLabel(match);
+    }
+    return String(value);
+  };
+  if (operator === "equals") return `Available when “${parentLabel}” is “${labelFor(expected)}”.`;
+  if (operator === "not_equals") return `Available when “${parentLabel}” is not “${labelFor(expected)}”.`;
+  if (operator === "in") {
+    const values = Array.isArray(expected) ? expected.map(labelFor) : [labelFor(expected)];
+    return `Available when “${parentLabel}” is one of: ${values.join(", ")}.`;
+  }
+  if (operator === "answered") {
+    return expected === false
+      ? `Available when “${parentLabel}” has not been answered.`
+      : `Available once “${parentLabel}” has been answered.`;
+  }
+  return `Available only when the prerequisite “${parentLabel}” is satisfied.`;
+}
+
+function staleReasonLabel(reason) {
+  const key = String(reason || "");
+  const labels = {
+    catalog_version_changed: "saved with a different catalog version",
+    answer_value_not_valid_for_current_catalog: "saved value is not valid for the current catalog",
+    catalog_policy_requires_confirmation: "current catalog policy requires explicit confirmation",
+    conditional_prerequisite_not_satisfied: "conditional prerequisite is not currently satisfied",
+    conditional_approval_dependency_changed: "conditional approval dependency changed",
+    conditional_approval_invalidated: "conditional approval was invalidated",
+    question_id_not_in_catalog: "question is no longer in the catalog",
+  };
+  return labels[key] || key.replace(/_/g, " ") || "review required";
+}
+
+function renderCanonicalQuestionnaire(container, options = {}) {
+  const settings = options || {};
+  clear(container);
+  const mount = el("div", { class: "questionnaire" });
+  container.appendChild(mount);
+
+  if (!state.questionnaireDrafts || typeof state.questionnaireDrafts !== "object") {
+    state.questionnaireDrafts = {};
+  }
+  if (!state.questionnaireErrors || typeof state.questionnaireErrors !== "object") {
+    state.questionnaireErrors = {};
+  }
+  if (!state.questionnaireExpanded || typeof state.questionnaireExpanded !== "object") {
+    state.questionnaireExpanded = {};
+  }
+
+  let snapshot = null;
+  let progressData = null;
+  let staleData = null;
+  let loading = true;
+  let fatalError = "";
+  let refreshError = "";
+  let fetching = false;
+  let questionMap = {};
+  let endpointStaleMap = new Map();
+  let interactionSerial = 0;
+  const localBusy = {};
+
+  function staleEntries() {
+    const fromEndpoint = staleData && Array.isArray(staleData.answers) ? staleData.answers : [];
+    const fromSnapshot = snapshot && Array.isArray(snapshot.stale_answers) ? snapshot.stale_answers : [];
+    const list = fromEndpoint.length ? fromEndpoint : fromSnapshot;
+    const count = Math.max(
+      fromEndpoint.length,
+      fromSnapshot.length,
+      Number(progressData && Array.isArray(progressData.stale_answers)
+        ? progressData.stale_answers.length : 0) || 0
+    );
+    return { list, count };
+  }
+
+  async function fetchAll() {
+    const [snap, progress, stale] = await Promise.all([
+      api("GET", "/api/questionnaire?onboarding_only=true&apply_conditions=false"),
+      api("GET", "/api/questionnaire/progress?onboarding_only=true"),
+      api("GET", "/api/questionnaire/stale"),
+    ]);
+    if (!snap || !Array.isArray(snap.categories)) {
+      throw new Error("The questionnaire response was malformed.");
+    }
+    snapshot = snap;
+    progressData = progress || {};
+    staleData = stale || { answers: [] };
+  }
+
+  async function refreshAfterMutation() {
+    try {
+      await fetchAll();
+      fatalError = "";
+      refreshError = "";
+    } catch (error) {
+      refreshError = errorMessage(error);
+    }
+    renderAll();
+    await refreshStartupSnapshot();
+  }
+
+  async function loadQuestionnaire(loadOptions = {}) {
+    if (fetching) return;
+    fetching = true;
+    if (loadOptions.initial || !snapshot) {
+      loading = true;
+      renderAll();
+    }
+    try {
+      await fetchAll();
+      fatalError = "";
+      refreshError = "";
+      loading = false;
+    } catch (error) {
+      loading = false;
+      if (snapshot) refreshError = errorMessage(error);
+      else fatalError = errorMessage(error);
+    } finally {
+      fetching = false;
+      renderAll();
+    }
+  }
+
+  function setCardBusy(card, busy) {
+    if (!card) return;
+    card.setAttribute("aria-busy", busy ? "true" : "false");
+    if (!busy) return;
+    card.querySelectorAll("input, textarea, select, button").forEach((node) => {
+      node.disabled = true;
+    });
+  }
+
+  function buildControl(q, draftValue, onChange, controlOptions = {}) {
+    const disabled = Boolean(controlOptions.disabled);
+    const errorId = controlOptions.errorId || "";
+    const type = String(q.answer_type || "");
+    const choices = Array.isArray(q.choices) ? q.choices : [];
+    const domBase = `questionnaire-${safeQuestionDomId(q.id)}`;
+    const describedBy = errorId || null;
+
+    if (type === "boolean") {
+      const group = el("fieldset", {
+        class: "questionnaire-control-group questionnaire-boolean-group",
+        attrs: {
+          disabled: disabled ? true : null,
+          "aria-describedby": describedBy,
+        },
+      });
+      group.appendChild(el("legend", { class: "sr-only", text: String(q.question || q.id || "") }));
+      [["Yes", true], ["No", false]].forEach(([label, boolValue], index) => {
+        const id = `${domBase}-bool-${index}`;
+        const input = el("input", {
+          type: "radio",
+          id,
+          name: `${domBase}-boolean`,
+          value: boolValue ? "true" : "false",
+          checked: draftValue === boolValue,
+          disabled,
+        });
+        input.addEventListener("change", () => {
+          if (input.checked) onChange(boolValue);
+        });
+        group.appendChild(el("label", { class: "radio-item questionnaire-radio-item", attrs: { for: id } }, [
+          input,
+          el("span", { text: label }),
+        ]));
+      });
+      return group;
+    }
+
+    if (type === "single_choice") {
+      const id = `${domBase}-select`;
+      const select = el("select", { id, disabled, attrs: { "aria-describedby": describedBy } });
+      const current = typeof draftValue === "string" ? draftValue : "";
+      select.appendChild(el("option", {
+        value: "",
+        text: "Select an option",
+        disabled: true,
+        selected: current === "",
+      }));
+      choices.forEach((choice) => {
+        const value = String(choice.value);
+        const option = el("option", {
+          value,
+          text: questionnaireChoiceLabel(choice),
+          selected: current === value,
+        });
+        if (choice.is_decline) option.dataset.decline = "true";
+        select.appendChild(option);
+      });
+      select.addEventListener("change", () => onChange(select.value));
+      return el("div", { class: "questionnaire-control" }, [
+        el("label", { class: "sr-only", attrs: { for: id }, text: String(q.question || q.id || "") }),
+        select,
+      ]);
+    }
+
+    if (type === "multi_choice") {
+      const selected = new Set(Array.isArray(draftValue) ? draftValue.map((item) => String(item)) : []);
+      const group = el("fieldset", {
+        class: "questionnaire-control-group questionnaire-multi-group",
+        attrs: {
+          disabled: disabled ? true : null,
+          "aria-describedby": describedBy,
+        },
+      });
+      group.appendChild(el("legend", { class: "sr-only", text: String(q.question || q.id || "") }));
+      const grid = el("div", { class: "checkbox-grid questionnaire-checkbox-grid" });
+      choices.forEach((choice, index) => {
+        const id = `${domBase}-choice-${index}`;
+        const value = String(choice.value);
+        const input = el("input", {
+          type: "checkbox",
+          id,
+          name: `${domBase}-multi`,
+          value,
+          checked: selected.has(value),
+          disabled,
+        });
+        input.addEventListener("change", () => {
+          if (input.checked) selected.add(value);
+          else selected.delete(value);
+          const ordered = choices
+            .filter((item) => selected.has(String(item.value)))
+            .map((item) => item.value);
+          onChange(ordered);
+        });
+        const labelClass = "checkbox-item questionnaire-checkbox-item"
+          + (choice.is_decline ? " questionnaire-decline-option" : "");
+        const label = el("label", { class: labelClass, attrs: { for: id } }, [
+          input,
+          el("span", { text: questionnaireChoiceLabel(choice) }),
+        ]);
+        if (choice.is_decline) label.dataset.decline = "true";
+        grid.appendChild(label);
+      });
+      group.appendChild(grid);
+      return group;
+    }
+
+    if (type === "range") {
+      const current = draftValue && typeof draftValue === "object" && !Array.isArray(draftValue)
+        ? draftValue : { min: "", max: "" };
+      const minId = `${domBase}-min`;
+      const maxId = `${domBase}-max`;
+      const group = el("fieldset", {
+        class: "questionnaire-control-group questionnaire-range-group",
+        attrs: {
+          disabled: disabled ? true : null,
+          "aria-describedby": describedBy,
+        },
+      });
+      group.appendChild(el("legend", { class: "sr-only", text: String(q.question || q.id || "") }));
+      const fields = el("div", { class: "questionnaire-range-fields" });
+      const minInput = el("input", {
+        type: "number",
+        id: minId,
+        value: String(current.min ?? ""),
+        step: "any",
+        inputmode: "decimal",
+        disabled,
+      });
+      const maxInput = el("input", {
+        type: "number",
+        id: maxId,
+        value: String(current.max ?? ""),
+        step: "any",
+        inputmode: "decimal",
+        disabled,
+      });
+      minInput.addEventListener("input", () => onChange({ min: minInput.value, max: maxInput.value }));
+      maxInput.addEventListener("input", () => onChange({ min: minInput.value, max: maxInput.value }));
+      fields.appendChild(el("div", { class: "field questionnaire-range-field" }, [
+        el("label", { attrs: { for: minId }, text: "Minimum" }),
+        minInput,
+      ]));
+      fields.appendChild(el("div", { class: "field questionnaire-range-field" }, [
+        el("label", { attrs: { for: maxId }, text: "Maximum" }),
+        maxInput,
+      ]));
+      group.appendChild(fields);
+      return group;
+    }
+
+    if (type === "text" || type === "location") {
+      const id = `${domBase}-text`;
+      const value = typeof draftValue === "string" ? draftValue : String(draftValue ?? "");
+      const control = isLongQuestionnaireText(q)
+        ? el("textarea", {
+            id,
+            value,
+            rows: 3,
+            disabled,
+            attrs: { "aria-describedby": describedBy },
+          })
+        : el("input", {
+            type: "text",
+            id,
+            value,
+            disabled,
+            attrs: { "aria-describedby": describedBy },
+          });
+      control.addEventListener("input", () => onChange(control.value));
+      return el("div", { class: "questionnaire-control" }, [
+        el("label", { class: "sr-only", attrs: { for: id }, text: String(q.question || q.id || "") }),
+        control,
+      ]);
+    }
+
+    if (type === "numeric") {
+      const id = `${domBase}-numeric`;
+      const input = el("input", {
+        type: "number",
+        id,
+        value: typeof draftValue === "string" ? draftValue : String(draftValue ?? ""),
+        step: "any",
+        inputmode: "decimal",
+        disabled,
+        attrs: { "aria-describedby": describedBy },
+      });
+      input.addEventListener("input", () => onChange(input.value));
+      return el("div", { class: "questionnaire-control" }, [
+        el("label", { class: "sr-only", attrs: { for: id }, text: String(q.question || q.id || "") }),
+        input,
+      ]);
+    }
+
+    if (type === "date") {
+      const id = `${domBase}-date`;
+      const input = el("input", {
+        type: "date",
+        id,
+        value: typeof draftValue === "string" ? draftValue : String(draftValue ?? ""),
+        disabled,
+        attrs: { "aria-describedby": describedBy },
+      });
+      input.addEventListener("input", () => onChange(input.value));
+      input.addEventListener("change", () => onChange(input.value));
+      return el("div", { class: "questionnaire-control" }, [
+        el("label", { class: "sr-only", attrs: { for: id }, text: String(q.question || q.id || "") }),
+        input,
+      ]);
+    }
+
+    return el("p", { class: "small muted", text: "This answer type is not supported by the questionnaire interface." });
+  }
+
+  function buildQuestionCard(q) {
+    const qid = String(q.id || "");
+    const domBase = `questionnaire-${safeQuestionDomId(qid)}`;
+    const labelId = `${domBase}-label`;
+    const errorId = `${domBase}-error`;
+    const profileSourced = questionIsProfileSourced(q);
+    const conditionalInvalid = !profileSourced && questionIsConditionalInvalid(q);
+    const unavailableUnanswered = !profileSourced && !conditionalInvalid && q.available === false;
+    const restricted = questionRequiresConfirmation(q);
+    const skipped = !profileSourced && !conditionalInvalid && (q.skipped === true || q.status === "skipped");
+    const answeredBank = !profileSourced && q.answered === true;
+    const currentStatus = String(q.status || q.state || "not_answered");
+    const busy = Boolean(localBusy[qid]);
+
+    let draftValue = cloneQuestionnaireValue(initialQuestionDraftValue(q));
+    let editEpoch = 0;
+    const existingDraft = !profileSourced ? state.questionnaireDrafts[qid] : null;
+    if (existingDraft && existingDraft.dirty) {
+      draftValue = cloneQuestionnaireValue(existingDraft.value);
+    }
+
+    const cardClasses = ["questionnaire-question"];
+    if (restricted) cardClasses.push("question-restricted");
+    if (unavailableUnanswered) cardClasses.push("question-disabled");
+    if (conditionalInvalid) cardClasses.push("question-conditional-invalid");
+    if (profileSourced) cardClasses.push("question-source-card");
+    if (skipped) cardClasses.push("question-skipped");
+    const card = el("article", {
+      class: cardClasses.join(" "),
+      dataset: {
+        questionId: qid,
+        answerType: String(q.answer_type || ""),
+        status: currentStatus,
+        categoryId: String(q.category_id || ""),
+        sensitivity: String(q.sensitivity || ""),
+        reusePolicy: String(q.reuse_policy || ""),
+      },
+      attrs: { "aria-labelledby": labelId },
+    });
+
+    const head = el("div", { class: "questionnaire-question-head" });
+    const titleWrap = el("div", { class: "questionnaire-question-title" });
+    titleWrap.appendChild(el("h3", {
+      class: "questionnaire-question-text",
+      attrs: { id: labelId },
+      text: String(q.question || qid),
+    }));
+    if (q.description) {
+      titleWrap.appendChild(el("p", {
+        class: "questionnaire-question-description small muted",
+        text: String(q.description),
+      }));
+    }
+    head.appendChild(titleWrap);
+
+    const badge = (text, className) => el("span", { class: `pill ${className || "pill-neutral"}`, text });
+    const badges = el("div", { class: "questionnaire-question-badges" });
+    badges.appendChild(badge(q.required ? "Required" : "Optional", q.required ? "pill-primary" : "pill-neutral"));
+    badges.appendChild(badge(
+      restricted ? "Restricted — confirmation required" : "Reusable after approval",
+      restricted ? "pill-restricted" : "pill-neutral"
+    ));
+    const statusBadge = questionStatusBadge(q);
+    badges.appendChild(badge(statusBadge.text, statusBadge.className));
+    const sourceInfo = questionSourceInfo(q);
+    if (sourceInfo) badges.appendChild(badge(sourceInfo.badge, "pill-primary"));
+    head.appendChild(badges);
+    card.appendChild(head);
+
+    if (profileSourced) {
+      const info = sourceInfo || {
+        label: "the authoritative source",
+        detail: String(q.profile_source || q.source_of_truth || "authoritative source"),
+        step: "profile",
+        actionLabel: "Edit in Profile",
+      };
+      card.appendChild(el("p", {
+        class: "questionnaire-source-note small muted",
+        text: `Authoritative source: ${info.detail}`,
+      }));
+      const mappedUnsupported = q.source_mapping_supported === false;
+      const mappingError = String(q.source_mapping_error || (mappedUnsupported ? (q.reason || "") : "") || "");
+      const valueText = q.answered ? String(q.display_value ?? q.answer ?? "").trim() : "";
+      if (q.answered) {
+        card.appendChild(el("div", {
+          class: "questionnaire-readonly-value",
+          text: valueText || "(empty value)",
+        }));
+      } else if (!mappedUnsupported) {
+        card.appendChild(el("p", {
+          class: "small muted questionnaire-source-empty",
+          text: `No value is currently set in ${info.label}.`,
+        }));
+      } else {
+        card.appendChild(el("p", {
+          class: "small muted questionnaire-source-empty",
+          text: "No value is available from the authoritative source.",
+        }));
+      }
+      if (mappedUnsupported || mappingError) {
+        card.appendChild(inlineAlert(
+          mappingError || "This profile section is structured data and cannot populate this question without inference.",
+          "warning"
+        ));
+      }
+      const actions = el("div", { class: "questionnaire-actions" });
+      actions.appendChild(linkButton(info.actionLabel, onboardingHash(info.step || "profile"), {
+        className: "button button-secondary button-small",
+        icon: "edit",
+      }));
+      card.appendChild(actions);
+      return card;
+    }
+
+    const combinedReasons = [];
+    if (Array.isArray(q.stale_reasons)) combinedReasons.push(...q.stale_reasons);
+    const endpointEntry = endpointStaleMap.get(qid)
+      || endpointStaleMap.get(`text:${String(q.question || "")}`);
+    if (endpointEntry && Array.isArray(endpointEntry.reasons)) {
+      combinedReasons.push(...endpointEntry.reasons);
+    }
+    const uniqueReasons = Array.from(new Set(
+      combinedReasons.filter(Boolean).map((item) => String(item))
+    ));
+    const nonConditionalReasons = uniqueReasons.filter((reason) => !reason.startsWith("conditional_"));
+
+    if (conditionalInvalid) {
+      let warningText = String(
+        q.reason
+        || "Conditional prerequisite is not currently satisfied; the saved answer is preserved for review and requires renewed approval or confirmation once the prerequisite is valid again."
+      );
+      if (nonConditionalReasons.length) {
+        warningText += " Additional issues: " + nonConditionalReasons.map(staleReasonLabel).join("; ") + ".";
+      }
+      warningText += " Renewed approval or fresh confirmation may be required after the prerequisite becomes valid again.";
+      warningText += " This preserved answer cannot be approved or reused while unavailable.";
+      card.appendChild(inlineAlert(warningText, "warning"));
+      card.appendChild(el("p", {
+        class: "questionnaire-conditional-note small muted",
+        text: describeQuestionCondition(q, questionMap),
+      }));
+    } else if (uniqueReasons.length) {
+      card.appendChild(inlineAlert(
+        `This saved answer is out of alignment with the current catalog: ${uniqueReasons.map(staleReasonLabel).join("; ")}. Review or update it before relying on it.`,
+        "warning"
+      ));
+    }
+    if (unavailableUnanswered) {
+      card.appendChild(el("p", {
+        class: "questionnaire-conditional-note small muted",
+        text: describeQuestionCondition(q, questionMap),
+      }));
+    }
+    if (restricted) {
+      card.appendChild(el("p", { class: "answer-restricted-note questionnaire-restricted-note" }, [
+        icon("shield", 14),
+        el("span", {
+          text: answeredBank
+            ? "Restricted answer: fresh confirmation is required each time it is used in an application. It cannot be approved for automatic reuse."
+            : "Restricted question: saving an answer requires a fresh confirmation, and it cannot be approved for automatic reuse.",
+        }),
+      ]));
+    }
+
+    const errorMount = el("div", {
+      class: "questionnaire-question-error",
+      attrs: { id: errorId, role: "alert" },
+    });
+    card.appendChild(errorMount);
+    const renderCardError = () => {
+      clear(errorMount);
+      const message = state.questionnaireErrors[qid];
+      if (message) errorMount.appendChild(inlineAlert(String(message), "error"));
+    };
+    renderCardError();
+
+    const setDraftValue = (nextValue) => {
+      draftValue = cloneQuestionnaireValue(nextValue);
+      editEpoch += 1;
+      interactionSerial += 1;
+      state.questionnaireDrafts[qid] = {
+        value: cloneQuestionnaireValue(draftValue),
+        dirty: true,
+      };
+      if (Object.prototype.hasOwnProperty.call(state.questionnaireErrors, qid)) {
+        delete state.questionnaireErrors[qid];
+        renderCardError();
+      }
+    };
+
+    let saveButton = null;
+
+    async function handleSave() {
+      if (localBusy[qid]) return;
+      const usesUpdate = answeredBank;
+      const normalized = normalizeQuestionDraft(q, draftValue);
+      if (!normalized.valid) {
+        state.questionnaireErrors[qid] = normalized.error;
+        renderCardError();
+        return;
+      }
+      let finalNormalized = normalized;
+      if (restricted) {
+        localBusy[qid] = "confirming";
+        const requestEpoch = editEpoch;
+        const serialAtOpen = interactionSerial;
+        const rawSnapshot = JSON.stringify(draftValue);
+        const valueFingerprint = JSON.stringify(normalized.value);
+        const accepted = await confirmAction({
+          title: "Confirm restricted answer",
+          message: `Question:\n${q.question}\n\nAnswer:\n${normalized.display}\n\nThis answer is restricted. Fresh confirmation is required each time it is used in an application. It cannot be approved for automatic reuse.`,
+          confirmLabel: usesUpdate ? "Update restricted answer" : "Save restricted answer",
+          cancelLabel: "Cancel",
+          tone: "danger",
+        });
+        if (!accepted) {
+          delete localBusy[qid];
+          if (saveButton && typeof saveButton.focus === "function") saveButton.focus();
+          return;
+        }
+        const afterConfirm = normalizeQuestionDraft(q, draftValue);
+        const currentRaw = JSON.stringify(draftValue);
+        if (
+          editEpoch !== requestEpoch
+          || interactionSerial !== serialAtOpen
+          || currentRaw !== rawSnapshot
+          || !afterConfirm.valid
+          || JSON.stringify(afterConfirm.value) !== valueFingerprint
+        ) {
+          delete localBusy[qid];
+          state.questionnaireErrors[qid] = "The answer changed while confirmation was open. Review the answer and save again.";
+          renderAll();
+          return;
+        }
+        finalNormalized = afterConfirm;
+      }
+
+      localBusy[qid] = usesUpdate ? "updating" : "saving";
+      setCardBusy(card, true);
+      const payload = { question_id: qid, value: finalNormalized.value };
+      if (restricted) payload.confirm = true;
+      try {
+        const result = usesUpdate
+          ? await api("PUT", "/api/questionnaire/answers", payload)
+          : await api("POST", "/api/questionnaire/answers", payload);
+        delete state.questionnaireDrafts[qid];
+        delete state.questionnaireErrors[qid];
+        delete localBusy[qid];
+        if (restricted) {
+          showToast("Restricted answer saved. Fresh confirmation is required each time it is used; it cannot be approved for automatic reuse.", "success");
+        } else if (result && result.unchanged) {
+          showToast("No changes to the saved answer.", "success");
+        } else if (usesUpdate) {
+          showToast("Answer updated. It needs review again before reuse.", "success");
+        } else {
+          showToast("Answer saved as needs review. Approve it before automatic reuse.", "success");
+        }
+        await refreshAfterMutation();
+      } catch (error) {
+        delete localBusy[qid];
+        state.questionnaireErrors[qid] = errorMessage(error);
+        renderAll();
+      }
+    }
+
+    async function handleClear() {
+      if (localBusy[qid]) return;
+      localBusy[qid] = "clear-confirming";
+      const epochAtOpen = editEpoch;
+      const accepted = await confirmAction({
+        title: "Clear saved answer",
+        message: `Question:\n${q.question}\n\nThis will remove the saved Answer Bank answer. This cannot be undone.`,
+        confirmLabel: "Clear answer",
+        cancelLabel: "Cancel",
+        tone: "danger",
+      });
+      if (!accepted) {
+        delete localBusy[qid];
+        return;
+      }
+      if (editEpoch !== epochAtOpen) {
+        delete localBusy[qid];
+        state.questionnaireErrors[qid] = "The answer changed while the clear confirmation was open. Review the answer and try again.";
+        renderAll();
+        return;
+      }
+      localBusy[qid] = "clearing";
+      setCardBusy(card, true);
+      try {
+        await api("DELETE", "/api/questionnaire/answers", { question_id: qid });
+        delete state.questionnaireDrafts[qid];
+        delete state.questionnaireErrors[qid];
+        delete localBusy[qid];
+        showToast("Saved answer cleared.", "success");
+        await refreshAfterMutation();
+      } catch (error) {
+        delete localBusy[qid];
+        state.questionnaireErrors[qid] = errorMessage(error);
+        renderAll();
+      }
+    }
+
+    async function handleSkip() {
+      if (localBusy[qid]) return;
+      localBusy[qid] = "skipping";
+      setCardBusy(card, true);
+      try {
+        await api("POST", "/api/questionnaire/skip", { question_id: qid });
+        delete state.questionnaireDrafts[qid];
+        delete state.questionnaireErrors[qid];
+        delete localBusy[qid];
+        showToast("Question skipped. It is not counted as answered or completed.", "success");
+        await refreshAfterMutation();
+      } catch (error) {
+        delete localBusy[qid];
+        state.questionnaireErrors[qid] = errorMessage(error);
+        renderAll();
+      }
+    }
+
+    async function handleUnskip() {
+      if (localBusy[qid]) return;
+      localBusy[qid] = "unskipping";
+      setCardBusy(card, true);
+      try {
+        await api("POST", "/api/questionnaire/unskip", { question_id: qid });
+        delete state.questionnaireDrafts[qid];
+        delete state.questionnaireErrors[qid];
+        delete localBusy[qid];
+        showToast("Question returned to unanswered.", "success");
+        await refreshAfterMutation();
+      } catch (error) {
+        delete localBusy[qid];
+        state.questionnaireErrors[qid] = errorMessage(error);
+        renderAll();
+      }
+    }
+
+    async function handleApprove() {
+      if (localBusy[qid]) return;
+      localBusy[qid] = "approving";
+      setCardBusy(card, true);
+      try {
+        await api("POST", "/api/questionnaire/answers/approve", { question_id: qid });
+        delete state.questionnaireErrors[qid];
+        delete localBusy[qid];
+        showToast("Answer approved for reuse.", "success");
+        await refreshAfterMutation();
+      } catch (error) {
+        delete localBusy[qid];
+        state.questionnaireErrors[qid] = errorMessage(error);
+        renderAll();
+      }
+    }
+
+    async function handleRevoke() {
+      if (localBusy[qid]) return;
+      localBusy[qid] = "revoking";
+      setCardBusy(card, true);
+      try {
+        await api("POST", "/api/questionnaire/answers/revoke", { question_id: qid });
+        delete state.questionnaireErrors[qid];
+        delete localBusy[qid];
+        showToast("Approval revoked. The answer needs review again.", "success");
+        await refreshAfterMutation();
+      } catch (error) {
+        delete localBusy[qid];
+        state.questionnaireErrors[qid] = errorMessage(error);
+        renderAll();
+      }
+    }
+
+    if (skipped) {
+      card.appendChild(el("p", {
+        class: "questionnaire-skipped-note small muted",
+        text: "This question is marked skipped. Skipped questions are not counted as answered or completed.",
+      }));
+      if (q.available === false) {
+        card.appendChild(el("p", {
+          class: "questionnaire-conditional-note small muted",
+          text: describeQuestionCondition(q, questionMap),
+        }));
+      }
+      const actions = el("div", { class: "questionnaire-actions" });
+      actions.appendChild(button("Unskip", "button button-secondary button-small", handleUnskip, {
+        disabled: busy,
+      }));
+      card.appendChild(actions);
+      return card;
+    }
+
+    if (conditionalInvalid) {
+      const preserved = String(q.display_value ?? q.answer ?? "").trim() || "(empty saved answer)";
+      card.appendChild(el("div", {
+        class: "questionnaire-readonly-value questionnaire-preserved-answer",
+        text: preserved,
+      }));
+      const actions = el("div", { class: "questionnaire-actions" });
+      if (answeredBank) {
+        actions.appendChild(button("Clear", "button button-danger button-small", handleClear, {
+          icon: "trash",
+          iconSize: 14,
+          disabled: busy,
+        }));
+      }
+      card.appendChild(actions);
+      return card;
+    }
+
+    if (unavailableUnanswered) {
+      card.appendChild(buildControl(q, draftValue, setDraftValue, { disabled: true, errorId }));
+      return card;
+    }
+
+    if (answeredBank) {
+      const savedText = String(q.display_value ?? q.answer ?? "").trim();
+      if (savedText) {
+        card.appendChild(el("p", {
+          class: "questionnaire-saved-answer small muted",
+          text: `Saved answer: ${savedText}`,
+        }));
+      }
+    }
+    card.appendChild(buildControl(q, draftValue, setDraftValue, { disabled: busy, errorId }));
+
+    const actions = el("div", { class: "questionnaire-actions" });
+    saveButton = button(answeredBank ? "Update" : "Save", "button button-small", handleSave, {
+      icon: "check",
+      iconSize: 14,
+      disabled: busy,
+    });
+    actions.appendChild(saveButton);
+    const canApprove = answeredBank
+      && !restricted
+      && !conditionalInvalid
+      && currentStatus === "answered_needs_review";
+    const canRevoke = answeredBank
+      && !restricted
+      && !conditionalInvalid
+      && currentStatus === "answered_approved";
+    if (canApprove) {
+      actions.appendChild(button("Approve", "button button-secondary button-small", handleApprove, {
+        icon: "check",
+        iconSize: 14,
+        disabled: busy,
+      }));
+    }
+    if (canRevoke) {
+      actions.appendChild(button("Revoke approval", "button button-secondary button-small", handleRevoke, {
+        disabled: busy,
+      }));
+    }
+    if (answeredBank) {
+      actions.appendChild(button("Clear", "button button-danger button-small", handleClear, {
+        icon: "trash",
+        iconSize: 14,
+        disabled: busy,
+      }));
+    } else if (!q.required) {
+      actions.appendChild(button("Skip", "button button-secondary button-small", handleSkip, {
+        disabled: busy,
+      }));
+    }
+    card.appendChild(actions);
+    return card;
+  }
+
+  function buildCategory(category) {
+    const cid = String(category.id || "");
+    const bodyId = `questionnaire-category-${safeQuestionDomId(cid)}-body`;
+    let isOpen = state.questionnaireExpanded[cid] !== false;
+    const categoryQuestions = Array.isArray(category.questions) ? category.questions : [];
+    const section = el("section", {
+      class: "card questionnaire-category",
+      dataset: { categoryId: cid },
+    });
+
+    const head = el("div", { class: "questionnaire-category-head" });
+    const titleWrap = el("div", { class: "questionnaire-category-title-wrap" });
+    const h2 = el("h2", { class: "questionnaire-category-heading" });
+    const caret = el("span", {
+      class: "questionnaire-category-caret",
+      attrs: { "aria-hidden": "true" },
+      text: isOpen ? "▾" : "▸",
+    });
+    const toggle = el("button", {
+      class: "questionnaire-category-toggle",
+      attrs: {
+        type: "button",
+        "aria-expanded": String(isOpen),
+        "aria-controls": bodyId,
+      },
+    }, [
+      caret,
+      el("span", { class: "questionnaire-category-name", text: String(category.name || cid) }),
+    ]);
+    h2.appendChild(toggle);
+    titleWrap.appendChild(h2);
+    if (category.description) {
+      titleWrap.appendChild(el("p", {
+        class: "questionnaire-category-description small muted",
+        text: String(category.description),
+      }));
+    }
+    head.appendChild(titleWrap);
+
+    const progressCategories = (progressData && Array.isArray(progressData.categories))
+      ? progressData.categories : [];
+    const cp = progressCategories.find((item) => item && item.id === cid) || null;
+    const total = cp && typeof cp.total === "number" ? cp.total : categoryQuestions.length;
+    const answered = cp && typeof cp.answered === "number"
+      ? cp.answered
+      : categoryQuestions.filter((item) => item.answered).length;
+    const counts = (cp && cp.counts) || {};
+    const ready = cp
+      ? Number(counts.answered_approved || 0) + Number(counts.answered_from_profile || 0)
+      : categoryQuestions.filter((item) =>
+          item.status === "answered_approved" || item.status === "answered_from_profile"
+        ).length;
+    const needsReview = cp ? Number(counts.answered_needs_review || 0) : 0;
+    const requiresConfirmation = cp ? Number(counts.requires_confirmation || 0) : 0;
+    const skippedCount = cp ? Number(counts.skipped || 0) : 0;
+
+    const progressWrap = el("div", { class: "questionnaire-category-progress" });
+    progressWrap.appendChild(el("span", {
+      class: "pill pill-neutral",
+      text: `${answered} of ${total} answered`,
+    }));
+    progressWrap.appendChild(el("span", {
+      class: `pill ${ready > 0 ? "pill-approved" : "pill-neutral"}`,
+      text: `${ready} ready`,
+    }));
+    if (needsReview > 0) {
+      progressWrap.appendChild(el("span", {
+        class: "pill pill-review",
+        text: `${needsReview} need review`,
+      }));
+    }
+    if (requiresConfirmation > 0) {
+      progressWrap.appendChild(el("span", {
+        class: "pill pill-restricted",
+        text: `${requiresConfirmation} need confirmation`,
+      }));
+    }
+    if (skippedCount > 0) {
+      progressWrap.appendChild(el("span", {
+        class: "pill pill-optional",
+        text: `${skippedCount} skipped`,
+      }));
+    }
+    head.appendChild(progressWrap);
+    section.appendChild(head);
+
+    const body = el("div", {
+      class: "questionnaire-category-body",
+      attrs: { id: bodyId },
+    });
+    body.hidden = !isOpen;
+    if (!categoryQuestions.length) {
+      body.appendChild(el("p", { class: "small muted", text: "No questions in this category." }));
+    } else {
+      categoryQuestions.forEach((item) => body.appendChild(buildQuestionCard(item)));
+    }
+    toggle.addEventListener("click", () => {
+      isOpen = !isOpen;
+      state.questionnaireExpanded[cid] = isOpen;
+      body.hidden = !isOpen;
+      toggle.setAttribute("aria-expanded", String(isOpen));
+      caret.textContent = isOpen ? "▾" : "▸";
+    });
+    section.appendChild(body);
+    return section;
+  }
+
+  function renderSummary() {
+    const progress = progressData || (snapshot && snapshot.progress) || {};
+    const stale = staleEntries();
+    const categories = snapshot && Array.isArray(snapshot.categories) ? snapshot.categories : [];
+    let conditionalUnavailableCount = 0;
+    categories.forEach((category) => {
+      (Array.isArray(category.questions) ? category.questions : []).forEach((item) => {
+        if (item && item.available === false) conditionalUnavailableCount += 1;
+      });
+    });
+    const section = el("section", { class: "card questionnaire-summary" });
+    section.appendChild(el("h2", { text: "Questionnaire progress" }));
+    section.appendChild(el("p", {
+      class: "section-hint",
+      text: "Questions reflect the current catalog and conditional availability. Profile and preferences answers are read-only here; restricted answers require fresh confirmation each time and cannot be approved for automatic reuse.",
+    }));
+    const pills = el("div", { class: "row questionnaire-summary-pills" });
+    const addPill = (text, className) => pills.appendChild(el("span", {
+      class: `pill ${className || "pill-neutral"}`,
+      text,
+    }));
+    addPill(`Applicable: ${Number(progress.total || 0)}`, "pill-neutral");
+    addPill(`Answered: ${Number(progress.answered || 0)}`, "pill-neutral");
+    addPill(`Ready: ${Number(progress.ready_count || 0)}`, "pill-approved");
+    addPill(`Needs review: ${Number(progress.answered_needs_review || 0)}`, "pill-review");
+    addPill(
+      `Requires confirmation: ${Number(progress.requires_confirmation ?? progress.requires_explicit_confirmation ?? 0)}`,
+      "pill-restricted"
+    );
+    addPill(`Not answered: ${Number(progress.not_answered || 0)}`, "pill-neutral");
+    addPill(`Skipped: ${Number(progress.skipped || 0)}`, "pill-optional");
+    if (conditionalUnavailableCount > 0) {
+      addPill(`Conditional unavailable: ${conditionalUnavailableCount}`, "pill-neutral");
+    }
+    if (stale.count > 0) addPill(`Stale answers: ${stale.count}`, "pill-invalid");
+    section.appendChild(pills);
+
+    const allReady = Boolean(progress.complete) && stale.count === 0;
+    if (allReady) {
+      section.appendChild(inlineAlert(
+        "All applicable answers are ready (approved or sourced from your confirmed profile/preferences).",
+        "success"
+      ));
+    } else if (stale.count > 0) {
+      section.appendChild(inlineAlert(
+        "Not all applicable answers are ready: some saved answers are stale or no longer available. Review the warnings below before relying on them for applications.",
+        "warning"
+      ));
+    } else {
+      section.appendChild(inlineAlert(
+        "Not all applicable questions are answered or approved yet. Answer Bank is optional; you can continue and return later.",
+        "info"
+      ));
+    }
+
+    if (stale.count > 0) {
+      const entries = stale.list.slice();
+      const snapshotStale = snapshot && Array.isArray(snapshot.stale_answers) ? snapshot.stale_answers : [];
+      snapshotStale.forEach((entry) => {
+        const exists = entries.some((item) =>
+          String(item.question_id || "") === String(entry.question_id || "")
+          && String(item.question || "") === String(entry.question || "")
+        );
+        if (!exists) entries.push(entry);
+      });
+      const list = el("ul", { class: "questionnaire-stale-summary small" });
+      const seen = new Set();
+      entries.forEach((entry) => {
+        const qid = String(entry.question_id || "");
+        const question = String(entry.question || (questionMap[qid] && questionMap[qid].question) || qid || "Unknown question");
+        const reasons = Array.isArray(entry.reasons)
+          ? entry.reasons.map(staleReasonLabel).join("; ")
+          : "";
+        const key = `${qid}|${question}|${reasons}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        list.appendChild(el("li", {
+          text: `${question}${reasons ? ` — ${reasons}` : ""}`,
+        }));
+      });
+      section.appendChild(el("h3", { text: "Stale answer warnings" }));
+      section.appendChild(list);
+    }
+    mount.appendChild(section);
+  }
+
+  function renderAll() {
+    interactionSerial += 1;
+    clear(mount);
+    mount.appendChild(pageHeader(
+      settings.title || "Answer Bank",
+      settings.intro || "Answer common application questions from the catalog. Answers stay local. Restricted answers require fresh confirmation each time and cannot be approved for automatic reuse.",
+      [
+        button("Refresh questionnaire", "button button-secondary", () => {
+          loadQuestionnaire({ initial: false });
+        }, { icon: "refresh", disabled: fetching }),
+      ]
+    ));
+
+    if (loading && !snapshot) {
+      mount.appendChild(loadingBlock("Loading questionnaire…"));
+      renderContinueAction();
+      return;
+    }
+    if (fatalError) {
+      mount.appendChild(el("section", { class: "card" }, [
+        inlineAlert(fatalError, "error"),
+        el("div", { class: "row" }, [
+          button("Retry", "button", () => loadQuestionnaire({ initial: true })),
+        ]),
+      ]));
+      renderContinueAction();
+      return;
+    }
+    if (refreshError) {
+      mount.appendChild(inlineAlert(
+        "The questionnaire could not be refreshed: " + refreshError + " Try refreshing again.",
+        "error"
+      ));
+    }
+    if (snapshot) {
+      questionMap = {};
+      const categories = Array.isArray(snapshot.categories) ? snapshot.categories : [];
+      categories.forEach((category) => {
+        (Array.isArray(category.questions) ? category.questions : []).forEach((item) => {
+          if (item && item.id) questionMap[String(item.id)] = item;
+        });
+      });
+      endpointStaleMap = new Map();
+      staleEntries().list.forEach((entry) => {
+        if (entry && entry.question_id) endpointStaleMap.set(String(entry.question_id), entry);
+        if (entry && entry.question) endpointStaleMap.set(`text:${String(entry.question)}`, entry);
+      });
+      renderSummary();
+      categories.forEach((category) => mount.appendChild(buildCategory(category)));
+    }
+    renderContinueAction();
+  }
+
+  function renderContinueAction() {
+    if (typeof settings.onContinue !== "function") return;
+    mount.appendChild(el("div", { class: "row step-actions questionnaire-step-actions" }, [
+      button(settings.continueLabel || "Continue", "button", settings.onContinue, {
+        icon: "arrow-right",
+      }),
+    ]));
+  }
+
+  loadQuestionnaire({ initial: true });
+}
+
 function renderAnswersStep(container) {
   const mount = el("div");
   container.appendChild(mount);
-  renderAnswerBankManager(mount, {
+  renderCanonicalQuestionnaire(mount, {
     title: "Answer Bank",
-    intro: "Reusable answers for common application questions. You can skip this step and manage answers later from the main navigation.",
+    intro: "Review common application questions from the catalog. Profile and preferences answers come from your confirmed data; restricted answers require fresh confirmation each time and cannot be approved for automatic reuse.",
     continueLabel: "Continue to preferences",
     onContinue: () => navigateOnboarding("preferences"),
   });
