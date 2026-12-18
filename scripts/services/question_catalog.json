@@ -736,7 +736,7 @@
       "reuse_policy": "per_application_confirmation",
       "explicit_confirmation_required": true,
       "conditional_on": null,
-      "profile_source": "preferences.salary_expectations",
+      "profile_source": null,
       "order": 1
     },
     {
@@ -757,7 +757,7 @@
       "reuse_policy": "per_application_confirmation",
       "explicit_confirmation_required": true,
       "conditional_on": null,
-      "profile_source": "preferences.salary_floor",
+      "profile_source": null,
       "order": 2
     },
     {
@@ -778,7 +778,7 @@
       "reuse_policy": "per_application_confirmation",
       "explicit_confirmation_required": true,
       "conditional_on": null,
-      "profile_source": "preferences.salary_expectations",
+      "profile_source": null,
       "order": 3
     },
     {

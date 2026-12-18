@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 from datetime import date
 from pathlib import Path
 
@@ -23,41 +24,62 @@ def _thread_lock_for(path: Path) -> threading.Lock:
         return lock
 
 
+class LockTimeoutError(TimeoutError):
+    """Raised when a file lock cannot be acquired before its timeout."""
+
+
 @contextmanager
-def file_lock(path):
+def file_lock(path, timeout: float | None = None):
     """Serialize a short read-modify-write operation across threads and processes.
 
     Uses an in-process lock plus an OS lock on a sidecar `.lock` file. The lock is not reentrant;
-    callers must not nest locks for the same path.
+    callers must not nest locks for the same path. Acquisition is bounded so a stuck writer cannot
+    block a caller forever.
     """
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     lock_path = target.with_name(target.name + ".lock")
+    wait_seconds = 15.0 if timeout is None else max(0.0, float(timeout))
+    deadline = time.monotonic() + wait_seconds
     thread_lock = _thread_lock_for(target)
-    with thread_lock:
+    if not thread_lock.acquire(timeout=max(0.01, wait_seconds)):
+        raise LockTimeoutError(f"timed out waiting for file lock at {target}")
+    handle = None
+    locked = False
+    try:
         handle = open(lock_path, "a+b")
-        locked = False
-        try:
-            if os.name == "nt":
-                import msvcrt
+        while True:
+            try:
                 handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-                locked = True
-            else:
-                import fcntl
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-                locked = True
-            yield
-        finally:
-            if locked:
                 if os.name == "nt":
                     import msvcrt
-                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except OSError as error:
+                if time.monotonic() >= deadline:
+                    raise LockTimeoutError(
+                        f"timed out waiting for file lock at {target}"
+                    ) from error
+                time.sleep(0.01)
+        yield
+    finally:
+        try:
+            if locked:
+                handle.seek(0)
+                if os.name == "nt":
+                    import msvcrt
                     msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
                 else:
                     import fcntl
                     fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-            handle.close()
+        finally:
+            if handle is not None:
+                handle.close()
+            thread_lock.release()
 
 
 def today() -> str:
@@ -65,11 +87,18 @@ def today() -> str:
 
 
 def read_json(path, default=None):
-    try:
-        with open(path, encoding="utf-8-sig") as handle:
-            return json.load(handle)
-    except (OSError, ValueError):
-        return default
+    for attempt in range(4):
+        try:
+            with open(path, encoding="utf-8-sig") as handle:
+                return json.load(handle)
+        except PermissionError:
+            if attempt < 3:
+                time.sleep(0.01)
+                continue
+            return default
+        except (OSError, ValueError):
+            return default
+    return default
 
 
 def write_json(path, payload) -> None:
@@ -81,7 +110,14 @@ def write_json(path, payload) -> None:
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
             json.dump(payload, stream, ensure_ascii=False, separators=(",", ":"))
             stream.write("\n")
-        os.replace(temporary, path)
+        for attempt in range(60):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt >= 59:
+                    raise
+                time.sleep(0.01)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

@@ -61,17 +61,25 @@ and duplicate-entry diagnostics.
   - `single_choice`: choice value or label; returns canonical value + display label.
   - `multi_choice`: list/tuple or comma-separated choice values; canonical ordered list + labels.
 - `save_answer(question_id, value, root=None, catalog=None, source="onboarding",
-  scope="global")` — creates or updates a catalog answer. New/edited answers are `needs_review`
-  (or `restricted` when sensitivity/policy requires); saves `source="onboarding"`, `question_id`,
-  catalog version, category/type/sensitivity/reuse policy, explicit-confirmation policy, and
-  structured value. Existing aliases/canonical entries are linked instead of duplicated. Saving the
-  same value preserves approval status where metadata is already aligned.
-- `update_answer(question_id, value, ...)` — requires an existing answer; edits through the Answer
-  Bank reset approval unless the value is unchanged; profile/preferences-backed edits update their
+  scope="global", confirm=None/confirmed=None/explicit_confirmation=None)` — creates or updates a
+  catalog answer. New/edited answers are `needs_review` (or `restricted` when sensitivity/policy
+  requires); saves `source="onboarding"`, `question_id`, catalog version, category/type/sensitivity/
+  reuse policy, explicit-confirmation policy, and structured value. Existing aliases/canonical
+  entries are linked instead of duplicated. Saving the same value preserves approval status where
+  metadata is already aligned. Restricted/catalog-policy-confirmation answers require an explicit
+  boolean confirmation signal on every save/update (API: `confirm`, `confirmed`, or
+  `explicit_confirmation`); missing/invalid/conflicting confirmation is rejected with
+  `explicit_confirmation_required` or `invalid_confirmation` without writing. Restricted answers
+  remain `restricted` and never become reusable regardless of confirmation; ordinary non-sensitive
+  answers do not require confirmation.
+- `update_answer(question_id, value, ...)` — requires an existing answer and the same explicit
+  confirmation rules as `save_answer` for restricted questions; edits through the Answer Bank reset
+  approval unless the value is unchanged; profile/preferences-backed edits update their
   authoritative field.
 - `clear_answer(question_id, root=None, catalog=None, profile_update=True)` — explicitly clears an
   Answer Bank answer (deleting the entry/metadata) and skipped state, or clears a simple writable
-  profile/preferences field; does not clear structured profile sections.
+  profile/preferences field; does not clear structured profile sections. Clearing a compensation
+  answer only deletes the Answer Bank entry and never mutates salary preferences.
 - `skip_question(question_id, root=None, catalog=None)` — persists skipped state without creating an
   Answer Bank answer; refuses to skip an already answered question or overwrite malformed progress.
 - `unskip_question(...)` / `reopen_question(...)` — returns a skipped question to `not_answered`.
@@ -88,12 +96,17 @@ is created automatically.
   explicit saves/clears update the authoritative profile/preferences via those services while
   preserving unrelated profile data.
 - Structured profile sections (`education`, `experience`, `skills`, `projects`,
-  `certifications`): read-through from confirmed profile only. Direct questionnaire writes/clears
-  return `source_of_truth_requires_profile_edit` instead of overwriting or creating conflicting
-  copies.
+  `certifications`): read-through from confirmed profile only when the catalog answer type is
+  free-text. Structured list data is never presented as a numeric, boolean, choice, date, range, or
+  location answer; such unsupported mappings stay unanswered with `source_mapping_supported=false`,
+  an explanatory `source_mapping_error`, and snapshot warnings instead of inferring values. Direct
+  questionnaire writes/clears return `source_of_truth_requires_profile_edit` instead of overwriting
+  or creating conflicting copies.
 - Legal/immigration/work-authorization, compensation, and voluntary demographic questions never use
-  profile sources; existing profile data does not auto-populate them. Missing/ambiguous values stay
-  unanswered for the user rather than being inferred.
+  profile sources; existing profile/preferences data does not auto-populate them. Compensation
+  answers are never derived from `preferences.salary_floor` or `preferences.salary_expectations`,
+  and saving/clearing a compensation questionnaire answer never mutates those preferences. Missing/
+  ambiguous values stay unanswered for the user rather than being inferred.
 - Invalid/missing `profile.json` disables profile/preferences source lookups and returns a safe
   error on authoritative writes without overwriting the malformed file.
 
@@ -105,16 +118,21 @@ States:
 - `not_answered` — no answer/source value and not skipped.
 - `answered_needs_review` — Answer Bank answer with `needs_review` status.
 - `answered_approved` — explicitly approved reusable Answer Bank answer (non-sensitive only).
-- `answered_from_profile` — existing authoritative profile/preferences value.
+- `answered_from_profile` — existing authoritative profile/preferences value (not restricted
+  questions, and not unsupported structured mappings).
 - `skipped` — persisted skip state; never counted as answered.
 - `requires_confirmation` — restricted/legal/immigration/compensation/demographic answer requiring
   explicit per-application confirmation.
+- `conditional_unavailable` — a saved answer whose conditional prerequisite is currently false; the
+  stored answer is preserved for review, never counted as answered/ready, marked stale and
+  non-reusable. Changing a prerequisite answer/preference revokes prior approval; reactivating the
+  prerequisite requires explicit re-approval/re-confirmation.
 
 `progress(root=None, onboarding_only=True, apply_conditions=True, catalog=None)` /
 `get_progress(...)` returns:
 - `catalog_version`, `schema_version`, `total`, `answered`, `ready_count`,
 - per-state counts (`not_answered`, `skipped`, `answered_needs_review`, `answered_approved`,
-  `answered_from_profile`, `requires_confirmation`, plus `counts` map),
+  `answered_from_profile`, `requires_confirmation`, `conditional_unavailable`, plus `counts` map),
 - per-category counts, per-question state list, informational `complete` flag (never a Job Agent
   usage gate), `stale_answers`, and `warnings`.
 
@@ -130,7 +148,8 @@ Persistence:
     }
   }
   ```
-- Writes are atomic (`storage.write_json` with a sidecar lock); reads never rewrite malformed files.
+- Writes are atomic (`storage.write_json` with a bounded cross-thread/cross-process sidecar lock);
+  reads never rewrite malformed files.
 - Partial completion, reload/restart restoration, revisiting skipped questions, editing prior
   answers, and catalog-change recalculation use actual persisted Answer Bank/profile/preferences and
   progress files.
@@ -143,17 +162,36 @@ Persistence:
   catalog=None)` / `answers_by_category(...)` — saved Answer Bank answers grouped by category;
   `include_profile=True` adds profile/preferences-backed state. Returns categories, flat `answers`,
   `count`, warnings. Profile values are not counted as saved Answer Bank answers by default.
+  Conditionally unavailable answers are shown with `status="conditional_unavailable"` and clear
+  `available=false`/`conditional_invalid=true`/`stale_reasons` rather than as approved.
 - `approve_answer(question_id, root=None, catalog=None)` — approves a catalog-linked Answer Bank
-  answer only when catalog policy permits; rejects restricted/sensitive and profile-source entries.
+  answer only when authoritative catalog/privacy policy permits and any prerequisite condition is
+  currently satisfied; rejects restricted/sensitive and profile-source entries. Every Answer Bank
+  approval revalidates authoritative catalog policy (aliases/canonical text/question ID) and
+  conditional availability immediately before writing.
 - `revoke_approval(question_id, root=None, catalog=None)` — revokes Answer Bank approval.
 - `answers_requiring_confirmation(root=None, catalog=None)` — answered restricted/sensitive entries
   requiring explicit per-application confirmation.
 - `stale_answers(root=None, catalog=None)` / `find_stale_answers(...)` — identifies Answer Bank
   entries whose `question_id` is no longer in the catalog or whose catalog version/category/type/
-  sensitivity/reuse/explicit-confirmation/value no longer matches the current definition.
+  sensitivity/reuse/explicit-confirmation/value no longer matches the current definition,
+  including conditional answers whose prerequisite is not satisfied.
 
 Existing manual Answer Bank CRUD through `answer_bank_service`/`answers.py`/`/api/answers` remains
-unchanged and functional.
+unchanged and functional, but every entry point (add/update/approve/answer_for_application/aliases/
+canonical question IDs) resolves authoritative catalog policy through
+`question_catalog_service.resolve_answer_policy`. Metadata updates can only preserve/add
+restriction and cannot downgrade a restricted catalog answer. `/api/answers` rejects unsupported
+fields and application-scoped requests (`application_specific_not_global`) rather than silently
+storing them globally.
+
+### Concurrency and write safety
+
+Answer Bank JSON, `profile.json` (including preferences), and questionnaire progress use atomic
+replacement under cross-thread/cross-process sidecar locks (`storage.file_lock`, bounded timeout
+with `storage.LockTimeoutError`). Read-modify-write operations are performed inside the lock so
+concurrent updates to different questions/profile fields are preserved; malformed files remain
+untouched on error.
 
 ## Local HTTP API contracts (Phase 3 consumers)
 
@@ -182,8 +220,8 @@ errors return 400 with a stable `code` and sanitized `details`.
 
 | Method + endpoint | Payload | Result |
 |---|---|---|
-| `POST /api/questionnaire/answers` | `{question_id, value, source?="onboarding", scope?="global"}` | `save_answer` result: ok, answer/value, status, state, entry, metadata/update flags. |
-| `PUT /api/questionnaire/answers` | `{question_id, value, source?, scope?}` | `update_answer` result (requires existing answer; resets approval on change). |
+| `POST /api/questionnaire/answers` | `{question_id, value, source?="onboarding", scope?="global", confirm?/confirmed?/explicit_confirmation?}` | `save_answer` result: ok, answer/value, status, state, entry, metadata/update flags. Restricted questions require boolean confirmation (`explicit_confirmation_required`/`invalid_confirmation` 400 otherwise). |
+| `PUT /api/questionnaire/answers` | `{question_id, value, source?, scope?, confirm?/confirmed?/explicit_confirmation?}` | `update_answer` result (requires existing answer; resets approval on change; same confirmation rules). |
 | `DELETE /api/questionnaire/answers` | `{question_id}` | `clear_answer` result with cleared flag and state. |
 | `POST /api/questionnaire/skip` | `{question_id}` | `skip_question` result with skipped state. |
 | `POST /api/questionnaire/unskip` | `{question_id}` | `unskip_question` result with `not_answered` state. |

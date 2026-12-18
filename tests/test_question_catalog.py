@@ -395,8 +395,10 @@ class QuestionCatalogLoadingTests(unittest.TestCase):
                          "preferences.work_modes")
         self.assertEqual(all_questions["education.highest_level"]["profile_source"],
                          "education")
-        self.assertEqual(all_questions["compensation.minimum_salary"]["profile_source"],
-                         "preferences.salary_floor")
+        for item in (all_questions["compensation.desired_salary"],
+                     all_questions["compensation.minimum_salary"],
+                     all_questions["compensation.salary_range"]):
+            self.assertIsNone(item.get("profile_source"), item["id"])
         # Employer-specific questions are marked not suitable for generic onboarding.
         for question_id in (
             "employment.previous_employment_with_employer",

@@ -2830,7 +2830,7 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
                 "confirmed_for_job": True, "record": copy.deepcopy(existing),
                 "message": "this question already has explicit per-job confirmation"}
 
-    sensitive = privacy.is_sensitive_question(question)
+    sensitive = banks.question_requires_restriction(question)
     matches = banks.find_similar(question, limit=5, root=root)
     approved_all = [m for m in matches if m.get("status") == "approved"]
     approved_relevant = [m for m in approved_all if m.get("score", 0) >= min_relevance]
@@ -2927,7 +2927,7 @@ def save_question_answer(root=None, key=None, question="", answer="", approve=Fa
     blocked = _protected_mutation_blocked(entry, key, "save an application answer")
     if blocked:
         return blocked
-    sensitive = privacy.is_sensitive_question(question)
+    sensitive = banks.question_requires_restriction(question)
     bank_result = banks.confirm_new_answer(
         question, answer, approve=bool(approve) and not sensitive, root=root
     )
@@ -3008,7 +3008,7 @@ def confirm_question_for_job(root=None, key=None, question="", approve=False,
             answer_text = candidate.get("answer")
     if not answer_text:
         return {"ok": False, "error": "an answer is required before confirming this question"}
-    sensitive = privacy.is_sensitive_question(question)
+    sensitive = banks.question_requires_restriction(question)
     if sensitive:
         matches = banks.find_similar(question, limit=5, root=root)
         if not any(m.get("question") == question and m.get("answer") == answer_text

@@ -1,6 +1,7 @@
 """Job preference services stored in profile.json plus the approved-company list."""
 from __future__ import annotations
 
+import copy
 import json
 import re
 import sys
@@ -122,29 +123,70 @@ def save_preferences(preferences: dict, root=None) -> dict:
     if not validation["valid"]:
         return {"ok": False, "error": "invalid preferences",
                 "errors": validation["errors"], "warnings": validation["warnings"]}
-    profile, error = _load_profile_required(root)
-    if error:
-        return error
-    if profile is None:
+    path = profile_paths.profile_json(root)
+    if not path.is_file():
         init = profile_service.initialize_profile(root)
-        if not init["ok"]:
+        if not init.get("ok"):
             return init
-        profile = profile_service.load_profile(root, default=profile_service.empty_profile())
-    payload = dict(profile)
-    payload["preferences"] = dict(preferences)
-    saved = profile_service.save_profile(payload, root)
-    if not saved["ok"]:
-        return saved
-    return {"ok": True, "path": saved["path"], "status": validation["status"],
+    try:
+        with storage.file_lock(path):
+            raw = storage.read_json(path, default=None)
+            if not isinstance(raw, dict):
+                return {"ok": False, "error": "profile.json is invalid; left untouched",
+                        "errors": ["profile.json is not a readable JSON object"],
+                        "path": str(path)}
+            payload = copy.deepcopy(raw)
+            payload["preferences"] = dict(preferences)
+            profile_validation = profile_service.validate_profile(payload)
+            if not profile_validation["valid"]:
+                return {"ok": False, "error": "profile validation failed",
+                        "errors": profile_validation["errors"], "path": str(path)}
+            payload.setdefault("schema_version", 1)
+            payload["updated_at"] = storage.today()
+            storage.write_json(path, payload)
+    except storage.LockTimeoutError as error:
+        return {"ok": False, "code": "lock_timeout", "error": str(error)}
+    profile_service._notify_questionnaire_conditions(root=root)
+    return {"ok": True, "path": str(path), "status": validation["status"],
             "preferences": dict(preferences)}
 
 
 def update_preferences(patch: dict, root=None) -> dict:
     if not isinstance(patch, dict):
         return {"ok": False, "error": "preference patch must be an object"}
-    merged = load_preferences(root)
-    merged.update(patch)
-    return save_preferences(merged, root)
+    path = profile_paths.profile_json(root)
+    if not path.is_file():
+        init = profile_service.initialize_profile(root)
+        if not init.get("ok"):
+            return init
+    try:
+        with storage.file_lock(path):
+            raw = storage.read_json(path, default=None)
+            if not isinstance(raw, dict):
+                return {"ok": False, "error": "profile.json is invalid; left untouched",
+                        "errors": ["profile.json is not a readable JSON object"],
+                        "path": str(path)}
+            current = raw.get("preferences")
+            merged = dict(current) if isinstance(current, dict) else {}
+            merged.update(patch)
+            validation = validate_preferences(merged)
+            if not validation["valid"]:
+                return {"ok": False, "error": "invalid preferences",
+                        "errors": validation["errors"], "warnings": validation["warnings"]}
+            payload = copy.deepcopy(raw)
+            payload["preferences"] = merged
+            profile_validation = profile_service.validate_profile(payload)
+            if not profile_validation["valid"]:
+                return {"ok": False, "error": "profile validation failed",
+                        "errors": profile_validation["errors"], "path": str(path)}
+            payload.setdefault("schema_version", 1)
+            payload["updated_at"] = storage.today()
+            storage.write_json(path, payload)
+    except storage.LockTimeoutError as error:
+        return {"ok": False, "code": "lock_timeout", "error": str(error)}
+    profile_service._notify_questionnaire_conditions(root=root)
+    return {"ok": True, "path": str(path), "status": validation["status"],
+            "preferences": dict(merged)}
 
 
 def approved_companies(root=None) -> list[str]:

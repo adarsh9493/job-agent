@@ -375,6 +375,8 @@ def list_answers(root=None, status: str | None = None) -> dict:
 def add_answer(payload, root=None) -> dict:
     payload = _require_object(payload)
     _reject_path_fields(payload)
+    _reject_application_scope_fields(payload)
+    _require_only_fields(payload, _ANSWER_WRITE_FIELDS)
     question = payload.get("question")
     answer = payload.get("answer")
     if not isinstance(question, str) or not isinstance(answer, str):
@@ -391,6 +393,8 @@ def add_answer(payload, root=None) -> dict:
 def update_answer(payload, root=None) -> dict:
     payload = _require_object(payload)
     _reject_path_fields(payload)
+    _reject_application_scope_fields(payload)
+    _require_only_fields(payload, _ANSWER_WRITE_FIELDS)
     question = payload.get("question")
     answer = payload.get("answer")
     if not isinstance(question, str) or not isinstance(answer, str):
@@ -408,6 +412,7 @@ def update_answer(payload, root=None) -> dict:
 def delete_answer(payload, root=None) -> dict:
     payload = _require_object(payload)
     _reject_path_fields(payload)
+    _require_only_fields(payload, _ANSWER_ACTION_FIELDS)
     question = payload.get("question")
     if not isinstance(question, str):
         raise UIError(400, "question is required", code="invalid_answer")
@@ -423,6 +428,7 @@ def delete_answer(payload, root=None) -> dict:
 def approve_answer(payload, root=None) -> dict:
     payload = _require_object(payload)
     _reject_path_fields(payload)
+    _require_only_fields(payload, _ANSWER_ACTION_FIELDS)
     question = payload.get("question")
     if not isinstance(question, str):
         raise UIError(400, "question is required", code="invalid_answer")
@@ -439,6 +445,7 @@ def approve_answer(payload, root=None) -> dict:
 def revoke_answer(payload, root=None) -> dict:
     payload = _require_object(payload)
     _reject_path_fields(payload)
+    _require_only_fields(payload, _ANSWER_ACTION_FIELDS)
     question = payload.get("question")
     if not isinstance(question, str):
         raise UIError(400, "question is required", code="invalid_answer")
@@ -514,10 +521,13 @@ def get_questionnaire_review(root=None, query=None) -> dict:
     category_id = query.get("category", [None])[0]
     include_skipped = _query_bool(query, "include_skipped", True)
     include_profile = _query_bool(query, "include_profile", False)
-    return _sanitize(questionnaire_service.review_answers(
+    result = questionnaire_service.review_answers(
         root=root, category_id=category_id, include_skipped=include_skipped,
         include_profile=include_profile,
-    ), root=root)
+    )
+    if result.get("ok") is False:
+        _questionnaire_result(result, root=root)
+    return _sanitize(result, root=root)
 
 
 def get_questionnaire_confirmation_required(root=None) -> dict:
@@ -540,71 +550,91 @@ def _questionnaire_result(result: dict, root=None) -> dict:
     return _sanitize(result, root=root)
 
 
-def _questionnaire_payload(payload, root):
+def _questionnaire_payload(payload, root, allowed_fields=None):
     payload = _require_object(payload)
     _reject_path_fields(payload)
+    if allowed_fields is not None:
+        _require_only_fields(payload, allowed_fields)
     question_id = _require_text(payload, "question_id", 200)
     return payload, question_id
 
 
 def save_questionnaire_answer_action(payload, root=None) -> dict:
-    payload, question_id = _questionnaire_payload(payload, root)
+    payload, question_id = _questionnaire_payload(
+        payload, root, allowed_fields=_QUESTIONNAIRE_ANSWER_FIELDS
+    )
     if "value" not in payload:
         raise UIError(400, "value is required", code="invalid_value")
     source = payload.get("source", banks.SOURCE_ONBOARDING)
     scope = payload.get("scope", banks.SCOPE_GLOBAL)
     if not isinstance(source, str) or not isinstance(scope, str):
         raise UIError(400, "source and scope must be strings", code="invalid_answer")
+    confirmed = _confirmation_from_payload(payload)
     result = questionnaire_service.save_answer(
-        question_id, payload.get("value"), root=root, source=source, scope=scope
+        question_id, payload.get("value"), root=root, source=source, scope=scope,
+        confirmed=confirmed,
     )
     return _questionnaire_result(result, root=root)
 
 
 def update_questionnaire_answer_action(payload, root=None) -> dict:
-    payload, question_id = _questionnaire_payload(payload, root)
+    payload, question_id = _questionnaire_payload(
+        payload, root, allowed_fields=_QUESTIONNAIRE_ANSWER_FIELDS
+    )
     if "value" not in payload:
         raise UIError(400, "value is required", code="invalid_value")
     source = payload.get("source", banks.SOURCE_ONBOARDING)
     scope = payload.get("scope", banks.SCOPE_GLOBAL)
     if not isinstance(source, str) or not isinstance(scope, str):
         raise UIError(400, "source and scope must be strings", code="invalid_answer")
+    confirmed = _confirmation_from_payload(payload)
     result = questionnaire_service.update_answer(
-        question_id, payload.get("value"), root=root, source=source, scope=scope
+        question_id, payload.get("value"), root=root, source=source, scope=scope,
+        confirmed=confirmed,
     )
     return _questionnaire_result(result, root=root)
 
 
 def clear_questionnaire_answer_action(payload, root=None) -> dict:
-    _payload, question_id = _questionnaire_payload(payload, root)
+    _payload, question_id = _questionnaire_payload(
+        payload, root, allowed_fields=_QUESTIONNAIRE_ACTION_FIELDS
+    )
     return _questionnaire_result(
         questionnaire_service.clear_answer(question_id, root=root), root=root
     )
 
 
 def skip_questionnaire_question_action(payload, root=None) -> dict:
-    _payload, question_id = _questionnaire_payload(payload, root)
+    _payload, question_id = _questionnaire_payload(
+        payload, root, allowed_fields=_QUESTIONNAIRE_ACTION_FIELDS
+    )
     return _questionnaire_result(
         questionnaire_service.skip_question(question_id, root=root), root=root
     )
 
 
 def unskip_questionnaire_question_action(payload, root=None) -> dict:
-    _payload, question_id = _questionnaire_payload(payload, root)
+    _payload, question_id = _questionnaire_payload(
+        payload, root, allowed_fields=_QUESTIONNAIRE_ACTION_FIELDS
+    )
     return _questionnaire_result(
         questionnaire_service.unskip_question(question_id, root=root), root=root
     )
 
 
 def approve_questionnaire_answer_action(payload, root=None) -> dict:
-    _payload, question_id = _questionnaire_payload(payload, root)
+    _payload, question_id = _questionnaire_payload(
+        payload, root, allowed_fields=_QUESTIONNAIRE_ACTION_FIELDS
+    )
     return _questionnaire_result(
         questionnaire_service.approve_answer(question_id, root=root), root=root
     )
 
 
 def revoke_questionnaire_answer_action(payload, root=None) -> dict:
-    _payload, question_id = _questionnaire_payload(payload, root)
+    _payload, question_id = _questionnaire_payload(
+        payload, root, allowed_fields=_QUESTIONNAIRE_ACTION_FIELDS
+    )
     return _questionnaire_result(
         questionnaire_service.revoke_approval(question_id, root=root), root=root
     )
@@ -677,6 +707,56 @@ def _optional_note(payload: dict, max_length: int = MAX_NOTE_CHARS) -> str:
 
 def _valid_key(key) -> bool:
     return bool(_KEY_RE.fullmatch(str(key or "")))
+
+
+_ANSWER_WRITE_FIELDS = {"question", "answer", "scope", "approved", "status"}
+_ANSWER_ACTION_FIELDS = {"question"}
+_QUESTIONNAIRE_ANSWER_FIELDS = {
+    "question_id", "value", "source", "scope",
+    "confirm", "confirmed", "explicit_confirmation", "confirmation",
+}
+_QUESTIONNAIRE_ACTION_FIELDS = {"question_id"}
+
+
+def _require_only_fields(payload: dict, allowed: set[str]) -> None:
+    unexpected = sorted(str(key) for key in payload if key not in allowed)
+    if unexpected:
+        raise UIError(
+            400,
+            "unsupported request field(s)",
+            code="unsupported_fields",
+            extra={"details": {"fields": unexpected[:10]}},
+        )
+
+
+def _reject_application_scope_fields(payload: dict) -> None:
+    scope = payload.get("scope")
+    source = payload.get("source")
+    metadata = payload.get("metadata")
+    metadata_scope = metadata.get("scope") if isinstance(metadata, dict) else None
+    if scope == "application" or source == "application" or metadata_scope == "application":
+        raise UIError(
+            400,
+            "application-specific answers must not be stored in the global Answer Bank "
+            "automatically",
+            code="application_specific_not_global",
+        )
+    if scope is not None and scope != "global":
+        raise UIError(400, "scope must be global or application", code="invalid_scope")
+
+
+def _confirmation_from_payload(payload: dict) -> bool:
+    values = []
+    for key in ("confirm", "confirmed", "explicit_confirmation", "confirmation"):
+        if key not in payload:
+            continue
+        value = payload[key]
+        if not isinstance(value, bool):
+            raise UIError(400, f"{key} must be true or false", code="invalid_confirmation")
+        values.append(value)
+    if values and len(set(values)) > 1:
+        raise UIError(400, "conflicting confirmation flags", code="invalid_confirmation")
+    return bool(values[0]) if values else False
 
 
 def _query_bool(query, name: str, default: bool) -> bool:

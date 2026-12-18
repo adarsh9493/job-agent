@@ -42,6 +42,7 @@ STATE_APPROVED = "answered_approved"
 STATE_FROM_PROFILE = "answered_from_profile"
 STATE_SKIPPED = "skipped"
 STATE_REQUIRES_CONFIRMATION = "requires_confirmation"
+STATE_CONDITIONALLY_UNAVAILABLE = "conditional_unavailable"
 PROGRESS_STATES = (
     STATE_NOT_ANSWERED,
     STATE_NEEDS_REVIEW,
@@ -49,6 +50,7 @@ PROGRESS_STATES = (
     STATE_FROM_PROFILE,
     STATE_SKIPPED,
     STATE_REQUIRES_CONFIRMATION,
+    STATE_CONDITIONALLY_UNAVAILABLE,
 )
 ANSWERED_STATES = frozenset({
     STATE_NEEDS_REVIEW,
@@ -359,6 +361,40 @@ def _read_progress(root=None) -> tuple[dict, str | None]:
     }, None
 
 
+def _confirmation_signal(*, confirm=None, confirmed=None, explicit_confirmation=None,
+                         confirmation=None) -> tuple[bool, dict | None]:
+    values = []
+    for name, value in (
+        ("confirm", confirm),
+        ("confirmed", confirmed),
+        ("explicit_confirmation", explicit_confirmation),
+        ("confirmation", confirmation),
+    ):
+        if value is None:
+            continue
+        if not isinstance(value, bool):
+            return False, {
+                "ok": False,
+                "code": "invalid_confirmation",
+                "error": f"{name} must be true or false",
+            }
+        values.append(value)
+    if values and len(set(values)) > 1:
+        return False, {
+            "ok": False,
+            "code": "invalid_confirmation",
+            "error": "conflicting confirmation flags",
+        }
+    return (bool(values[0]) if values else False), None
+
+
+def _structured_source_mapping_supported(question: dict, source: str) -> bool:
+    """Structured profile lists may only back free-text answers without inference."""
+    if source not in PROFILE_SECTION_SOURCES:
+        return True
+    return question.get("answer_type") == "text"
+
+
 def _progress_payload(skipped: dict, catalog_version: str) -> dict:
     return {
         "schema_version": PROGRESS_SCHEMA_VERSION,
@@ -370,13 +406,16 @@ def _progress_payload(skipped: dict, catalog_version: str) -> dict:
 
 def _mutate_skipped(root, catalog_version, mutator):
     path = profile_paths.questionnaire_progress_path(root)
-    with storage.file_lock(path):
-        current, error = _read_progress(root)
-        if error:
-            return False, error
-        skipped = copy.deepcopy(current["skipped"])
-        mutator(skipped)
-        storage.write_json(path, _progress_payload(skipped, catalog_version))
+    try:
+        with storage.file_lock(path):
+            current, error = _read_progress(root)
+            if error:
+                return False, error
+            skipped = copy.deepcopy(current["skipped"])
+            mutator(skipped)
+            storage.write_json(path, _progress_payload(skipped, catalog_version))
+    except storage.LockTimeoutError as error:
+        return False, str(error)
     return True, None
 
 
@@ -390,11 +429,14 @@ class _Context:
         self.questions_by_id = {question["id"]: question for question in self.questions}
         self.warnings: list[str] = []
 
-        bank_summary = banks.summary(root=root)
+        bank_summary = banks.summary(root=root, validate_conditions=False)
         self.bank_valid = bank_summary.get("status") != "Invalid"
         if not self.bank_valid:
             self.warnings.append("answer bank is invalid; existing file left untouched")
-        self.bank_entries = banks.list_answers(root=root, include_answers=True) if self.bank_valid else []
+        self.bank_entries = (
+            banks.list_answers(root=root, include_answers=True, validate_conditions=False)
+            if self.bank_valid else []
+        )
         self.entries_by_qid: dict[str, list[dict]] = {}
         for entry in self.bank_entries:
             qid = entry.get("question_id", "")
@@ -418,6 +460,17 @@ class _Context:
         self.preferences = (
             preferences_service.load_preferences(root) if self.profile_valid else {}
         )
+        if self.profile_valid:
+            for question in self.questions:
+                source = question.get("profile_source")
+                if source in PROFILE_SECTION_SOURCES and not _structured_source_mapping_supported(
+                    question, source
+                ):
+                    self.warnings.append(
+                        f"profile.{source} is structured list data and cannot populate "
+                        f"{question['id']} ({question.get('answer_type')}) without inference; "
+                        "answer left unanswered"
+                    )
 
     def find_bank_entry(self, question: dict):
         """Return (entry, match_type, duplicate_keys) for one catalog question."""
@@ -502,7 +555,7 @@ def _source_value(question: dict, ctx: _Context) -> dict:
         return {
             "managed": False, "origin": "", "profile_source": "",
             "available": False, "present": False, "value": None, "display_value": "",
-            "authoritative_source": "", "error": "",
+            "authoritative_source": "", "error": "", "mapping_supported": True,
         }
     origin = _source_origin(source)
     info = {
@@ -515,7 +568,12 @@ def _source_value(question: dict, ctx: _Context) -> dict:
         "display_value": "",
         "authoritative_source": source,
         "error": "",
+        "mapping_supported": True,
     }
+    if question.get("sensitivity") in catalog_service.SENSITIVE_SENSITIVITIES:
+        info["mapping_supported"] = False
+        info["error"] = "restricted questions cannot use profile or preference sources"
+        return info
     if not ctx.profile_valid:
         info["error"] = (
             "profile.json is missing" if not ctx.profile_read.get("exists")
@@ -536,9 +594,17 @@ def _source_value(question: dict, ctx: _Context) -> dict:
         if source in PROFILE_SECTION_SOURCES:
             raw = ctx.profile.get(source)
             if isinstance(raw, list) and raw:
+                if not _structured_source_mapping_supported(question, source):
+                    info["mapping_supported"] = False
+                    info["error"] = (
+                        f"profile.{source} is structured list data and cannot populate "
+                        f"{question.get('answer_type')} answer without inference"
+                    )
+                    return info
+                display = _format_source_display(question, origin, raw)
                 info["present"] = True
-                info["value"] = copy.deepcopy(raw)
-                info["display_value"] = _format_source_display(question, origin, raw)
+                info["value"] = display
+                info["display_value"] = display
             return info
         info["error"] = f"unknown profile source {source!r}"
         return info
@@ -734,10 +800,19 @@ def _state_for_question(question: dict, ctx: _Context) -> dict:
         "from_source_of_truth": False,
         "authoritative_source": "",
         "source_of_truth": question.get("profile_source") or "",
+        "source_mapping_supported": bool(source.get("mapping_supported", True)),
+        "source_mapping_error": (
+            source.get("error", "") if not source.get("mapping_supported", True) else ""
+        ),
+        "conditional_invalid": False,
+        "reusable": False,
+        "explicitly_confirmed": False,
         "existing_value": None,
         "duplicate_answer_entries": list(duplicate_keys),
         "reason": "",
     }
+    if source.get("managed") and not source.get("mapping_supported", True):
+        state["reason"] = str(source.get("error") or "unsupported source mapping")
     if source["present"]:
         state.update({
             "status": STATE_FROM_PROFILE,
@@ -794,8 +869,11 @@ def _state_for_question(question: dict, ctx: _Context) -> dict:
             "display_value": entry.get("answer", ""),
             "answer_bank_question": entry.get("question", ""),
             "catalog_version": entry.get("catalog_version") or ctx.catalog_version,
+            "explicitly_confirmed": bool(entry.get("confirmed_at")),
             "reason": entry.get("reason", ""),
         })
+        if state["status"] == STATE_APPROVED:
+            state["reusable"] = True
     elif qid in ctx.skipped:
         info = ctx.skipped.get(qid) or {}
         state.update({
@@ -804,6 +882,29 @@ def _state_for_question(question: dict, ctx: _Context) -> dict:
             "skipped": True,
             "skipped_at": info.get("skipped_at", ""),
         })
+    if question.get("conditional_on") and not available and state["answered"]:
+        stored_status = state["status"]
+        stored_requires_confirmation = state["requires_confirmation"]
+        state.update({
+            "status": STATE_CONDITIONALLY_UNAVAILABLE,
+            "state": STATE_CONDITIONALLY_UNAVAILABLE,
+            "answered": True,
+            "approved": False,
+            "requires_review": True,
+            "requires_confirmation": False,
+            "reusable": False,
+            "conditional_invalid": True,
+            "stored_status": stored_status,
+            "stored_requires_confirmation": stored_requires_confirmation,
+            "reason": (
+                "conditional prerequisite is not currently satisfied; stored answer is "
+                "preserved for review and requires renewed approval or confirmation"
+            ),
+        })
+        stale_reasons = list(stale_reasons)
+        stale_reasons.append("conditional_prerequisite_not_satisfied")
+        if stored_status == STATE_APPROVED:
+            stale_reasons.append("conditional_approval_invalidated")
     if stale_reasons:
         state["catalog_aligned"] = False
         state["stale_reasons"] = list(dict.fromkeys(stale_reasons))
@@ -914,16 +1015,24 @@ def _stale_entries(ctx: _Context) -> list[dict]:
     for entry in sorted(ctx.bank_entries, key=lambda item: str(item.get("question", "")).casefold()):
         reasons: list[str] = []
         qid = entry.get("question_id", "")
-        if qid:
-            question = ctx.questions_by_id.get(qid)
-            if question is None:
-                reasons.append("question_id_not_in_catalog")
-            else:
-                reasons.extend(_entry_stale_reasons(question, entry, ctx.catalog_version))
+        question = ctx.questions_by_id.get(qid) if qid else None
+        if qid and question is None:
+            reasons.append("question_id_not_in_catalog")
+        if question is None and entry.get("question"):
+            try:
+                question = catalog_service.match_question_reference(
+                    entry.get("question"), ctx.catalog
+                )
+            except Exception:
+                question = None
+        if question is not None:
+            reasons.extend(_entry_stale_reasons(question, entry, ctx.catalog_version))
+            if question.get("conditional_on") and not condition_satisfied(question, ctx):
+                reasons.append("conditional_prerequisite_not_satisfied")
         if reasons:
             stale.append({
                 "question_key": entry.get("question", ""),
-                "question_id": qid,
+                "question_id": qid or (question or {}).get("id", ""),
                 "question": entry.get("question", ""),
                 "answer": entry.get("answer", ""),
                 "status": entry.get("status", ""),
@@ -962,6 +1071,7 @@ def _progress_from_context(ctx: _Context, *, onboarding_only: bool,
     complete = total > 0 and ready_count == total and not (
         counts[STATE_NEEDS_REVIEW] or counts[STATE_REQUIRES_CONFIRMATION]
         or counts[STATE_SKIPPED] or counts[STATE_NOT_ANSWERED]
+        or counts[STATE_CONDITIONALLY_UNAVAILABLE]
     )
     categories = []
     for category in ctx.categories:
@@ -989,6 +1099,7 @@ def _progress_from_context(ctx: _Context, *, onboarding_only: bool,
         "answered_from_profile": counts[STATE_FROM_PROFILE],
         "requires_confirmation": counts[STATE_REQUIRES_CONFIRMATION],
         "requires_explicit_confirmation": counts[STATE_REQUIRES_CONFIRMATION],
+        "conditional_unavailable": counts[STATE_CONDITIONALLY_UNAVAILABLE],
         "counts": counts,
         "categories": categories,
         "questions": states,
@@ -1097,13 +1208,19 @@ def _write_authoritative_value(question: dict, normalized: dict | None, ctx: _Co
                 return {"ok": False, "code": "source_of_truth_read_only",
                         "error": "profile values are read-only in this operation"}
             field = source.split(".", 1)[1]
-            profile = copy.deepcopy(ctx.profile)
-            identity = profile.get("identity") if isinstance(profile.get("identity"), dict) else {}
-            identity[field] = "" if clearing else str(normalized["answer"])
-            profile["identity"] = identity
-            saved = profile_service.save_profile(profile, root=ctx.root)
+            new_value = "" if clearing else str(normalized["answer"])
+
+            def mutate_identity(profile):
+                identity = profile.get("identity") if isinstance(
+                    profile.get("identity"), dict
+                ) else {}
+                identity[field] = new_value
+                profile["identity"] = identity
+                return profile
+
+            saved = profile_service.update_profile(mutate_identity, root=ctx.root)
             if not saved.get("ok"):
-                return {"ok": False, "code": "profile_save_failed",
+                return {"ok": False, "code": saved.get("code") or "profile_save_failed",
                         "error": saved.get("error", "could not update profile"),
                         "errors": list(saved.get("errors") or [])}
             return {
@@ -1179,8 +1296,9 @@ def _remove_skipped(root, catalog_version: str, question_id: str):
     return None if ok else error
 
 
-def _metadata_for_catalog_answer(question: dict, catalog: dict, normalized: dict) -> dict:
-    return {
+def _metadata_for_catalog_answer(question: dict, catalog: dict, normalized: dict,
+                                 *, confirmed: bool = False) -> dict:
+    metadata = {
         "question_id": question["id"],
         "original_question": question["question"],
         "category": question["category_id"],
@@ -1193,10 +1311,13 @@ def _metadata_for_catalog_answer(question: dict, catalog: dict, normalized: dict
         "explicit_confirmation_required": question["explicit_confirmation_required"],
         "structured_value": normalized["value"],
     }
+    if confirmed:
+        metadata["confirmed_at"] = _today()
+    return metadata
 
 
 def _save_answer_internal(question_id: str, value, root, catalog, *, update_only: bool,
-                          source: str, scope: str) -> dict:
+                          source: str, scope: str, confirmed: bool = False) -> dict:
     if not isinstance(question_id, str) or not question_id.strip():
         return {"ok": False, "code": "invalid_question_id", "error": "question_id is required"}
     question_id = question_id.strip()
@@ -1220,6 +1341,13 @@ def _save_answer_internal(question_id: str, value, root, catalog, *, update_only
             "code": "conditional_not_satisfied",
             "error": "this question is conditional and its prerequisite condition is not currently satisfied",
         }
+    if catalog_service.question_requires_restriction(question) and not confirmed:
+        return {
+            "ok": False,
+            "code": "explicit_confirmation_required",
+            "error": "restricted answers require explicit user confirmation for this question "
+                     "(pass confirm=true)",
+        }
     normalized = validate_answer_value(question, value)
     if not normalized["valid"]:
         return {
@@ -1239,6 +1367,7 @@ def _save_answer_internal(question_id: str, value, root, catalog, *, update_only
                 == _normalise_text(normalized["answer"])
             )
             if same:
+                progress_warning = _remove_skipped(root, ctx.catalog_version, question_id)
                 return {
                     "ok": True,
                     "question_id": question_id,
@@ -1253,10 +1382,12 @@ def _save_answer_internal(question_id: str, value, root, catalog, *, update_only
                     "updated": False,
                     "unchanged": True,
                     "state": _state_for_question(question, ctx),
+                    "warnings": [progress_warning] if progress_warning else [],
                 }
         written = _write_authoritative_value(question, normalized, ctx, clearing=False)
         if not written["ok"]:
             return written
+        progress_warning = _remove_skipped(root, ctx.catalog_version, question_id)
         # Refresh context so returned state reflects authoritative source.
         ctx2 = _Context(root, catalog)
         state = _state_for_question(question, ctx2)
@@ -1274,6 +1405,7 @@ def _save_answer_internal(question_id: str, value, root, catalog, *, update_only
             "unchanged": bool(written.get("unchanged", False)),
             "cleared": False,
             "state": state,
+            "warnings": [progress_warning] if progress_warning else [],
         }
     entry, match_type, duplicate_keys = ctx.find_bank_entry(question)
     if update_only and entry is None:
@@ -1282,7 +1414,9 @@ def _save_answer_internal(question_id: str, value, root, catalog, *, update_only
     if not ctx.bank_valid:
         return {"ok": False, "code": "answer_bank_invalid",
                 "error": "answer bank is invalid; existing file was left untouched"}
-    metadata = _metadata_for_catalog_answer(question, ctx.catalog, normalized)
+    metadata = _metadata_for_catalog_answer(
+        question, ctx.catalog, normalized, confirmed=confirmed
+    )
     if entry is not None:
         existing_key = entry["question"]
         existing_answer = entry.get("answer")
@@ -1301,6 +1435,7 @@ def _save_answer_internal(question_id: str, value, root, catalog, *, update_only
                 ("source", metadata["source"]),
                 ("scope", metadata["scope"]),
                 ("structured_value", metadata["structured_value"]),
+                ("confirmed_at", metadata.get("confirmed_at", "")),
             )
         )
         if same_value:
@@ -1347,8 +1482,6 @@ def _save_answer_internal(question_id: str, value, root, catalog, *, update_only
         updated = True
         unchanged = False
     progress_warning = _remove_skipped(root, ctx.catalog_version, question_id)
-    if progress_warning and not ctx.progress_valid:
-        progress_warning = None
     ctx2 = _Context(root, catalog)
     state = _state_for_question(question, ctx2)
     entry2, _match_type2, _dupes2 = ctx2.find_bank_entry(question)
@@ -1377,14 +1510,23 @@ _MISSING = object()
 def save_answer(question_id: str, value=_MISSING, root=None, catalog=None, *,
                 source: str = banks.SOURCE_ONBOARDING,
                 scope: str = banks.SCOPE_GLOBAL,
-                answer=_MISSING) -> dict:
+                answer=_MISSING,
+                confirm=None, confirmed=None, explicit_confirmation=None,
+                confirmation=None) -> dict:
     """Save (create or update) an answer to a catalog question (`answer` is a value alias)."""
     if value is _MISSING and answer is not _MISSING:
         value = answer
     if value is _MISSING:
         return {"ok": False, "code": "invalid_value", "error": "value is required"}
+    confirmation_value, error = _confirmation_signal(
+        confirm=confirm, confirmed=confirmed, explicit_confirmation=explicit_confirmation,
+        confirmation=confirmation,
+    )
+    if error:
+        return error
     return _save_answer_internal(
-        question_id, value, root, catalog, update_only=False, source=source, scope=scope
+        question_id, value, root, catalog, update_only=False, source=source,
+        scope=scope, confirmed=confirmation_value,
     )
 
 
@@ -1396,20 +1538,57 @@ def save_question_answer(question_id: str, value=_MISSING, root=None, catalog=No
 def update_answer(question_id: str, value=_MISSING, root=None, catalog=None, *,
                   source: str = banks.SOURCE_ONBOARDING,
                   scope: str = banks.SCOPE_GLOBAL,
-                  answer=_MISSING) -> dict:
+                  answer=_MISSING,
+                  confirm=None, confirmed=None, explicit_confirmation=None,
+                  confirmation=None) -> dict:
     """Update an existing answer; prior approval is reset unless the value is unchanged."""
     if value is _MISSING and answer is not _MISSING:
         value = answer
     if value is _MISSING:
         return {"ok": False, "code": "invalid_value", "error": "value is required"}
+    confirmation_value, error = _confirmation_signal(
+        confirm=confirm, confirmed=confirmed, explicit_confirmation=explicit_confirmation,
+        confirmation=confirmation,
+    )
+    if error:
+        return error
     return _save_answer_internal(
-        question_id, value, root, catalog, update_only=True, source=source, scope=scope
+        question_id, value, root, catalog, update_only=True, source=source,
+        scope=scope, confirmed=confirmation_value,
     )
 
 
 def update_question_answer(question_id: str, value=_MISSING, root=None, catalog=None,
                            **kwargs) -> dict:
     return update_answer(question_id, value, root=root, catalog=catalog, **kwargs)
+
+
+def invalidate_unavailable_conditional_answers(root=None, catalog=None) -> dict:
+    """Revoke approvals for saved conditional answers whose prerequisite is not satisfied.
+
+    Reads never mutate state; this helper runs after authoritative answer/profile/preference
+    writes and keeps the stored answer intact for user review.
+    """
+    ctx = _Context(root, catalog)
+    if not ctx.bank_valid:
+        return {"ok": False, "code": "answer_bank_invalid", "invalidated": []}
+    invalidated = []
+    for question in ctx.questions:
+        if not question.get("conditional_on"):
+            continue
+        if condition_satisfied(question, ctx):
+            continue
+        entry, _match_type, _dupes = ctx.find_bank_entry(question)
+        if entry is None or entry.get("status") != banks.STATUS_APPROVED:
+            continue
+        revoked = banks.revoke_approval(entry["question"], root=root)
+        if revoked.get("ok"):
+            invalidated.append({
+                "question_id": question["id"],
+                "question": entry["question"],
+                "status": revoked.get("status", ""),
+            })
+    return {"ok": True, "invalidated": invalidated}
 
 
 def clear_answer(question_id: str, root=None, catalog=None, *,
@@ -1695,6 +1874,13 @@ def approve_answer(question_id: str, root=None, catalog=None) -> dict:
             "code": "source_of_truth_read_only",
             "error": "answers sourced from profile/preferences are authoritative and cannot be "
                      "approved as Answer Bank entries",
+        }
+    if question.get("conditional_on") and not condition_satisfied(question, ctx):
+        return {
+            "ok": False,
+            "code": "conditional_not_satisfied",
+            "status": banks.STATUS_NEEDS_REVIEW,
+            "error": "conditional question is not currently available for approval",
         }
     if question.get("sensitivity") in catalog_service.SENSITIVE_SENSITIVITIES \
             or question.get("reuse_policy") == catalog_service.REUSE_PER_APPLICATION_CONFIRMATION \

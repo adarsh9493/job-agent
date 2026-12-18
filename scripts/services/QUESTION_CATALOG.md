@@ -147,9 +147,12 @@ Enforced combinations:
 - `reusable_after_approval` requires `explicit_confirmation_required: false`.
 - `voluntary_demographic` questions must have `required: false`, no `profile_source`, no default
   fields, and explicit decline options when they are choice-based.
-- Legal/immigration and voluntary demographic questions must never declare a `profile_source`.
-- Existing `privacy.is_sensitive_question` restrictions remain in force in `answer_bank_service`;
-  metadata can only add restriction, never downgrade legal/immigration/sensitive handling.
+- All restricted sensitivities (`compensation`, `work_authorization`, `legal`,
+  `voluntary_demographic`) must never declare a `profile_source`; the validator rejects it.
+- Existing `privacy.is_sensitive_question` restrictions remain in force in `answer_bank_service`.
+  In addition, `question_catalog_service.resolve_answer_policy` resolves canonical question IDs,
+  question wording, and aliases against the authoritative catalog; metadata can only add
+  restriction, never downgrade legal/immigration/compensation/demographic handling.
 
 ## Conditional questions
 
@@ -182,15 +185,16 @@ preferences service instead of creating conflicting independent copies:
   `preferences.start_date`).
 - `professional_background` questions may reference confirmed profile sections `education`,
   `experience`, `skills`, `projects`, or `certifications`.
-- `compensation` questions may reference `preferences.salary_floor` or
-  `preferences.salary_expectations` where applicable, while still requiring explicit confirmation
-  and restricted handling.
-- `work_authorization`, `legal`, and `voluntary_demographic` questions must not declare profile
-  sources; they require explicit user input and confirmation.
+- `compensation`, `work_authorization`, `legal`, and `voluntary_demographic` questions must not
+  declare profile or preference sources; they require explicit user input/confirmation and
+  restricted handling. Salary preferences remain normal `preferences_service` data for other
+  features but never auto-populate compensation questionnaire answers.
 
 `profile_source` is a source-of-truth reference only. It is not a prefilled answer or an inferred
-default, and later questionnaire/application phases must apply the appropriate explicit-confirmation
-policy before using any value.
+default. Structured profile-section lists only back free-text catalog answers; typed numeric,
+boolean, or choice answers stay unanswered with a clear unsupported-mapping diagnostic rather than
+inferring values. Questionnaire saves/updates require an explicit confirmation signal for
+restricted catalog questions and apply the explicit-confirmation policy before using any value.
 
 ## How to add or edit questions
 

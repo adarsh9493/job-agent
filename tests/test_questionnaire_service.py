@@ -159,7 +159,7 @@ class QuestionnaireRetrievalTests(unittest.TestCase):
             self.assertFalse(blocked["ok"])
             self.assertEqual(blocked["code"], "conditional_not_satisfied")
             self.assertEqual(banks.count(root=root), 0)
-            saved = q.save_answer("other.how_heard", "other", root=root)
+            saved = q.save_answer("other.how_heard", "other", root=root, confirm=True)
             self.assertTrue(saved["ok"], saved)
             details = q.get_question_state("other.how_heard_details", root=root)
             self.assertTrue(details["available"])
@@ -169,7 +169,7 @@ class QuestionnaireRetrievalTests(unittest.TestCase):
 
             # Legal conditional detail requires explicit restriction and appears after prerequisite.
             saved_restriction = q.save_answer(
-                "work_authorization.other_restrictions", True, root=root
+                "work_authorization.other_restrictions", True, root=root, confirm=True
             )
             self.assertTrue(saved_restriction["ok"], saved_restriction)
             self.assertEqual(saved_restriction["status"], "restricted")
@@ -274,20 +274,25 @@ class QuestionnaireAnswerPersistenceTests(unittest.TestCase):
     def test_typed_catalog_answers_are_validated_and_stored(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = make_root(temp_dir)
-            legal = q.save_answer("work_authorization.legally_authorized", True, root=root)
+            legal = q.save_answer(
+                "work_authorization.legally_authorized", True, root=root, confirm=True
+            )
             self.assertTrue(legal["ok"], legal)
             self.assertEqual(legal["status"], "restricted")
             self.assertEqual(legal["state"]["status"], q.STATE_REQUIRES_CONFIRMATION)
             self.assertEqual(legal["entry"]["structured_value"], True)
             self.assertEqual(legal["entry"]["answer"], "Yes")
+            self.assertTrue(legal["entry"].get("confirmed_at"))
 
-            demographics = q.save_answer("demographics.race", ["asian", "white"], root=root)
+            demographics = q.save_answer(
+                "demographics.race", ["asian", "white"], root=root, confirm=True
+            )
             self.assertTrue(demographics["ok"], demographics)
             self.assertEqual(demographics["status"], "restricted")
             self.assertEqual(demographics["entry"]["structured_value"], ["asian", "white"])
             self.assertEqual(demographics["entry"]["answer"], "Asian, White")
 
-            numeric = q.save_answer("compensation.hourly_rate", 60, root=root)
+            numeric = q.save_answer("compensation.hourly_rate", 60, root=root, confirm=True)
             self.assertTrue(numeric["ok"], numeric)
             self.assertEqual(numeric["entry"]["structured_value"], 60)
             self.assertEqual(numeric["entry"]["answer"], "60")
@@ -408,10 +413,15 @@ class QuestionnaireAnswerPersistenceTests(unittest.TestCase):
             self.assertEqual(work_mode["authoritative_source"], "preferences.work_modes")
 
             education = q.get_question_state("education.highest_level", root=root)
-            self.assertEqual(education["status"], q.STATE_FROM_PROFILE)
-            self.assertEqual(education["origin"], "profile")
-            self.assertEqual(education["authoritative_source"], "education")
-            self.assertIn("B.S. Mechanical Engineering", education["display_value"])
+            self.assertEqual(education["status"], q.STATE_NOT_ANSWERED)
+            self.assertFalse(education["source_mapping_supported"])
+            self.assertIn("cannot populate single_choice", education["source_mapping_error"])
+            self.assertEqual(education["display_value"], "")
+            degree = q.get_question_state("education.degree", root=root)
+            self.assertEqual(degree["status"], q.STATE_FROM_PROFILE)
+            self.assertEqual(degree["origin"], "profile")
+            self.assertEqual(degree["authoritative_source"], "education")
+            self.assertIn("B.S. Mechanical Engineering", degree["display_value"])
 
             # Profile presence does not auto-populate legal/immigration/demographic answers.
             self.assertEqual(banks.count(root=root), 0)
@@ -477,7 +487,9 @@ class QuestionnaireAnswerPersistenceTests(unittest.TestCase):
                 self.assertFalse(state["approved"])
                 self.assertFalse(state["from_source_of_truth"])
 
-            gender = q.save_answer("demographics.gender", "prefer_not_to_answer", root=root)
+            gender = q.save_answer(
+                "demographics.gender", "prefer_not_to_answer", root=root, confirm=True
+            )
             self.assertTrue(gender["ok"], gender)
             self.assertEqual(gender["status"], "restricted")
             self.assertEqual(gender["state"]["status"], q.STATE_REQUIRES_CONFIRMATION)
@@ -487,13 +499,15 @@ class QuestionnaireAnswerPersistenceTests(unittest.TestCase):
             self.assertEqual(denied["code"], "restricted_cannot_approve")
             self.assertFalse(banks.list_answers(root=root, status="approved"))
 
-            legal = q.save_answer("work_authorization.sponsorship_required_now", False, root=root)
+            legal = q.save_answer(
+                "work_authorization.sponsorship_required_now", False, root=root, confirm=True
+            )
             self.assertEqual(legal["status"], "restricted")
             self.assertFalse(q.approve_answer(
                 "work_authorization.sponsorship_required_now", root=root)["ok"])
             self.assertEqual(legal["entry"]["structured_value"], False)
 
-            compensation = q.save_answer("compensation.hourly_rate", 55, root=root)
+            compensation = q.save_answer("compensation.hourly_rate", 55, root=root, confirm=True)
             self.assertEqual(compensation["status"], "restricted")
             self.assertFalse(q.approve_answer("compensation.hourly_rate", root=root)["ok"])
 
@@ -716,6 +730,7 @@ class QuestionnaireMalformedStateAndApiTests(unittest.TestCase):
             # Restricted endpoint actions fail with controlled errors and allow confirmation list.
             status, restricted = ui.dispatch("POST", "/api/questionnaire/answers", {
                 "question_id": "demographics.gender", "value": "prefer_not_to_answer",
+                "confirm": True,
             }, root=root)
             self.assertEqual(status, 200, restricted)
             status, denied = ui.dispatch(

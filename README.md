@@ -64,9 +64,12 @@ format, validation rules, and how to add questions or aliases. Phase 2 adds the 
 backend services (`scripts/services/questionnaire_service.py`) and thin `/api/questionnaire...`
 endpoints documented in
 [scripts/services/QUESTIONNAIRE_SERVICE.md](scripts/services/QUESTIONNAIRE_SERVICE.md), including
-answer validation/persistence, source-of-truth display/controlled updates, persistent skip/progress
-state, review/approval helpers, and stale-catalog detection. The frontend questionnaire UI and
-application-question matching remain deliberately deferred to later phases.
+answer validation/persistence (including explicit confirmation for restricted answers),
+source-of-truth display/controlled updates (compensation never auto-populated and listing never
+mutates salary preferences), persistent skip/progress and conditional-unavailable state,
+review/approval helpers, authoritative catalog policy for Answer Bank aliases/canonical IDs, and
+stale-catalog detection. The frontend questionnaire UI and application-question matching remain
+deliberately deferred to later phases.
 
 ## Onboarding (terminal)
 

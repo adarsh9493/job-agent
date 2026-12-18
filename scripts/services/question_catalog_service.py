@@ -10,10 +10,13 @@ from __future__ import annotations
 import copy
 import json
 import re
+import threading
 from pathlib import Path
 
 CATALOG_SCHEMA_VERSION = 1
 DEFAULT_CATALOG_PATH = Path(__file__).resolve().parent / "question_catalog.json"
+_CATALOG_CACHE: dict[str, tuple[int, int, dict]] = {}
+_CATALOG_CACHE_LOCK = threading.Lock()
 
 SUPPORTED_ANSWER_TYPES = (
     "single_choice",
@@ -74,8 +77,6 @@ PREFERENCE_PROFILE_SOURCES = frozenset({
     "preferences.cover_letter_tone",
     "preferences.relocation",
     "preferences.willing_to_relocate",
-    "preferences.salary_floor",
-    "preferences.salary_expectations",
 })
 PROFILE_SECTION_SOURCES = frozenset({
     "education",
@@ -83,10 +84,6 @@ PROFILE_SECTION_SOURCES = frozenset({
     "skills",
     "projects",
     "certifications",
-})
-COMPENSATION_PROFILE_SOURCES = frozenset({
-    "preferences.salary_floor",
-    "preferences.salary_expectations",
 })
 ALLOWED_PROFILE_SOURCES = (
     IDENTITY_PROFILE_SOURCES | PREFERENCE_PROFILE_SOURCES | PROFILE_SECTION_SOURCES
@@ -269,10 +266,10 @@ def _validate_profile_source(question_id: str, sensitivity: str, profile_source,
             f"question {question_id!r} has unknown profile_source {profile_source!r}"
         )
         return
-    if sensitivity in ("work_authorization", "legal", "voluntary_demographic"):
+    if sensitivity in SENSITIVE_SENSITIVITIES:
         errors.append(
             f"question {question_id!r} with sensitivity {sensitivity!r} must not declare a "
-            "profile_source"
+            "profile_source; restricted questions require explicit user input and confirmation"
         )
         return
     if sensitivity == "personal_contact" and profile_source not in IDENTITY_PROFILE_SOURCES:
@@ -287,11 +284,6 @@ def _validate_profile_source(question_id: str, sensitivity: str, profile_source,
         errors.append(
             f"question {question_id!r} professional_background profile_source must reference a "
             "confirmed profile section"
-        )
-    elif sensitivity == "compensation" and profile_source not in COMPENSATION_PROFILE_SOURCES:
-        errors.append(
-            f"question {question_id!r} compensation profile_source must reference "
-            "preferences.salary_floor or preferences.salary_expectations"
         )
     elif sensitivity == "none":
         errors.append(
@@ -534,12 +526,132 @@ def load_catalog(path=None) -> dict:
     if not catalog_path.is_file():
         raise QuestionCatalogError(f"question catalog not found at {catalog_path}")
     try:
+        stat = catalog_path.stat()
+        cache_key = str(catalog_path.resolve())
+        signature = (stat.st_mtime_ns, stat.st_size)
+    except OSError as error:
+        raise QuestionCatalogError(
+            f"question catalog at {catalog_path} could not be read: {error}"
+        ) from error
+    with _CATALOG_CACHE_LOCK:
+        cached = _CATALOG_CACHE.get(cache_key)
+        if cached and cached[0] == signature[0] and cached[1] == signature[1]:
+            return copy.deepcopy(cached[2])
+    try:
         data = json.loads(catalog_path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as error:
         raise QuestionCatalogError(
             f"question catalog at {catalog_path} could not be read: {error}"
         ) from error
-    return validate_catalog(data, source=str(catalog_path))
+    loaded = validate_catalog(data, source=str(catalog_path))
+    with _CATALOG_CACHE_LOCK:
+        _CATALOG_CACHE[cache_key] = (signature[0], signature[1], copy.deepcopy(loaded))
+    return copy.deepcopy(loaded)
+
+
+def _reference_key(value) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
+
+
+def match_question_reference(reference, catalog=None) -> dict | None:
+    """Resolve a catalog question by canonical ID, question text, or alias.
+
+    Matching is case/whitespace/punctuation tolerant and deterministic. Returns a defensive copy
+    of the matched catalog question, or None when no catalog question matches.
+    """
+    if not isinstance(reference, str) or not reference.strip():
+        return None
+    loaded = load_catalog() if catalog is None else validate_catalog(catalog)
+    questions = loaded.get("questions", [])
+    raw = reference.strip()
+    folded = raw.casefold()
+    for question in questions:
+        if question.get("id") == raw:
+            return copy.deepcopy(question)
+    for question in questions:
+        if str(question.get("question") or "").strip().casefold() == folded:
+            return copy.deepcopy(question)
+        if any(str(alias).strip().casefold() == folded
+               for alias in question.get("aliases") or []):
+            return copy.deepcopy(question)
+    normalized = _reference_key(raw)
+    if not normalized:
+        return None
+    for question in questions:
+        if _reference_key(question.get("id")) == normalized:
+            return copy.deepcopy(question)
+    for question in questions:
+        if _reference_key(question.get("question")) == normalized:
+            return copy.deepcopy(question)
+        if any(_reference_key(alias) == normalized
+               for alias in question.get("aliases") or []):
+            return copy.deepcopy(question)
+    return None
+
+
+def question_requires_restriction(question) -> bool:
+    """True when catalog policy requires restricted handling/no automatic reuse."""
+    if not isinstance(question, dict):
+        return False
+    if question.get("sensitivity") in SENSITIVE_SENSITIVITIES:
+        return True
+    if question.get("reuse_policy") == REUSE_PER_APPLICATION_CONFIRMATION:
+        return True
+    return question.get("explicit_confirmation_required") is True
+
+
+def question_restriction_reason(question) -> str:
+    if not isinstance(question, dict):
+        return ""
+    sensitivity = question.get("sensitivity")
+    if sensitivity in SENSITIVE_SENSITIVITIES:
+        return f"sensitivity classification '{sensitivity}'"
+    if question.get("reuse_policy") == REUSE_PER_APPLICATION_CONFIRMATION:
+        return "requires explicit confirmation per application"
+    if question.get("explicit_confirmation_required") is True:
+        return "explicit confirmation required"
+    return ""
+
+
+def resolve_answer_policy(question_text, *, metadata_question_id=None, catalog=None) -> dict:
+    """Authoritative catalog policy for an incoming Answer Bank entry.
+
+    Considers both the stored question wording/alias and optional metadata question_id. Any
+    matched restricted catalog question makes the entry restricted.
+    """
+    loaded = load_catalog() if catalog is None else validate_catalog(catalog)
+    text_match = match_question_reference(question_text, loaded)
+    meta_match = None
+    if isinstance(metadata_question_id, str) and metadata_question_id.strip():
+        wanted = metadata_question_id.strip()
+        meta_match = next(
+            (copy.deepcopy(item) for item in loaded.get("questions", [])
+             if item.get("id") == wanted),
+            None,
+        )
+        if meta_match is None:
+            meta_match = match_question_reference(wanted, loaded)
+    text_restricted = question_requires_restriction(text_match)
+    meta_restricted = question_requires_restriction(meta_match)
+    requires_restriction = bool(text_restricted or meta_restricted)
+    if text_restricted:
+        matched = text_match
+    elif meta_restricted:
+        matched = meta_match
+    else:
+        matched = text_match or meta_match
+    reason = ""
+    if requires_restriction:
+        reason = question_restriction_reason(
+            text_match if text_restricted else meta_match
+        )
+    return {
+        "catalog_question": matched,
+        "question_id": matched.get("id", "") if matched else "",
+        "catalog_version": str(loaded.get("catalog_version") or ""),
+        "requires_restriction": requires_restriction,
+        "reason": reason,
+    }
 
 
 def grouped_questions(catalog=None) -> list[dict]:

@@ -104,12 +104,17 @@ source-of-truth behavior, and `/api/questionnaire...` endpoint documentation.
 - `list_categories` / `grouped_questions` / `category_questions` / `onboarding_questions` /
   `get_question` / `get_question_state` / `question_is_available` — deterministic catalog retrieval
   with conditional availability and current state (`not_answered`, `answered_needs_review`,
-  `answered_approved`, `answered_from_profile`, `skipped`, `requires_confirmation`).
+  `answered_approved`, `answered_from_profile`, `skipped`, `requires_confirmation`,
+  `conditional_unavailable`). Unavailable conditional answers are preserved for review, marked stale,
+  and never reusable; approval is revoked when a prerequisite becomes false and re-approval is
+  required after reactivation.
 - `validate_answer_value(question_or_question_id, value)` — validates/normalizes boolean, text,
   location, numeric, date, range, single-choice, and multi-choice values against catalog policies.
 - `save_answer` / `update_answer` / `clear_answer` — save catalog answers with `source="onboarding"`
   and canonical `question_id`, prevent duplicate canonical entries, preserve metadata/approval where
-  appropriate, and reject application scope/source misuse.
+  appropriate, and reject application scope/source misuse. Restricted questions require an explicit
+  confirmation signal (`confirm`/`confirmed`/`explicit_confirmation`) on save/update; missing,
+  invalid, or conflicting confirmation is rejected without writing.
 - `skip_question` / `unskip_question` (alias `reopen_question`) — persist skipped state without
   fabricated answers.
 - `progress` / `get_progress` / `questionnaire_snapshot` / `get_questionnaire` — progress calculated
@@ -121,8 +126,15 @@ source-of-truth behavior, and `/api/questionnaire...` endpoint documentation.
 - Source-of-truth: profile/preferences-backed questions are displayed with explicit
   `origin="profile"`/`"preferences"` and `authoritative_source`; identity/simple preference edits
   update authoritative services without creating duplicate Answer Bank entries; structured profile
-  sections remain profile-editor-managed; legal/immigration/compensation/demographic questions have
-  no profile source and are never auto-populated.
+  sections remain profile-editor-managed and only back free-text answers (typed mappings stay
+  unanswered with a clear unsupported-mapping diagnostic); legal/immigration/work-authorization/
+  compensation/demographic questions have no profile source and are never auto-populated (salary
+  preferences remain preferences-service data and never populate compensation answers).
+- `answer_bank_service` uses authoritative catalog policy (`resolve_answer_policy`) for add/update/
+  approve/alias/canonical-ID paths and `answer_for_application`; metadata can only add restriction,
+  never downgrade it. Conditional approvals are reevaluated on reuse. Writes use atomic replacement
+  under bounded cross-thread/cross-process sidecar locks; `/api/answers` rejects unsupported fields
+  and application-scoped requests instead of silently storing them globally.
 - Persistent skip state lives at `career/answers/questionnaire-progress.json`; catalog definitions
   stay read-only in `question_catalog.json`.
 
@@ -151,6 +163,10 @@ Statuses:
   can never be approved for automatic reuse. Sensitive metadata (`compensation`,
   `work_authorization`, `legal`, `voluntary_demographic`, or `per_application_confirmation` policy)
   also forces restricted handling even when the question wording does not match the regex.
+  Authoritative catalog policy (`question_catalog_service.resolve_answer_policy`) applies across
+  canonical IDs, question wording, and aliases on every entry point; metadata and updates cannot
+  downgrade a restricted entry. Conditional unavailable answers lose reusable approval and require
+  renewed approval. Writes are atomic under bounded cross-thread/cross-process sidecar locks.
 
 Functions:
 

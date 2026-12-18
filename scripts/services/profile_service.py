@@ -1,6 +1,7 @@
 """Profile initialization, load/save, validation, and completeness services."""
 from __future__ import annotations
 
+import copy
 import sys
 from pathlib import Path
 
@@ -70,11 +71,16 @@ def initialize_profile(root=None) -> dict:
     profile_file = profile_paths.profile_json(root)
     profile_created = False
     preserved = False
-    if profile_file.exists():
-        preserved = True
-    else:
-        storage.write_json(profile_file, empty_profile())
-        profile_created = True
+    try:
+        with storage.file_lock(profile_file):
+            if profile_file.exists():
+                preserved = True
+            else:
+                storage.write_json(profile_file, empty_profile())
+                profile_created = True
+    except storage.LockTimeoutError as error:
+        return {"ok": False, "code": "lock_timeout", "error": str(error),
+                "root": str(base)}
     return {
         "ok": True,
         "root": str(base),
@@ -96,6 +102,14 @@ def load_profile(root=None, default=None):
     return data if isinstance(data, dict) else default
 
 
+def _notify_questionnaire_conditions(root=None) -> None:
+    try:
+        from . import questionnaire_service
+        questionnaire_service.invalidate_unavailable_conditional_answers(root=root)
+    except Exception:
+        pass
+
+
 def save_profile(profile: dict, root=None) -> dict:
     """Validate and atomically write profile.json (only after explicit confirmation)."""
     validation = validate_profile(profile)
@@ -106,7 +120,46 @@ def save_profile(profile: dict, root=None) -> dict:
     payload.setdefault("schema_version", SCHEMA_VERSION)
     payload["updated_at"] = storage.today()
     path = profile_paths.profile_json(root)
-    storage.write_json(path, payload)
+    try:
+        with storage.file_lock(path):
+            storage.write_json(path, payload)
+    except storage.LockTimeoutError as error:
+        return {"ok": False, "code": "lock_timeout", "error": str(error)}
+    _notify_questionnaire_conditions(root=root)
+    return {"ok": True, "path": str(path), "profile": payload}
+
+
+def update_profile(mutator, root=None) -> dict:
+    """Locked read-modify-write of profile.json so concurrent unrelated fields are preserved."""
+    if not callable(mutator):
+        return {"ok": False, "error": "profile mutator must be callable"}
+    path = profile_paths.profile_json(root)
+    try:
+        with storage.file_lock(path):
+            if not path.is_file():
+                return {"ok": False, "code": "profile_missing",
+                        "error": "profile.json is missing; run onboarding init"}
+            raw = storage.read_json(path, default=None)
+            if not isinstance(raw, dict):
+                return {"ok": False, "code": "profile_invalid",
+                        "error": "profile.json is not a readable JSON object"}
+            candidate = mutator(copy.deepcopy(raw))
+            if candidate is None:
+                candidate = raw
+            if not isinstance(candidate, dict):
+                return {"ok": False, "code": "profile_invalid",
+                        "error": "profile update must produce a JSON object"}
+            validation = validate_profile(candidate)
+            if not validation["valid"]:
+                return {"ok": False, "error": "profile validation failed",
+                        "errors": validation["errors"], "path": str(path)}
+            payload = dict(candidate)
+            payload.setdefault("schema_version", SCHEMA_VERSION)
+            payload["updated_at"] = storage.today()
+            storage.write_json(path, payload)
+    except storage.LockTimeoutError as error:
+        return {"ok": False, "code": "lock_timeout", "error": str(error)}
+    _notify_questionnaire_conditions(root=root)
     return {"ok": True, "path": str(path), "profile": payload}
 
 
