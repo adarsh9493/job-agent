@@ -275,5 +275,6 @@ the catalog service writes to the catalog file or personal answer data.
 - Automatic application form filling or answer reuse in browsers.
 - Main Answer Bank management UI redesign.
 
-Phase 1 intentionally provides only the catalog, validation services, backward-compatible data
-model/metadata support, and tests.
+Phase 1 provides the catalog, validation services, backward-compatible data model/metadata support,
+and tests. Phase 2 adds the backend questionnaire service/API contracts in
+`scripts/services/QUESTIONNAIRE_SERVICE.md`; frontend and matching workflows remain deferred.

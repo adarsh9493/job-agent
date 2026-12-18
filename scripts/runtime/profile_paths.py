@@ -62,6 +62,10 @@ def answers_path(root=None) -> Path:
     return answers_dir(root) / "answers-bank.json"
 
 
+def questionnaire_progress_path(root=None) -> Path:
+    return answers_dir(root) / "questionnaire-progress.json"
+
+
 def preferences_dir(root=None) -> Path:
     return career_dir(root) / "preferences"
 

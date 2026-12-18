@@ -21,6 +21,7 @@ from . import (
     preferences_service as preferences_service,
     privacy,
     profile_service,
+    questionnaire_service,
     readiness as readiness_service,
     resume_service,
     scanning_service,
@@ -451,6 +452,164 @@ def revoke_answer(payload, root=None) -> dict:
     return {"ok": True, "answer": entry or _sanitize(result, root=root)}
 
 
+def get_questionnaire(root=None, query=None) -> dict:
+    query = query or {}
+    onboarding_only = _query_bool(query, "onboarding_only", True)
+    apply_conditions = _query_bool(query, "apply_conditions", True)
+    return questionnaire_service.questionnaire_snapshot(
+        root=root, onboarding_only=onboarding_only, apply_conditions=apply_conditions
+    )
+
+
+def get_questionnaire_categories(root=None) -> dict:
+    return {"ok": True, "categories": questionnaire_service.list_categories()}
+
+
+def get_questionnaire_category(category_id: str, root=None, query=None) -> dict:
+    query = query or {}
+    onboarding_only = _query_bool(query, "onboarding_only", False)
+    apply_conditions = _query_bool(query, "apply_conditions", True)
+    try:
+        questions = questionnaire_service.category_questions(
+            category_id, root=root, onboarding_only=onboarding_only,
+            apply_conditions=apply_conditions,
+        )
+    except questionnaire_service.QuestionnaireError as error:
+        raise UIError(404, str(error), code="unknown_category")
+    category = next(
+        (item for item in questionnaire_service.list_categories()
+         if item["id"] == category_id), None
+    )
+    return _sanitize({
+        "ok": True,
+        "category": category,
+        "questions": questions,
+        "count": len(questions),
+    }, root=root)
+
+
+def get_questionnaire_question(question_id: str, root=None, query=None) -> dict:
+    query = query or {}
+    include_state = _query_bool(query, "include_state", True)
+    question = questionnaire_service.get_question(
+        question_id, root=root, include_state=include_state
+    )
+    if question is None:
+        raise UIError(404, "question not found", code="unknown_question")
+    return _sanitize({"ok": True, "question": question}, root=root)
+
+
+def get_questionnaire_progress(root=None, query=None) -> dict:
+    query = query or {}
+    onboarding_only = _query_bool(query, "onboarding_only", True)
+    apply_conditions = _query_bool(query, "apply_conditions", True)
+    data = questionnaire_service.progress(
+        root=root, onboarding_only=onboarding_only, apply_conditions=apply_conditions
+    )
+    return _sanitize({"ok": True, **data}, root=root)
+
+
+def get_questionnaire_review(root=None, query=None) -> dict:
+    query = query or {}
+    category_id = query.get("category", [None])[0]
+    include_skipped = _query_bool(query, "include_skipped", True)
+    include_profile = _query_bool(query, "include_profile", False)
+    return _sanitize(questionnaire_service.review_answers(
+        root=root, category_id=category_id, include_skipped=include_skipped,
+        include_profile=include_profile,
+    ), root=root)
+
+
+def get_questionnaire_confirmation_required(root=None) -> dict:
+    return _sanitize(questionnaire_service.answers_requiring_confirmation(root=root), root=root)
+
+
+def get_questionnaire_stale(root=None) -> dict:
+    return _sanitize(questionnaire_service.stale_answers(root=root), root=root)
+
+
+def _questionnaire_result(result: dict, root=None) -> dict:
+    if not isinstance(result, dict):
+        raise UIError(500, "questionnaire service returned an invalid result",
+                      code="internal_error")
+    if result.get("ok") is False:
+        code = result.get("code") or "questionnaire_error"
+        status = 404 if code in ("unknown_question", "unknown_category") else 400
+        raise UIError(status, str(result.get("error") or "questionnaire operation failed"),
+                      code=code, extra={"details": _sanitize(result, root=root)})
+    return _sanitize(result, root=root)
+
+
+def _questionnaire_payload(payload, root):
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    question_id = _require_text(payload, "question_id", 200)
+    return payload, question_id
+
+
+def save_questionnaire_answer_action(payload, root=None) -> dict:
+    payload, question_id = _questionnaire_payload(payload, root)
+    if "value" not in payload:
+        raise UIError(400, "value is required", code="invalid_value")
+    source = payload.get("source", banks.SOURCE_ONBOARDING)
+    scope = payload.get("scope", banks.SCOPE_GLOBAL)
+    if not isinstance(source, str) or not isinstance(scope, str):
+        raise UIError(400, "source and scope must be strings", code="invalid_answer")
+    result = questionnaire_service.save_answer(
+        question_id, payload.get("value"), root=root, source=source, scope=scope
+    )
+    return _questionnaire_result(result, root=root)
+
+
+def update_questionnaire_answer_action(payload, root=None) -> dict:
+    payload, question_id = _questionnaire_payload(payload, root)
+    if "value" not in payload:
+        raise UIError(400, "value is required", code="invalid_value")
+    source = payload.get("source", banks.SOURCE_ONBOARDING)
+    scope = payload.get("scope", banks.SCOPE_GLOBAL)
+    if not isinstance(source, str) or not isinstance(scope, str):
+        raise UIError(400, "source and scope must be strings", code="invalid_answer")
+    result = questionnaire_service.update_answer(
+        question_id, payload.get("value"), root=root, source=source, scope=scope
+    )
+    return _questionnaire_result(result, root=root)
+
+
+def clear_questionnaire_answer_action(payload, root=None) -> dict:
+    _payload, question_id = _questionnaire_payload(payload, root)
+    return _questionnaire_result(
+        questionnaire_service.clear_answer(question_id, root=root), root=root
+    )
+
+
+def skip_questionnaire_question_action(payload, root=None) -> dict:
+    _payload, question_id = _questionnaire_payload(payload, root)
+    return _questionnaire_result(
+        questionnaire_service.skip_question(question_id, root=root), root=root
+    )
+
+
+def unskip_questionnaire_question_action(payload, root=None) -> dict:
+    _payload, question_id = _questionnaire_payload(payload, root)
+    return _questionnaire_result(
+        questionnaire_service.unskip_question(question_id, root=root), root=root
+    )
+
+
+def approve_questionnaire_answer_action(payload, root=None) -> dict:
+    _payload, question_id = _questionnaire_payload(payload, root)
+    return _questionnaire_result(
+        questionnaire_service.approve_answer(question_id, root=root), root=root
+    )
+
+
+def revoke_questionnaire_answer_action(payload, root=None) -> dict:
+    _payload, question_id = _questionnaire_payload(payload, root)
+    return _questionnaire_result(
+        questionnaire_service.revoke_approval(question_id, root=root), root=root
+    )
+
+
 def get_preferences(root=None) -> dict:
     prefs = preferences_service.load_preferences(root)
     return {"ok": True, "preferences": prefs,
@@ -518,6 +677,18 @@ def _optional_note(payload: dict, max_length: int = MAX_NOTE_CHARS) -> str:
 
 def _valid_key(key) -> bool:
     return bool(_KEY_RE.fullmatch(str(key or "")))
+
+
+def _query_bool(query, name: str, default: bool) -> bool:
+    raw = (query or {}).get(name, [None])[0]
+    if raw is None or str(raw).strip() == "":
+        return default
+    lowered = str(raw).strip().lower()
+    if lowered in ("1", "true", "yes"):
+        return True
+    if lowered in ("0", "false", "no"):
+        return False
+    raise UIError(400, f"{name} must be true or false", code="invalid_filter")
 
 
 def _raise_service_error(result: dict, code: str, default: str, root=None) -> None:
@@ -1575,6 +1746,33 @@ def _dispatch_routes(method: str, path: str, payload=None, *, root=None,
             if route == "/api/answers":
                 status = query.get("status", [None])[0]
                 return 200, list_answers(root, status=status)
+            if route == "/api/questionnaire":
+                return 200, get_questionnaire(root, query)
+            if route == "/api/questionnaire/categories":
+                return 200, get_questionnaire_categories(root)
+            if route == "/api/questionnaire/progress":
+                return 200, get_questionnaire_progress(root, query)
+            if route == "/api/questionnaire/review" or route == "/api/questionnaire/answers":
+                return 200, get_questionnaire_review(root, query)
+            if route == "/api/questionnaire/confirmation-required" \
+                    or route == "/api/questionnaire/answers/confirmation-required":
+                return 200, get_questionnaire_confirmation_required(root)
+            if route == "/api/questionnaire/stale":
+                return 200, get_questionnaire_stale(root)
+            if len(segments) == 4 and segments[:2] == ["api", "questionnaire"] \
+                    and segments[2] == "categories":
+                category_id = segments[3]
+                if not category_id or "/" in category_id or "\\" in category_id \
+                        or "\x00" in category_id:
+                    raise UIError(404, "category not found", code="unknown_category")
+                return 200, get_questionnaire_category(category_id, root, query)
+            if len(segments) == 4 and segments[:2] == ["api", "questionnaire"] \
+                    and segments[2] == "questions":
+                question_id = segments[3]
+                if not question_id or "/" in question_id or "\\" in question_id \
+                        or "\x00" in question_id:
+                    raise UIError(404, "question not found", code="unknown_question")
+                return 200, get_questionnaire_question(question_id, root, query)
             if route == "/api/preferences":
                 return 200, get_preferences(root)
             if route == "/api/discovery":
@@ -1612,6 +1810,16 @@ def _dispatch_routes(method: str, path: str, payload=None, *, root=None,
                 return 200, approve_answer(payload, root)
             if route == "/api/answers/revoke":
                 return 200, revoke_answer(payload, root)
+            if route == "/api/questionnaire/answers":
+                return 200, save_questionnaire_answer_action(payload, root)
+            if route == "/api/questionnaire/skip":
+                return 200, skip_questionnaire_question_action(payload, root)
+            if route == "/api/questionnaire/unskip":
+                return 200, unskip_questionnaire_question_action(payload, root)
+            if route == "/api/questionnaire/answers/approve":
+                return 200, approve_questionnaire_answer_action(payload, root)
+            if route == "/api/questionnaire/answers/revoke":
+                return 200, revoke_questionnaire_answer_action(payload, root)
             if route == "/api/tracker/init":
                 return 200, initialize_tracker(root)
             if route == "/api/discovery/run":
@@ -1669,10 +1877,14 @@ def _dispatch_routes(method: str, path: str, payload=None, *, root=None,
                 return 200, save_preferences(payload, root)
             if route == "/api/answers":
                 return 200, update_answer(payload, root)
+            if route == "/api/questionnaire/answers":
+                return 200, update_questionnaire_answer_action(payload, root)
             raise UIError(404, "not found", code="not_found")
         if method == "DELETE":
             if route == "/api/answers":
                 return 200, delete_answer(payload, root)
+            if route == "/api/questionnaire/answers":
+                return 200, clear_questionnaire_answer_action(payload, root)
             if route == "/api/companies":
                 return 200, remove_company(payload, root)
             raise UIError(404, "not found", code="not_found")

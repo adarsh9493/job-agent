@@ -520,6 +520,49 @@ def revoke_approval(question: str, path=None, root=None) -> dict:
     return {"ok": True, "question": question, "status": status}
 
 
+def attach_answer_metadata(question: str, metadata=None, path=None, root=None) -> dict:
+    """Merge optional catalog/answer metadata into an existing answer without changing its value.
+
+    Approval status is preserved when still valid; if the merged metadata requires restricted
+    handling (sensitive classification/per-application policy), approval is revoked and status
+    becomes ``restricted``. Editing the answer value itself must use ``update_answer``.
+    """
+    question = str(question or "").strip()
+    validation = validate_answer_metadata(metadata, question=question)
+    if not validation["valid"]:
+        return {"ok": False, "error": "invalid answer metadata: " + "; ".join(validation["errors"])}
+    if isinstance(metadata, dict) and metadata.get("scope") == SCOPE_APPLICATION:
+        return {"ok": False,
+                "error": "application-specific answers must not be stored in the global "
+                         "Answer Bank automatically"}
+    resolved = _resolve_path(path, root)
+    raw, error = _read_raw(resolved)
+    if error:
+        return {"ok": False, "error": error}
+    if question not in raw["answers"]:
+        return {"ok": False, "error": "question not found"}
+    metadata_map = raw.setdefault("metadata", {})
+    previous = metadata_map.get(question) if isinstance(metadata_map.get(question), dict) else {}
+    entry = _apply_new_metadata(question, previous, metadata)
+    status = _effective_status(question, entry)
+    if status not in VALID_STATUSES:
+        status = STATUS_NEEDS_REVIEW
+    entry["status"] = status
+    entry["created_at"] = previous.get("created_at") or storage.today()
+    entry["updated_at"] = storage.today()
+    if status == STATUS_RESTRICTED:
+        entry["reason"] = _restricted_reason(question, entry)
+        entry.pop("approved_at", None)
+    else:
+        entry.pop("reason", None)
+        if status != STATUS_APPROVED:
+            entry.pop("approved_at", None)
+    metadata_map[question] = entry
+    _write_bank(resolved, raw)
+    return {"ok": True, "question": question, "status": status,
+            "metadata": copy.deepcopy(entry)}
+
+
 def list_answers(path=None, root=None, status: str | None = None,
                  include_answers: bool = True) -> list[dict]:
     resolved = _resolve_path(path, root)

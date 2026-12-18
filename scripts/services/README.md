@@ -96,6 +96,36 @@ questions/aliases. The catalog is shared, read-only, version-controlled data at
   enforce explicit confirmation and per-application confirmation in metadata validation and in the
   Answer Bank service (`_effective_status`/`approve_answer`).
 
+See [QUESTIONNAIRE_SERVICE.md](QUESTIONNAIRE_SERVICE.md) for Phase 2 contracts, progress schema,
+source-of-truth behavior, and `/api/questionnaire...` endpoint documentation.
+
+### `questionnaire_service`
+
+- `list_categories` / `grouped_questions` / `category_questions` / `onboarding_questions` /
+  `get_question` / `get_question_state` / `question_is_available` — deterministic catalog retrieval
+  with conditional availability and current state (`not_answered`, `answered_needs_review`,
+  `answered_approved`, `answered_from_profile`, `skipped`, `requires_confirmation`).
+- `validate_answer_value(question_or_question_id, value)` — validates/normalizes boolean, text,
+  location, numeric, date, range, single-choice, and multi-choice values against catalog policies.
+- `save_answer` / `update_answer` / `clear_answer` — save catalog answers with `source="onboarding"`
+  and canonical `question_id`, prevent duplicate canonical entries, preserve metadata/approval where
+  appropriate, and reject application scope/source misuse.
+- `skip_question` / `unskip_question` (alias `reopen_question`) — persist skipped state without
+  fabricated answers.
+- `progress` / `get_progress` / `questionnaire_snapshot` / `get_questionnaire` — progress calculated
+  from actual state with per-state/category counts, partial completion, stale-catalog warnings, and
+  safe malformed-file handling.
+- `review_answers` / `answers_by_category`, `review_answer`, `approve_answer`, `revoke_approval`,
+  `answers_requiring_confirmation`, `stale_answers` / `find_stale_answers` — review, approval, and
+  catalog-alignment operations.
+- Source-of-truth: profile/preferences-backed questions are displayed with explicit
+  `origin="profile"`/`"preferences"` and `authoritative_source`; identity/simple preference edits
+  update authoritative services without creating duplicate Answer Bank entries; structured profile
+  sections remain profile-editor-managed; legal/immigration/compensation/demographic questions have
+  no profile source and are never auto-populated.
+- Persistent skip state lives at `career/answers/questionnaire-progress.json`; catalog definitions
+  stay read-only in `question_catalog.json`.
+
 ### `answer_bank_service`
 
 Preserves schema version 1 (`version`, `updated_at`, `answers` as `question -> answer`) and the
@@ -137,6 +167,9 @@ Functions:
   `requires_confirmation: true` with pending candidates and a next step.
 - `confirm_new_answer(question, answer, approve=False, ..., *, metadata=None)` — save a user
   answer; only explicit `approve=True` approves it (sensitive questions/metadata stay restricted).
+- `attach_answer_metadata(question, metadata, ...)` — merge validated optional metadata into an
+  existing answer without changing its value; preserves approval when valid and revokes it if
+  merged metadata requires restricted handling.
 - `approve_answer`, `revoke_approval`, `needs_review_questions`, `review`.
 - `summary(path=None, root=None)` — safe readiness counts only (no question/answer text).
 - `setup_guidance(...)` — setup instructions for a missing bank.

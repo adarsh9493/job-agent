@@ -60,8 +60,13 @@ Bank entries may carry optional backward-compatible catalog metadata (`question_
 answer type, sensitivity, reuse policy, source, scope, catalog version, confirmation dates,
 structured value) while legacy schema v1 files remain readable and unmodified until edited. See
 [scripts/services/QUESTION_CATALOG.md](scripts/services/QUESTION_CATALOG.md) for the catalog
-format, validation rules, and how to add questions or aliases. Guided questionnaire UI and
-application-question matching are deliberately deferred to later phases.
+format, validation rules, and how to add questions or aliases. Phase 2 adds the guided questionnaire
+backend services (`scripts/services/questionnaire_service.py`) and thin `/api/questionnaire...`
+endpoints documented in
+[scripts/services/QUESTIONNAIRE_SERVICE.md](scripts/services/QUESTIONNAIRE_SERVICE.md), including
+answer validation/persistence, source-of-truth display/controlled updates, persistent skip/progress
+state, review/approval helpers, and stale-catalog detection. The frontend questionnaire UI and
+application-question matching remain deliberately deferred to later phases.
 
 ## Onboarding (terminal)
 

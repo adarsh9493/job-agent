@@ -183,7 +183,12 @@ types, sensitivity/reuse policies, source (`onboarding`/`application`/`manual`),
 version, confirmation/review dates, and structured values while schema version 1 remains
 backward-compatible. Application-specific answers are modeled with `scope: "application"` and must
 not be written into the global Answer Bank automatically; application-question matching and the
-guided onboarding questionnaire are deferred to later phases. See
+guided onboarding questionnaire UI are deferred to later phases. Phase 2 adds backend services at
+`scripts/services/questionnaire_service.py` and thin `/api/questionnaire...` endpoints for grouped
+retrieval, conditional availability, answer validation/persistence, profile/preferences
+source-of-truth display and controlled updates, persistent skip/progress tracking
+(`career/answers/questionnaire-progress.json`), review/approval, and stale-catalog detection. See
+[scripts/services/QUESTIONNAIRE_SERVICE.md](scripts/services/QUESTIONNAIRE_SERVICE.md) and
 [scripts/services/QUESTION_CATALOG.md](scripts/services/QUESTION_CATALOG.md) for details.
 
 ### Excel tracker
