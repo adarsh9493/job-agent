@@ -135,6 +135,7 @@ def save_preferences(preferences: dict, root=None) -> dict:
                 return {"ok": False, "error": "profile.json is invalid; left untouched",
                         "errors": ["profile.json is not a readable JSON object"],
                         "path": str(path)}
+            old_raw = copy.deepcopy(raw)
             payload = copy.deepcopy(raw)
             payload["preferences"] = dict(preferences)
             profile_validation = profile_service.validate_profile(payload)
@@ -144,9 +145,13 @@ def save_preferences(preferences: dict, root=None) -> dict:
             payload.setdefault("schema_version", 1)
             payload["updated_at"] = storage.today()
             storage.write_json(path, payload)
+            invalidation_error = profile_service._apply_conditional_invalidation_locked(
+                root, path, old_raw
+            )
+            if invalidation_error is not None:
+                return invalidation_error
     except storage.LockTimeoutError as error:
         return {"ok": False, "code": "lock_timeout", "error": str(error)}
-    profile_service._notify_questionnaire_conditions(root=root)
     return {"ok": True, "path": str(path), "status": validation["status"],
             "preferences": dict(preferences)}
 
@@ -166,6 +171,7 @@ def update_preferences(patch: dict, root=None) -> dict:
                 return {"ok": False, "error": "profile.json is invalid; left untouched",
                         "errors": ["profile.json is not a readable JSON object"],
                         "path": str(path)}
+            old_raw = copy.deepcopy(raw)
             current = raw.get("preferences")
             merged = dict(current) if isinstance(current, dict) else {}
             merged.update(patch)
@@ -182,9 +188,13 @@ def update_preferences(patch: dict, root=None) -> dict:
             payload.setdefault("schema_version", 1)
             payload["updated_at"] = storage.today()
             storage.write_json(path, payload)
+            invalidation_error = profile_service._apply_conditional_invalidation_locked(
+                root, path, old_raw
+            )
+            if invalidation_error is not None:
+                return invalidation_error
     except storage.LockTimeoutError as error:
         return {"ok": False, "code": "lock_timeout", "error": str(error)}
-    profile_service._notify_questionnaire_conditions(root=root)
     return {"ok": True, "path": str(path), "status": validation["status"],
             "preferences": dict(merged)}
 

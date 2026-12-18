@@ -172,6 +172,12 @@ Supported condition forms:
 
 The validator rejects unknown referenced IDs, self-references, malformed predicates, and cycles.
 
+Catalog references (question IDs, canonical question text, aliases, and normalized case/punctuation/
+whitespace equivalents) must be unique across different questions. `validate_catalog` rejects
+cross-question collisions in either insertion order; same-question self-canonicalization already
+present in the shipped catalog remains valid. Runtime resolution inspects every candidate reference
+and fails closed: an ambiguous reference is never allowed to inherit a weaker non-restricted policy.
+
 ## Profile and preferences source-of-truth boundaries
 
 The catalog identifies questions whose answer already belongs in `profile.json` or the existing

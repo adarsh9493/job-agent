@@ -15,6 +15,8 @@ v1 (optional metadata extended); skip/progress state lives in
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import math
 import re
 import sys
@@ -718,6 +720,119 @@ def question_is_available(question_id: str, root=None, catalog=None) -> bool:
     return bool(question and condition_satisfied(question, ctx))
 
 
+def _approval_dependency_for_question(question: dict, ctx: _Context) -> dict | None:
+    """Return an approval dependency bound to the current parent condition value/state."""
+    condition = question.get("conditional_on")
+    if not isinstance(condition, dict):
+        return None
+    parent_id = condition.get("question_id")
+    parent = ctx.questions_by_id.get(parent_id)
+    actual = _condition_value(parent, ctx) if parent is not None else None
+    payload = {
+        "condition": condition,
+        "parent_question_id": parent_id,
+        "value": actual,
+    }
+    encoded = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
+    ).encode("utf-8")
+    return {
+        "parent_question_id": parent_id,
+        "condition_satisfied": bool(condition_satisfied(question, ctx)),
+        "parent_value_fingerprint": hashlib.sha256(encoded).hexdigest(),
+        "catalog_version": ctx.catalog_version,
+    }
+
+
+def _stored_dependency_matches(stored, current: dict | None) -> bool:
+    if not isinstance(stored, dict) or not isinstance(current, dict):
+        return False
+    return bool(
+        current.get("condition_satisfied") is True
+        and stored.get("parent_question_id") == current.get("parent_question_id")
+        and stored.get("parent_value_fingerprint") == current.get("parent_value_fingerprint")
+        and stored.get("catalog_version") == current.get("catalog_version")
+        and stored.get("condition_satisfied") is True
+    )
+
+
+def _conditional_entry_approval_valid(question: dict, entry: dict, ctx: _Context) -> bool:
+    if not question.get("conditional_on"):
+        return True
+    current = _approval_dependency_for_question(question, ctx)
+    stored = entry.get("approval_dependency") if isinstance(entry, dict) else None
+    return _stored_dependency_matches(stored, current)
+
+
+def approval_condition_dependency(question_id: str, root=None, catalog=None) -> dict | None:
+    """Public dependency snapshot used when approving a conditional Answer Bank entry."""
+    ctx = _Context(root, catalog)
+    question = ctx.questions_by_id.get(question_id)
+    if question is None or not question.get("conditional_on"):
+        return None
+    return _approval_dependency_for_question(question, ctx)
+
+
+def conditional_approval_status(question_id: str, entry: dict, root=None,
+                                catalog=None) -> dict:
+    """Independently validate conditional availability and stored approval dependency."""
+    ctx = _Context(root, catalog)
+    question = ctx.questions_by_id.get(question_id)
+    if question is None:
+        return {"valid": False, "condition_satisfied": False, "dependency_valid": False,
+                "reason": "unknown conditional question"}
+    if not question.get("conditional_on"):
+        return {"valid": True, "condition_satisfied": True, "dependency_valid": True,
+                "reason": ""}
+    satisfied = bool(condition_satisfied(question, ctx))
+    current = _approval_dependency_for_question(question, ctx)
+    stored = entry.get("approval_dependency") if isinstance(entry, dict) else None
+    dependency_valid = _stored_dependency_matches(stored, current)
+    if not satisfied:
+        reason = "conditional prerequisite not satisfied"
+    elif not dependency_valid:
+        reason = "conditional approval dependency changed or missing"
+    else:
+        reason = ""
+    return {
+        "valid": bool(satisfied and dependency_valid),
+        "condition_satisfied": satisfied,
+        "dependency_valid": dependency_valid,
+        "reason": reason,
+    }
+
+
+def conditional_approval_valid(question_id: str, entry: dict, root=None,
+                               catalog=None) -> bool:
+    return bool(conditional_approval_status(
+        question_id, entry, root=root, catalog=catalog
+    ).get("valid"))
+
+
+def conditional_approval_revocations(root=None, catalog=None) -> dict:
+    """Return Answer Bank keys whose approved dependency/condition is no longer valid."""
+    ctx = _Context(root, catalog)
+    if not ctx.bank_valid:
+        return {"ok": False, "code": "answer_bank_invalid", "keys": [],
+                "reasons": {}, "failed": []}
+    keys = []
+    reasons = {}
+    for question in ctx.questions:
+        if not question.get("conditional_on"):
+            continue
+        entry, _match_type, _dupes = ctx.find_bank_entry(question)
+        if entry is None or entry.get("status") != banks.STATUS_APPROVED:
+            continue
+        if _conditional_entry_approval_valid(question, entry, ctx):
+            continue
+        satisfied = condition_satisfied(question, ctx)
+        reason = ("conditional prerequisite not satisfied" if not satisfied
+                  else "conditional approval dependency changed or missing")
+        keys.append(entry["question"])
+        reasons[entry["question"]] = reason
+    return {"ok": True, "keys": keys, "reasons": reasons, "failed": []}
+
+
 # --------------------------------------------------------------------- questionnaire retrieval
 def _merge_question_state(question: dict, state: dict) -> dict:
     merged = copy.deepcopy(question)
@@ -807,6 +922,7 @@ def _state_for_question(question: dict, ctx: _Context) -> dict:
         "conditional_invalid": False,
         "reusable": False,
         "explicitly_confirmed": False,
+        "approval_dependency_valid": True,
         "existing_value": None,
         "duplicate_answer_entries": list(duplicate_keys),
         "reason": "",
@@ -874,6 +990,23 @@ def _state_for_question(question: dict, ctx: _Context) -> dict:
         })
         if state["status"] == STATE_APPROVED:
             state["reusable"] = True
+            if question.get("conditional_on") and available:
+                if not _conditional_entry_approval_valid(question, entry, ctx):
+                    state.update({
+                        "status": STATE_NEEDS_REVIEW,
+                        "state": STATE_NEEDS_REVIEW,
+                        "approved": False,
+                        "reusable": False,
+                        "requires_review": True,
+                        "conditional_invalid": True,
+                        "approval_dependency_valid": False,
+                        "reason": (
+                            "conditional approval dependency changed or missing; renewed "
+                            "approval required"
+                        ),
+                    })
+                    stale_reasons = list(stale_reasons)
+                    stale_reasons.append("conditional_approval_dependency_changed")
     elif qid in ctx.skipped:
         info = ctx.skipped.get(qid) or {}
         state.update({
@@ -894,6 +1027,7 @@ def _state_for_question(question: dict, ctx: _Context) -> dict:
             "requires_confirmation": False,
             "reusable": False,
             "conditional_invalid": True,
+            "approval_dependency_valid": False,
             "stored_status": stored_status,
             "stored_requires_confirmation": stored_requires_confirmation,
             "reason": (
@@ -1027,8 +1161,12 @@ def _stale_entries(ctx: _Context) -> list[dict]:
                 question = None
         if question is not None:
             reasons.extend(_entry_stale_reasons(question, entry, ctx.catalog_version))
-            if question.get("conditional_on") and not condition_satisfied(question, ctx):
-                reasons.append("conditional_prerequisite_not_satisfied")
+            if question.get("conditional_on"):
+                if not condition_satisfied(question, ctx):
+                    reasons.append("conditional_prerequisite_not_satisfied")
+                if entry.get("status") == banks.STATUS_APPROVED \
+                        and not _conditional_entry_approval_valid(question, entry, ctx):
+                    reasons.append("conditional_approval_dependency_changed")
         if reasons:
             stale.append({
                 "question_key": entry.get("question", ""),
@@ -1564,22 +1702,27 @@ def update_question_answer(question_id: str, value=_MISSING, root=None, catalog=
 
 
 def invalidate_unavailable_conditional_answers(root=None, catalog=None) -> dict:
-    """Revoke approvals for saved conditional answers whose prerequisite is not satisfied.
+    """Revoke approvals for saved conditional answers whose prerequisite or dependency is stale.
 
-    Reads never mutate state; this helper runs after authoritative answer/profile/preference
-    writes and keeps the stored answer intact for user review.
+    Called while the authoritative parent mutation lock is held so a concurrent false->true
+    transition cannot skip invalidation. Reads never mutate state; stored answers are preserved.
     """
+    if not banks.has_approved_answers(root=root):
+        return {"ok": True, "invalidated": [], "failed": []}
     ctx = _Context(root, catalog)
     if not ctx.bank_valid:
-        return {"ok": False, "code": "answer_bank_invalid", "invalidated": []}
+        return {"ok": False, "code": "answer_bank_invalid", "invalidated": [],
+                "failed": [{"code": "answer_bank_invalid",
+                            "error": "answer bank is invalid; left untouched"}]}
     invalidated = []
+    failed = []
     for question in ctx.questions:
         if not question.get("conditional_on"):
             continue
-        if condition_satisfied(question, ctx):
-            continue
         entry, _match_type, _dupes = ctx.find_bank_entry(question)
         if entry is None or entry.get("status") != banks.STATUS_APPROVED:
+            continue
+        if _conditional_entry_approval_valid(question, entry, ctx):
             continue
         revoked = banks.revoke_approval(entry["question"], root=root)
         if revoked.get("ok"):
@@ -1588,7 +1731,15 @@ def invalidate_unavailable_conditional_answers(root=None, catalog=None) -> dict:
                 "question": entry["question"],
                 "status": revoked.get("status", ""),
             })
-    return {"ok": True, "invalidated": invalidated}
+        else:
+            failed.append({
+                "question_id": question["id"],
+                "question": entry["question"],
+                "code": revoked.get("code", "revocation_failed"),
+                "error": revoked.get("error", "could not revoke conditional approval"),
+            })
+    return {"ok": not failed, "invalidated": invalidated, "failed": failed,
+            "catalog_version": ctx.catalog_version}
 
 
 def clear_answer(question_id: str, root=None, catalog=None, *,

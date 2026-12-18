@@ -125,8 +125,19 @@ States:
   explicit per-application confirmation.
 - `conditional_unavailable` — a saved answer whose conditional prerequisite is currently false; the
   stored answer is preserved for review, never counted as answered/ready, marked stale and
-  non-reusable. Changing a prerequisite answer/preference revokes prior approval; reactivating the
-  prerequisite requires explicit re-approval/re-confirmation.
+  non-reusable. Conditional approvals are bound to a stored `approval_dependency` (parent question
+  ID, condition satisfaction, parent value fingerprint, catalog version); changing the parent value
+  or dependency revokes approval. Reactivation requires explicit re-approval/re-confirmation.
+  Parent mutations and conditional invalidation are coordinated transactionally: profile/
+  preferences writes invalidate before releasing the `profile.json` lock and roll back the parent
+  change if invalidation fails; Answer Bank parent mutations reconcile stale conditional approvals
+  inside the Answer Bank lock. Application reuse, list/summary/matching, review, stale detection,
+  and progress all revalidate the current condition and dependency. Direct out-of-band filesystem
+  edits are outside the service lock guarantee: a currently mismatched dependency is rejected
+  fail-closed, but a transient external false→true edit that restores the exact previously approved
+  value without any service observing the false state cannot be detected without a durable change
+  journal/watcher and remains a documented limitation. Lock order is `profile.json` → Answer Bank
+  JSON; Answer Bank-only writes and progress writes never acquire the profile lock.
 
 `progress(root=None, onboarding_only=True, apply_conditions=True, catalog=None)` /
 `get_progress(...)` returns:
@@ -177,13 +188,31 @@ Persistence:
   sensitivity/reuse/explicit-confirmation/value no longer matches the current definition,
   including conditional answers whose prerequisite is not satisfied.
 
+- Metadata updates are monotonic: caller metadata cannot weaken an existing sensitivity
+  classification (for example legal → none), reuse policy, or explicit-confirmation requirement.
+  Authoritative catalog policy always overrides caller metadata for matched catalog questions.
+  Caller-supplied `approval_dependency` is reserved and ignored; only `approve_answer` records a
+  fresh dependency bound to the current parent condition/value.
+
 Existing manual Answer Bank CRUD through `answer_bank_service`/`answers.py`/`/api/answers` remains
 unchanged and functional, but every entry point (add/update/approve/answer_for_application/aliases/
 canonical question IDs) resolves authoritative catalog policy through
-`question_catalog_service.resolve_answer_policy`. Metadata updates can only preserve/add
-restriction and cannot downgrade a restricted catalog answer. `/api/answers` rejects unsupported
-fields and application-scoped requests (`application_specific_not_global`) rather than silently
-storing them globally.
+`question_catalog_service.resolve_answer_policy`. `/api/answers` rejects unsupported fields and
+application-scoped requests (`application_specific_not_global`) rather than silently storing them
+globally.
+
+### Confirmation trust boundary
+
+Restricted questionnaire saves/updates require a per-call boolean confirmation flag (`confirm`,
+`confirmed`, `explicit_confirmation`, or `confirmation`) validated at the service boundary; missing,
+false, non-boolean, or conflicting flags are rejected and confirmation resets on edits. The local
+backend trusts its caller for this assertion: it cannot cryptographically prove a human performed
+the action because the loopback API has no authenticated user/session/token binding. Phase 3 UI
+must render an explicit confirmation interaction tied to the displayed question and selected value
+and must not auto-send `true`; stronger session/token binding is required if local-process spoofing
+is in scope. Legacy manual Answer Bank add/update may store restricted answers without this flag as
+a compatibility exception, but they remain permanently `restricted` and cannot be approved or
+reused automatically.
 
 ### Concurrency and write safety
 
@@ -191,7 +220,11 @@ Answer Bank JSON, `profile.json` (including preferences), and questionnaire prog
 replacement under cross-thread/cross-process sidecar locks (`storage.file_lock`, bounded timeout
 with `storage.LockTimeoutError`). Read-modify-write operations are performed inside the lock so
 concurrent updates to different questions/profile fields are preserved; malformed files remain
-untouched on error.
+untouched on error. Lock order is consistently `profile.json` → Answer Bank JSON for the paths that
+need both; Answer Bank-only mutations and conditional application reads never acquire the profile
+lock, preventing lock-order inversion/deadlocks. Requirement: normal service/API paths guarantee
+conditional invalidation under concurrent parent changes; direct local filesystem edits are outside
+that guarantee as described above.
 
 ## Local HTTP API contracts (Phase 3 consumers)
 

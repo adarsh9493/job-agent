@@ -477,6 +477,49 @@ def validate_catalog(catalog, *, source: str = "<catalog>") -> dict:
                     all_ids.add(qid)
         for index, question in enumerate(questions):
             _validate_question(question, index, category_ids, all_ids, errors)
+        # Cross-question references must be unambiguous across IDs, canonical wording,
+        # aliases, and normalized equivalents. Same-question self coincidences (for example an
+        # ID whose normalized form equals one of that same question's aliases) are harmless and
+        # preserved for backward compatibility; collisions between different questions are not.
+        reference_owners: dict[str, list[tuple[str, str, str]]] = {}
+        for question in questions:
+            if not isinstance(question, dict):
+                continue
+            qid = question.get("id") if _is_nonempty_str(question.get("id")) else ""
+            refs: list[tuple[str, str]] = []
+            if qid:
+                refs.append(("id", qid.strip()))
+            if _is_nonempty_str(question.get("question")):
+                refs.append(("question", question["question"].strip()))
+            aliases = question.get("aliases")
+            if isinstance(aliases, list):
+                for alias in aliases:
+                    if _is_nonempty_str(alias):
+                        refs.append(("alias", alias.strip()))
+            for kind, reference in refs:
+                key = _reference_key(reference)
+                if not key:
+                    continue
+                owners = reference_owners.setdefault(key, [])
+                for other_qid, other_reference, other_kind in owners:
+                    if other_qid != qid:
+                        errors.append(
+                            f"ambiguous catalog reference {key!r}: question {qid!r} "
+                            f"{kind} {reference!r} collides with question {other_qid!r} "
+                            f"{other_kind} {other_reference!r}"
+                        )
+                        break
+                    # Preserve the shipped self-canonicalization form where a question ID
+                    # normalizes to one of that same question's aliases; reject other same-
+                    # question normalized duplicates (e.g. punctuation-only alias variants).
+                    if {kind, other_kind} != {"id", "alias"}:
+                        errors.append(
+                            f"duplicate normalized catalog reference {key!r} within question "
+                            f"{qid!r}: {kind} {reference!r} collides with "
+                            f"{other_kind} {other_reference!r}"
+                        )
+                        break
+                owners.append((qid, reference, kind))
 
     # Detect conditional-question cycles after all IDs/conditions are validated.
     if isinstance(questions, list):
@@ -553,40 +596,60 @@ def _reference_key(value) -> str:
     return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
 
 
-def match_question_reference(reference, catalog=None) -> dict | None:
-    """Resolve a catalog question by canonical ID, question text, or alias.
+def match_question_references(reference, catalog=None) -> list[dict]:
+    """Return every distinct catalog question matching an ID, question text, or alias.
 
-    Matching is case/whitespace/punctuation tolerant and deterministic. Returns a defensive copy
-    of the matched catalog question, or None when no catalog question matches.
+    Matching is deterministic and tolerant of case/whitespace/punctuation. Ambiguous callers
+    must treat multiple results as fail-closed rather than choosing a weaker policy.
     """
     if not isinstance(reference, str) or not reference.strip():
-        return None
+        return []
     loaded = load_catalog() if catalog is None else validate_catalog(catalog)
     questions = loaded.get("questions", [])
     raw = reference.strip()
     folded = raw.casefold()
+    normalized = _reference_key(raw)
+    matched_ids: list[str] = []
+    matched: dict[str, dict] = {}
+
+    def add(question):
+        qid = question.get("id")
+        if qid in matched:
+            return
+        matched[qid] = copy.deepcopy(question)
+        matched_ids.append(qid)
+
+    # Exact/priority-aware collection: exact ID, exact text, exact aliases.
     for question in questions:
         if question.get("id") == raw:
-            return copy.deepcopy(question)
+            add(question)
     for question in questions:
         if str(question.get("question") or "").strip().casefold() == folded:
-            return copy.deepcopy(question)
+            add(question)
         if any(str(alias).strip().casefold() == folded
                for alias in question.get("aliases") or []):
-            return copy.deepcopy(question)
-    normalized = _reference_key(raw)
-    if not normalized:
-        return None
-    for question in questions:
-        if _reference_key(question.get("id")) == normalized:
-            return copy.deepcopy(question)
-    for question in questions:
-        if _reference_key(question.get("question")) == normalized:
-            return copy.deepcopy(question)
-        if any(_reference_key(alias) == normalized
-               for alias in question.get("aliases") or []):
-            return copy.deepcopy(question)
-    return None
+            add(question)
+    if normalized:
+        for question in questions:
+            if _reference_key(question.get("id")) == normalized:
+                add(question)
+        for question in questions:
+            if _reference_key(question.get("question")) == normalized:
+                add(question)
+            if any(_reference_key(alias) == normalized
+                   for alias in question.get("aliases") or []):
+                add(question)
+    return [matched[qid] for qid in matched_ids]
+
+
+def match_question_reference(reference, catalog=None) -> dict | None:
+    """Resolve one unambiguous catalog question by ID, question text, or alias.
+
+    Returns a defensive copy of the single matching question, or None when there is no match
+    or when the reference is ambiguous across multiple questions.
+    """
+    matches = match_question_references(reference, catalog=catalog)
+    return matches[0] if len(matches) == 1 else None
 
 
 def question_requires_restriction(question) -> bool:
@@ -616,41 +679,48 @@ def question_restriction_reason(question) -> str:
 def resolve_answer_policy(question_text, *, metadata_question_id=None, catalog=None) -> dict:
     """Authoritative catalog policy for an incoming Answer Bank entry.
 
-    Considers both the stored question wording/alias and optional metadata question_id. Any
-    matched restricted catalog question makes the entry restricted.
+    Considers every candidate matching the stored question wording/alias and optional metadata
+    question_id. Any restricted candidate, or any ambiguity across distinct catalog questions,
+    fails closed to restricted handling.
     """
     loaded = load_catalog() if catalog is None else validate_catalog(catalog)
-    text_match = match_question_reference(question_text, loaded)
-    meta_match = None
+    text_matches = match_question_references(question_text, loaded)
+    meta_matches: list[dict] = []
     if isinstance(metadata_question_id, str) and metadata_question_id.strip():
-        wanted = metadata_question_id.strip()
-        meta_match = next(
-            (copy.deepcopy(item) for item in loaded.get("questions", [])
-             if item.get("id") == wanted),
-            None,
-        )
-        if meta_match is None:
-            meta_match = match_question_reference(wanted, loaded)
-    text_restricted = question_requires_restriction(text_match)
-    meta_restricted = question_requires_restriction(meta_match)
-    requires_restriction = bool(text_restricted or meta_restricted)
-    if text_restricted:
-        matched = text_match
-    elif meta_restricted:
-        matched = meta_match
+        meta_matches = match_question_references(metadata_question_id, loaded)
+    combined: list[dict] = []
+    seen_ids: set[str] = set()
+    for item in [*text_matches, *meta_matches]:
+        qid = item.get("id", "")
+        if qid in seen_ids:
+            continue
+        seen_ids.add(qid)
+        combined.append(item)
+    ambiguous = len(combined) > 1
+    restricted_candidates = [
+        item for item in combined if question_requires_restriction(item)
+    ]
+    requires_restriction = bool(ambiguous or restricted_candidates)
+    if restricted_candidates:
+        matched = restricted_candidates[0]
+    elif ambiguous:
+        matched = None
     else:
-        matched = text_match or meta_match
-    reason = ""
-    if requires_restriction:
-        reason = question_restriction_reason(
-            text_match if text_restricted else meta_match
-        )
+        matched = combined[0] if combined else None
+    if ambiguous:
+        reason = "ambiguous catalog reference across multiple questions"
+    elif restricted_candidates:
+        reason = question_restriction_reason(restricted_candidates[0])
+    else:
+        reason = ""
     return {
         "catalog_question": matched,
         "question_id": matched.get("id", "") if matched else "",
         "catalog_version": str(loaded.get("catalog_version") or ""),
         "requires_restriction": requires_restriction,
         "reason": reason,
+        "ambiguous": ambiguous,
+        "candidate_ids": [item.get("id", "") for item in combined],
     }
 
 

@@ -102,12 +102,31 @@ def load_profile(root=None, default=None):
     return data if isinstance(data, dict) else default
 
 
-def _notify_questionnaire_conditions(root=None) -> None:
+def _notify_questionnaire_conditions(root=None) -> dict:
+    from . import questionnaire_service
+    return questionnaire_service.invalidate_unavailable_conditional_answers(root=root)
+
+
+def _apply_conditional_invalidation_locked(root, path: Path, old_raw) -> dict | None:
+    """Call conditional invalidation while the profile lock is held; roll back on failure."""
     try:
-        from . import questionnaire_service
-        questionnaire_service.invalidate_unavailable_conditional_answers(root=root)
-    except Exception:
-        pass
+        result = _notify_questionnaire_conditions(root=root)
+    except Exception as error:
+        result = {"ok": False, "code": "conditional_invalidation_failed",
+                  "error": str(error), "invalidated": [], "failed": []}
+    if isinstance(result, dict) and result.get("ok") is False:
+        if isinstance(old_raw, dict):
+            storage.write_json(path, old_raw)
+        elif Path(path).exists():
+            Path(path).unlink()
+        return {
+            "ok": False,
+            "code": result.get("code") or "conditional_invalidation_failed",
+            "error": result.get("error") or "conditional approval invalidation failed",
+            "invalidated": list(result.get("invalidated") or []),
+            "failed": list(result.get("failed") or []),
+        }
+    return None
 
 
 def save_profile(profile: dict, root=None) -> dict:
@@ -122,10 +141,13 @@ def save_profile(profile: dict, root=None) -> dict:
     path = profile_paths.profile_json(root)
     try:
         with storage.file_lock(path):
+            old_raw = storage.read_json(path, default=None) if path.is_file() else None
             storage.write_json(path, payload)
+            invalidation_error = _apply_conditional_invalidation_locked(root, path, old_raw)
+            if invalidation_error is not None:
+                return invalidation_error
     except storage.LockTimeoutError as error:
         return {"ok": False, "code": "lock_timeout", "error": str(error)}
-    _notify_questionnaire_conditions(root=root)
     return {"ok": True, "path": str(path), "profile": payload}
 
 
@@ -143,6 +165,7 @@ def update_profile(mutator, root=None) -> dict:
             if not isinstance(raw, dict):
                 return {"ok": False, "code": "profile_invalid",
                         "error": "profile.json is not a readable JSON object"}
+            old_raw = copy.deepcopy(raw)
             candidate = mutator(copy.deepcopy(raw))
             if candidate is None:
                 candidate = raw
@@ -157,9 +180,11 @@ def update_profile(mutator, root=None) -> dict:
             payload.setdefault("schema_version", SCHEMA_VERSION)
             payload["updated_at"] = storage.today()
             storage.write_json(path, payload)
+            invalidation_error = _apply_conditional_invalidation_locked(root, path, old_raw)
+            if invalidation_error is not None:
+                return invalidation_error
     except storage.LockTimeoutError as error:
         return {"ok": False, "code": "lock_timeout", "error": str(error)}
-    _notify_questionnaire_conditions(root=root)
     return {"ok": True, "path": str(path), "profile": payload}
 
 

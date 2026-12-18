@@ -131,10 +131,19 @@ source-of-truth behavior, and `/api/questionnaire...` endpoint documentation.
   compensation/demographic questions have no profile source and are never auto-populated (salary
   preferences remain preferences-service data and never populate compensation answers).
 - `answer_bank_service` uses authoritative catalog policy (`resolve_answer_policy`) for add/update/
-  approve/alias/canonical-ID paths and `answer_for_application`; metadata can only add restriction,
-  never downgrade it. Conditional approvals are reevaluated on reuse. Writes use atomic replacement
-  under bounded cross-thread/cross-process sidecar locks; `/api/answers` rejects unsupported fields
-  and application-scoped requests instead of silently storing them globally.
+  approve/alias/canonical-ID paths and `answer_for_application`; metadata can only add/restrict,
+  preserving sensitivity labels and never weakening restricted policy. Conditional approvals store
+  a parent-value dependency validated on every reuse/list/review/stale check; parent mutations
+  reconcile revocations inside the serialized lock. Writes use atomic replacement under bounded
+  cross-thread/cross-process sidecar locks with lock order `profile.json` → Answer Bank;
+  `/api/answers` rejects unsupported fields and application-scoped requests instead of silently
+  storing them globally.
+- Confirmation is a per-call backend boolean assertion; the local API cannot prove human intent.
+  Phase 3 UI must provide explicit question/value-bound confirmation; legacy manual Answer Bank
+  restricted writes remain a documented non-reusable compatibility exception.
+- Direct out-of-band filesystem edits bypass service invalidation notifications: mismatched current
+  states fail closed at reuse, but a transient external false→true edit restoring the exact old
+  value is not detectable without a durable journal/watcher (documented limitation).
 - Persistent skip state lives at `career/answers/questionnaire-progress.json`; catalog definitions
   stay read-only in `question_catalog.json`.
 
@@ -165,8 +174,11 @@ Statuses:
   also forces restricted handling even when the question wording does not match the regex.
   Authoritative catalog policy (`question_catalog_service.resolve_answer_policy`) applies across
   canonical IDs, question wording, and aliases on every entry point; metadata and updates cannot
-  downgrade a restricted entry. Conditional unavailable answers lose reusable approval and require
-  renewed approval. Writes are atomic under bounded cross-thread/cross-process sidecar locks.
+  downgrade a restricted entry or weaken its stored sensitivity label. Catalog validation rejects
+  cross-question ambiguous references and runtime resolution fails closed on ambiguity. Conditional
+  approvals are bound to parent condition/value dependencies; parent mutations invalidate stale
+  approvals transactionally and reactivation requires renewed approval. Writes are atomic under
+  bounded cross-thread/cross-process sidecar locks (lock order `profile.json` → Answer Bank JSON).
 
 Functions:
 
