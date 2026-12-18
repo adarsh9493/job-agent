@@ -9,6 +9,7 @@ or malformed optional fields without inventing values.
 from __future__ import annotations
 
 import copy
+import re
 
 EXPERIENCE_FIELDS = ("title", "employer", "dates", "details", "projects")
 PROJECT_FIELDS = ("name", "dates", "details")
@@ -182,6 +183,146 @@ def validate_experience_list(experience, *, path: str = "experience") -> list[st
                 elif any(not isinstance(item, str) for item in project_details):
                     errors.append(f"{project_prefix}.details must contain only strings")
     return errors
+
+
+def normalized_project_name(value) -> str:
+    """Normalized comparison key for project names (whitespace/case-insensitive)."""
+    return re.sub(r"\s+", " ", str(value or "").strip()).casefold()
+
+
+def dedupe_role_projects(projects) -> list[dict]:
+    """Deduplicate normalized nested projects within one role; merge duplicate details safely.
+
+    Project identity is the normalized project name when present (case/whitespace-insensitive),
+    so repeated entries with the same name do not render twice while distinct project names are
+    preserved. Nameless entries fall back to date/details identity.
+    """
+    if not isinstance(projects, list):
+        return []
+    result: list[dict] = []
+    index_by_identity: dict[tuple[str, ...], int] = {}
+    for raw in projects:
+        project = normalize_project(raw)
+        if project is None:
+            continue
+        if not (project["name"] or project["dates"] or project["details"]):
+            continue
+        name_key = normalized_project_name(project["name"])
+        date_key = normalized_project_name(project["dates"])
+        if name_key:
+            identity = (name_key,)
+        else:
+            identity = ("", date_key + "|" + "\n".join(project["details"]).casefold())
+        if identity in index_by_identity:
+            existing = result[index_by_identity[identity]]
+            seen_details = {detail.casefold() for detail in existing["details"]}
+            for detail in project["details"]:
+                if detail.casefold() not in seen_details:
+                    seen_details.add(detail.casefold())
+                    existing["details"].append(detail)
+            if not existing["dates"] and project["dates"]:
+                existing["dates"] = project["dates"]
+            continue
+        index_by_identity[identity] = len(result)
+        result.append(project)
+    return result
+
+
+def select_projects_for_roles(roles: list[dict], explicit_names) -> tuple[list[dict], list[str]]:
+    """Return role copies with deduped projects and optional global explicit allowlist applied.
+
+    ``explicit_names`` is a global case-insensitive exact-match allowlist of nested project names.
+    Empty/omitted selection keeps all projects (default automatic behavior is handled by callers).
+    Unknown names are returned separately so callers can fail clearly or warn.
+    """
+    normalized_roles = []
+    for role in roles:
+        copy_role = dict(role)
+        copy_role["projects"] = dedupe_role_projects(role.get("projects", []))
+        normalized_roles.append(copy_role)
+    if not isinstance(explicit_names, list):
+        return normalized_roles, []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in explicit_names:
+        name = str(item).strip()
+        key = normalized_project_name(name)
+        if key and key not in seen:
+            seen.add(key)
+            cleaned.append(name)
+    if not cleaned:
+        return normalized_roles, []
+    known = {
+        normalized_project_name(project.get("name", ""))
+        for role in normalized_roles for project in role.get("projects", [])
+        if normalized_project_name(project.get("name", ""))
+    }
+    unknown = [name for name in cleaned if normalized_project_name(name) not in known]
+    selected_roles = []
+    for role in normalized_roles:
+        selected = []
+        for wanted in cleaned:
+            wanted_key = normalized_project_name(wanted)
+            for project in role.get("projects", []):
+                if (normalized_project_name(project.get("name", "")) == wanted_key
+                        and project not in selected):
+                    selected.append(project)
+                    break
+        copy_role = dict(role)
+        copy_role["projects"] = selected
+        selected_roles.append(copy_role)
+    return selected_roles, unknown
+
+
+_STOP_WORDS = set(
+    "the and for with that this from your you will have are our their has been must able who "
+    "what when where into such other more than using use used work working role team company "
+    "job position candidate experience years year skills ability including across within while "
+    "about under over between per plus preferred required requirements responsibilities "
+    "qualifications benefits equal opportunity employer please apply application".split()
+)
+
+
+def relevance_tokens(text: str) -> set[str]:
+    return {
+        word for word in re.findall(r"[a-z][a-z0-9+#/.\-]{2,}", str(text or "").lower())
+        if word not in _STOP_WORDS
+    }
+
+
+def order_projects_by_relevance(projects: list[dict], jd_text: str) -> list[dict]:
+    if not projects or not jd_text:
+        return list(projects)
+    jd_tokens = relevance_tokens(jd_text)
+    if not jd_tokens:
+        return list(projects)
+    indexed = list(enumerate(projects))
+    indexed.sort(
+        key=lambda pair: -len(
+            relevance_tokens(
+                " ".join([pair[1].get("name", ""), *pair[1].get("details", [])])
+            ) & jd_tokens
+        )
+    )
+    return [project for _, project in indexed]
+
+
+def prepare_roles_for_rendering(roles: list[dict], explicit_names=None,
+                                jd_text: str = "") -> tuple[list[dict], list[str]]:
+    """Apply dedupe, optional global explicit project allowlist, or default relevance ordering."""
+    raw_explicit = explicit_names if isinstance(explicit_names, list) else []
+    has_explicit = any(str(item).strip() for item in raw_explicit)
+    selected_roles, unknown = select_projects_for_roles(
+        roles, raw_explicit if has_explicit else []
+    )
+    if unknown or has_explicit:
+        return selected_roles, unknown
+    if jd_text:
+        for role in selected_roles:
+            role["projects"] = order_projects_by_relevance(
+                role.get("projects", []), jd_text
+            )
+    return selected_roles, []
 
 
 def copy_experience_records(experience) -> list[dict]:

@@ -81,7 +81,7 @@ def main():
 
             result = subprocess.run(
                 [sys.executable, VERIFY, str(temp_rpdf), str(temp_cpdf),
-                 "--job-folder", str(folder)],
+                 "--job-folder", str(folder), "--resume-html", str(rh)],
                 capture_output=True,
                 text=True,
                 check=False,

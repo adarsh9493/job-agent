@@ -241,11 +241,12 @@ services and human approval gates as the terminal workflow.
   add" unsupported gaps, edit the reviewable tailoring configuration form (summary, skill groups,
   legacy project order, verified role-project selection/order, cover-letter paragraphs/company/
   address), validate terms against evidence, generate PDFs via the existing builder, preview or
-  download them, and explicitly approve or reject the generated version. When confirmed profile
-  experience has nested projects, it is authoritative for the generated Professional Experience
-  section (one employer/role with projects underneath); legacy `tailoring-base.json` `EXPERIENCE`
-  HTML remains the fallback for legacy/flat configurations and is not combined with structured
-  experience. Master resume bytes are never changed; generated files live in the existing profile
+  download them, and explicitly approve or reject the generated version. Whenever confirmed profile
+  employment records exist (flat strings, flat dicts, nested roles, or mixed), they are
+  authoritative for the generated Professional Experience section (one employer/role with optional
+  projects underneath); legacy `tailoring-base.json` `EXPERIENCE` HTML is used only when confirmed
+  employment is empty and is never combined with confirmed employment records. Master resume bytes
+  are never changed; generated files live in the existing profile
   job/generated folders. Before
   regeneration every distinct existing PDF copy is archived under the job folder's `versions/`
   folder with collision-safe names; if generation fails, all overwritten copies are restored
@@ -309,20 +310,31 @@ employment record with an optional nested `projects` list:
   evidence and preserve the structured relationship in `evidence.experience`. Project dates are
   never treated as employment dates and do not produce inferred years of experience.
 - **Job-specific project selection:** `tailoring.json` accepts optional
-  `experience_project_order` (comma-separated project names in the UI) to select and order
-  verified projects under their employment role. Omitting it renders verified projects in JD
-  relevance order. Legacy `project_order` continues to select/reorder legacy `tailoring-base.json`
-  `PROJECTS` entries.
-- **Generator precedence:** when confirmed profile experience contains nested projects, the
-  structured confirmed profile experience is authoritative for Professional Experience; the
-  legacy `tailoring-base.json` `EXPERIENCE` HTML string is ignored for that resume (preventing
-  duplicate employment history). Legacy `PROJECTS`/`project_order`, `EDUCATION` when present, and
-  existing legacy configurations keep working. When no structured profile projects exist, legacy
-  `tailoring-base.json` `EXPERIENCE` HTML remains the source when present; otherwise flat confirmed
-  experience is rendered from the profile.
-- **PDF verification** checks document length/name/template tokens plus, when structured projects
-  are present, one expected employment entry, employment dates, selected project names/dates and
-  detail association, and duplicate/misassociation failures.
+  `experience_project_order` (comma-separated project names in the UI) as a global allowlist of
+  nested project names. Matching is exact after whitespace/case normalization, preserves the
+  listed order under each project's own employment role, never reassigns a project to another
+  employer, retains all role details, and rejects unknown names with a clear error. Duplicate
+  names/keys are ignored, duplicate nested project entries are deduplicated, and omitting the field
+  (or leaving it empty) keeps all verified projects in automatic JD-relevance order. Legacy
+  `project_order` stays separate and continues to select/reorder legacy `tailoring-base.json`
+  `PROJECTS` entries only.
+- **Generator precedence:** whenever confirmed profile employment records exist (flat string
+  entries, flat dicts, nested-project roles, or a mix), the confirmed profile experience is
+  authoritative for Professional Experience; the legacy `tailoring-base.json` `EXPERIENCE` HTML
+  string is ignored for that resume (preventing duplicate or stale employment history). Legacy
+  `PROJECTS`/`project_order`, `EDUCATION` when present, and existing legacy configurations keep
+  working. Legacy `tailoring-base.json` `EXPERIENCE` HTML is used only when confirmed profile
+  employment is empty. Repeated legacy project-order keys and nested projects with the same
+  normalized identity as Professional Experience projects are emitted once, while distinct or
+  similar project names remain.
+- **PDF verification:** `verify_pdf.py` checks document length/name/template tokens and verifies
+  every expected employment record independently (including flat roles and roles with no selected
+  projects): title, employer, employment dates, role details, selected project names/dates/details,
+  and employer→role→project association. It catches missing, wrong-date, duplicate, wrong-employer
+  or wrong-role associations and project dates used as employment dates. `build_all.py` also passes
+  the rendered resume HTML so structural DOM checks verify role/project hierarchy and reject
+  duplicate project output across Professional Experience and Key Projects. `experience_project_order`
+  errors are reported before generation and in workflow validation.
 - **Testing:** run `python -m unittest -v tests.test_experience_architecture` for the focused
   end-to-end experience pipeline, then the full suite, `tests.test_ui_browser`, and
   `scripts/maintenance/validate_all.py` using temporary profiles only.
@@ -388,10 +400,13 @@ python scripts/runtime/workflow.py follow-up <key> --note "Recruiter screen book
   shows the full analysis.
 - **Resume tailoring:** `prepare-resume` writes a tailoring brief containing only verified evidence
   (including structured experience roles/nested projects) and gaps, rejects `tailoring.json` terms
-  absent from verified evidence, keeps the master resume unchanged, and delegates generation to
-  existing `build_all.py` (writing job-folder and generated copies). `experience_project_order`
-  selects/reorders verified role projects for a job; legacy `PROJECTS`/`EXPERIENCE`/`EDUCATION`/
-  `project_order` configurations remain supported.
+  absent from verified evidence and unknown `experience_project_order` project names, keeps the
+  master resume unchanged, and delegates generation to existing `build_all.py` (writing job-folder,
+  generated, and verified copies). `experience_project_order` is a global exact/case-insensitive
+  allowlist of verified nested project names (order preserved per role; unknown names rejected;
+  empty/omitted uses automatic JD relevance; duplicate nested entries deduped). Legacy
+  `PROJECTS`/`EXPERIENCE`/`EDUCATION`/`project_order` configurations remain supported and separate
+  from confirmed-profile role project selection.
   resume/cover-letter locations). `review-resume --approve` records explicit user review; the match
   score cannot be inflated by inserting unsupported keywords.
 - **Application questions:** `review-question` searches for similar questions, proposes only

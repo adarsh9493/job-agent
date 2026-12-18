@@ -233,42 +233,16 @@ def _job_description_text(cfg: dict) -> str:
     return ""
 
 
-def _ordered_role_projects(projects: list[dict], cfg: dict, jd_text: str = "") -> list[dict]:
-    if not projects:
-        return []
-    explicit = []
-    exp_order = cfg.get("experience_project_order")
-    if isinstance(exp_order, list):
-        explicit.extend(str(item).strip() for item in exp_order if str(item).strip())
-    base_keys = {str(key).casefold() for key in PROJECTS}
-    legacy_order = cfg.get("project_order")
-    if isinstance(legacy_order, list):
-        for item in legacy_order:
-            name = str(item).strip()
-            if name and name.casefold() not in base_keys and name not in explicit:
-                explicit.append(name)
-    if explicit:
-        selected = []
-        for wanted in explicit:
-            for project in projects:
-                if project.get("name", "").casefold() == wanted.casefold() and project not in selected:
-                    selected.append(project)
-                    break
-        if selected:
-            return selected
-    if jd_text:
-        jd_tokens = _relevance_tokens(jd_text)
-        if jd_tokens:
-            indexed = list(enumerate(projects))
-            indexed.sort(
-                key=lambda pair: -len(
-                    _relevance_tokens(
-                        " ".join([pair[1].get("name", ""), *pair[1].get("details", [])])
-                    ) & jd_tokens
-                )
-            )
-            return [project for _, project in indexed]
-    return list(projects)
+def _prepare_structured_roles(roles: list[dict], cfg: dict, jd_text: str = "") -> list[dict]:
+    raw_explicit = cfg.get("experience_project_order")
+    selected_roles, unknown = experience_model.prepare_roles_for_rendering(
+        roles, raw_explicit if isinstance(raw_explicit, list) else [], jd_text
+    )
+    if unknown:
+        raise ValueError(
+            "unknown experience_project_order project(s): " + ", ".join(unknown)
+        )
+    return selected_roles
 
 
 def _render_bullet_list(details: list[str], indent: str) -> str:
@@ -281,10 +255,7 @@ def _render_bullet_list(details: list[str], indent: str) -> str:
     return "\n".join(lines)
 
 
-def render_structured_experience(roles: list[dict], cfg: dict | None = None,
-                                 jd_text: str = "") -> str:
-    """Render employer → employment role → nested projects from confirmed profile data."""
-    cfg = cfg if isinstance(cfg, dict) else {}
+def _render_roles_html(roles: list[dict]) -> str:
     blocks = []
     for role in roles:
         title = html.escape(str(role.get("title") or ""))
@@ -305,8 +276,7 @@ def render_structured_experience(roles: list[dict], cfg: dict | None = None,
         role_bullets = _render_bullet_list(role.get("details", []), "      ")
         if role_bullets:
             lines.append(role_bullets)
-        projects = _ordered_role_projects(role.get("projects", []), cfg, jd_text)
-        for project in projects:
+        for project in role.get("projects", []):
             name = html.escape(str(project.get("name") or ""))
             project_dates = html.escape(str(project.get("dates") or ""))
             lines.append('      <div class="sub">')
@@ -328,6 +298,14 @@ def render_structured_experience(roles: list[dict], cfg: dict | None = None,
     return "\n".join(blocks)
 
 
+def render_structured_experience(roles: list[dict], cfg: dict | None = None,
+                                 jd_text: str = "") -> str:
+    """Render employer → employment role → nested projects from confirmed profile data."""
+    cfg = cfg if isinstance(cfg, dict) else {}
+    prepared = _prepare_structured_roles(roles, cfg, jd_text)
+    return _render_roles_html(prepared)
+
+
 def render_education_from_profile(profile: dict) -> str:
     education = profile.get("education") if isinstance(profile, dict) else None
     if not isinstance(education, list):
@@ -337,15 +315,31 @@ def render_education_from_profile(profile: dict) -> str:
     return "\n".join(lines)
 
 
-def render_standalone_projects(profile: dict) -> str:
+def _normalised_project_name(value) -> str:
+    return experience_model.normalized_project_name(value)
+
+
+def render_standalone_projects(profile: dict, excluded_names=None) -> str:
     projects = profile.get("projects") if isinstance(profile, dict) else None
     if not isinstance(projects, list):
         return ""
+    excluded = {key for key in (excluded_names or set()) if key}
     blocks = []
+    seen = set()
     for item in projects:
         text = str(item).strip()
         if not text:
             continue
+        full_key = _normalised_project_name(text)
+        if full_key in seen:
+            continue
+        candidates = {full_key}
+        first_part = re.split(r"\s*[|–—]\s*|\s+-\s+", text, maxsplit=1)[0].strip()
+        if first_part:
+            candidates.add(_normalised_project_name(first_part))
+        if candidates & excluded:
+            continue
+        seen.add(full_key)
         blocks.append(
             '    <div class="proj">\n'
             f'      <div class="proj-desc">{html.escape(text)}</div>\n'
@@ -359,35 +353,58 @@ def render_resume(cfg):
     contact = contact_html()
     profile = load_profile_data()
     roles = experience_model.normalize_experience_records(profile.get("experience"))
-    structured_experience = any(role.get("projects") for role in roles)
-    jd_text = _job_description_text(cfg) if structured_experience else ""
+    nested_project_names = {
+        _normalised_project_name(project.get("name", ""))
+        for role in roles for project in role.get("projects", [])
+        if _normalised_project_name(project.get("name", ""))
+    }
     project_blocks = []
-    for key in cfg.get("project_order", []):
+    seen_order_keys = set()
+    seen_legacy_names = set()
+    had_legacy_request = False
+    raw_project_order = cfg.get("project_order")
+    project_order = raw_project_order if isinstance(raw_project_order, list) else []
+    for raw_key in project_order:
+        key = str(raw_key).strip()
+        if not key or key in seen_order_keys:
+            continue
+        seen_order_keys.add(key)
         if key not in PROJECTS:
             continue
         project = PROJECTS[key]
+        if not isinstance(project, dict):
+            continue
+        had_legacy_request = True
+        name_value = str(project.get("name", "") or "")
+        name_key = _normalised_project_name(name_value)
+        if name_key and (name_key in nested_project_names
+                         or name_key in seen_legacy_names):
+            continue
+        if name_key:
+            seen_legacy_names.add(name_key)
         project_blocks.append(
             f"""    <div class="proj">
-      <div class="proj-name">{project['name']}</div>
-      <div class="proj-desc"><span class="proj-meta">{project['meta']}</span> {project['desc']}</div>
+      <div class="proj-name">{html.escape(name_value)}</div>
+      <div class="proj-desc"><span class="proj-meta">{html.escape(str(project.get('meta', '') or ''))}</span> {html.escape(str(project.get('desc', '') or ''))}</div>
     </div>"""
         )
     if project_blocks:
         projs = "\n".join(project_blocks)
+    elif had_legacy_request:
+        projs = ""
     else:
-        projs = render_standalone_projects(profile)
+        projs = render_standalone_projects(profile, excluded_names=nested_project_names)
     skills = "\n".join(
         f"      <li><strong>{label}:</strong> {text}</li>" for label, text in cfg["skills"]
     )
-    if structured_experience:
-        # Structured confirmed profile experience is authoritative; legacy EXPERIENCE HTML is ignored.
-        experience_html = render_structured_experience(roles, cfg, jd_text)
+    if roles:
+        # Confirmed profile employment records are always authoritative. Legacy EXPERIENCE HTML
+        # is used only when no confirmed employment records exist.
+        jd_text = _job_description_text(cfg)
+        prepared_roles = _prepare_structured_roles(roles, cfg, jd_text)
+        experience_html = _render_roles_html(prepared_roles)
     else:
-        # Legacy precedence: use configured tailoring-base HTML when present; otherwise render
-        # confirmed flat profile experience (or standalone projects/education) without inventing data.
         experience_html = EXPERIENCE if isinstance(EXPERIENCE, str) and EXPERIENCE.strip() else ""
-        if not experience_html.strip() and roles:
-            experience_html = render_structured_experience(roles, cfg, jd_text)
     education_html = (EDUCATION if isinstance(EDUCATION, str) and EDUCATION.strip()
                       else render_education_from_profile(profile))
     return f"""<!doctype html>

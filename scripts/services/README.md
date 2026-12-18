@@ -360,12 +360,16 @@ Main functions:
   preserve previous state/approval, redact errors, and return recovery guidance.
   `approve_resume(..., approve=True)` records explicit user review. `tailoring-brief.json`
   verified evidence includes structured `experience` roles with nested projects;
-  `experience_project_order` selects/reorders verified role projects. Generator precedence:
-  confirmed structured profile projects are authoritative for Professional Experience (legacy
-  `tailoring-base.json` `EXPERIENCE` HTML is ignored to prevent duplicates); legacy
-  `PROJECTS`/`project_order`/`EDUCATION` configs and legacy HTML remain supported when no
-  structured profile projects exist. `verify_pdf.py` checks structured employment/project
-  hierarchy text in addition to document length/name/tokens.
+  `experience_project_order` is a global exact/case-insensitive allowlist for verified role
+  projects (preserving listed order under each role; unknown names fail validation; empty/omitted
+  uses automatic relevance order; duplicate nested projects deduped). Generator precedence:
+  confirmed profile employment records (flat strings/dicts, nested roles, or mixed) are always
+  authoritative for Professional Experience; legacy `tailoring-base.json` `EXPERIENCE` HTML is
+  used only when no confirmed employment records exist. Legacy `PROJECTS`/`project_order`/`EDUCATION`
+  configs remain supported separately, and duplicate project output is suppressed across sections.
+  `verify_pdf.py` verifies every expected employment record independently (including flat roles and
+  roles with no selected projects), checks role/project dates, details, duplicates, and
+  associations in PDF text plus rendered HTML/DOM when supplied by `build_all.py`.
 - `review_question`, `save_question_answer`, `confirm_question_for_job`,
   `approve_question_answer`, `edit_question_answer`, `mark_questions_reviewed` — Answer Bank
   integration: approved-only relevant proposals with source, low-relevance/unapproved keyword

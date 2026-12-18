@@ -4224,11 +4224,11 @@ function buildTailoringSection(detail, base, reload) {
   formCard.appendChild(el("div", { class: "field" }, [el("label", { text: "Skills groups" }), skillsMount]));
   formCard.appendChild(el("div", { class: "field" }, [
     el("label", { text: "Project order (optional)" }), projectInput,
-    el("span", { class: "hint", text: projectKeys.length ? `Available project keys: ${projectKeys.join(", ")}` : "No project keys were found in tailoring-base.json." }),
+    el("span", { class: "hint", text: projectKeys.length ? `Available legacy project keys: ${projectKeys.join(", ")}. This remains separate from confirmed-profile role projects.` : "No project keys were found in tailoring-base.json." }),
   ]));
   formCard.appendChild(el("div", { class: "field" }, [
     el("label", { text: "Experience project order (optional)" }), experienceProjectInput,
-    el("span", { class: "hint", text: experienceProjectKeys.length ? `Available verified role projects: ${experienceProjectKeys.join(", ")}. Listing projects selects and orders them under their employment role; omitting uses JD-relevance ordering.` : "No nested role projects were found in the confirmed profile; legacy tailoring-base experience HTML is used when present." }),
+    el("span", { class: "hint", text: experienceProjectKeys.length ? `Available verified role projects: ${experienceProjectKeys.join(", ")}. Listing exact project names (case-insensitive) acts as a global allowlist that selects and orders them under their own employment role; role details always stay. Unknown names are rejected. Omitting uses JD-relevance ordering for all confirmed role projects.` : evidenceRoles.length ? "Confirmed profile employment roles are rendered as Professional Experience without nested project sub-blocks. Legacy tailoring-base experience HTML is used only when no confirmed employment records exist." : "No confirmed profile experience or nested role projects were found; legacy tailoring-base experience HTML is used when present." }),
   ]));
   formCard.appendChild(el("div", { class: "field" }, [el("label", { text: "Cover letter paragraphs" }), coverParas]));
   formCard.appendChild(el("div", { class: "grid grid-2" }, [

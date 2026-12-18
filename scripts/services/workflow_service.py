@@ -2008,7 +2008,36 @@ def validate_tailoring_config(config: dict, evidence: dict) -> dict:
     ))
     unsupported = sorted(term for term in terms
                          if not matching_service._has_term(evidence, term))
-    return {"valid": not unsupported, "unsupported_terms": unsupported}
+    roles = experience_model.normalize_experience_records(evidence.get("experience", []))
+    known_projects = {
+        experience_model.normalized_project_name(project.get("name", ""))
+        for role in roles for project in role.get("projects", [])
+        if experience_model.normalized_project_name(project.get("name", ""))
+    }
+    invalid_projects = []
+    config_error = ""
+    requested = config.get("experience_project_order")
+    if requested is not None and not isinstance(requested, list):
+        config_error = "experience_project_order must be a list of exact project names"
+    elif isinstance(requested, list):
+        for item in requested:
+            if not isinstance(item, str):
+                config_error = "experience_project_order must be a list of strings"
+                break
+            name = item.strip()
+            if (name
+                    and experience_model.normalized_project_name(name) not in known_projects
+                    and name not in invalid_projects):
+                invalid_projects.append(name)
+    result = {"valid": not unsupported and not invalid_projects and not config_error,
+              "unsupported_terms": unsupported}
+    if config_error:
+        result["error"] = config_error
+    if invalid_projects:
+        result["invalid_project_names"] = invalid_projects
+        result["error"] = ("unknown experience_project_order project(s): "
+                           + ", ".join(invalid_projects))
+    return result
 
 
 def _default_build_documents(folder: Path, root=None) -> dict:
@@ -2200,6 +2229,40 @@ def prepare_resume(root=None, key=None, *, builder=None, render=True,
         }
     validation = validate_tailoring_config(config, evidence)
     if not validation["valid"]:
+        if validation.get("invalid_project_names"):
+            error = validation.get("error", "unknown experience_project_order project(s)")
+            entry["resume"]["last_error"] = error
+            state["opportunities"][key] = entry
+            save_workflow_state(state, root)
+            return {
+                "ok": False,
+                "status": "Needs review",
+                "workflow_key": key,
+                "workflow_state": entry.get("state"),
+                "folder": str(folder),
+                "artifacts": artifacts,
+                "error": error,
+                "invalid_project_names": validation["invalid_project_names"],
+                "recovery": "Update experience_project_order to exact verified nested project "
+                            "names from the confirmed profile, or remove the field to use all "
+                            "projects with automatic relevance ordering.",
+            }
+        if validation.get("error") and not validation.get("unsupported_terms"):
+            error = validation["error"]
+            entry["resume"]["last_error"] = error
+            state["opportunities"][key] = entry
+            save_workflow_state(state, root)
+            return {
+                "ok": False,
+                "status": "Needs review",
+                "workflow_key": key,
+                "workflow_state": entry.get("state"),
+                "folder": str(folder),
+                "artifacts": artifacts,
+                "error": error,
+                "recovery": "Fix experience_project_order in tailoring.json to be a list of "
+                            "exact verified nested project names, then retry.",
+            }
         entry["resume"]["last_error"] = \
             "unsupported tailoring terms: " + ", ".join(validation["unsupported_terms"])
         state["opportunities"][key] = entry
@@ -2456,6 +2519,13 @@ def save_tailoring_config(root=None, key=None, config=None, today=None) -> dict:
     evidence = evidence_service.load_candidate_evidence(root)
     validation = validate_tailoring_config(cleaned, evidence)
     if not validation["valid"]:
+        if validation.get("invalid_project_names"):
+            return {
+                "ok": False,
+                "error": validation.get("error", "unknown experience_project_order project(s)"),
+                "invalid_project_names": validation["invalid_project_names"],
+                "unsupported_terms": validation.get("unsupported_terms", []),
+            }
         return {
             "ok": False,
             "error": "tailoring contains unsupported terms with no verified candidate evidence: "
@@ -2666,10 +2736,13 @@ def tailoring_workspace(root=None, key=None, today=None) -> dict:
         evidence.get("experience", [])
     )
     experience_project_keys = []
+    seen_experience_projects = set()
     for role in experience_roles:
         for project in role.get("projects", []):
             name = project.get("name", "")
-            if name and name not in experience_project_keys:
+            key = experience_model.normalized_project_name(name)
+            if name and key not in seen_experience_projects:
+                seen_experience_projects.add(key)
                 experience_project_keys.append(name)
     docs_info = generated_documents(root, key, today)
     return {

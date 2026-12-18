@@ -1,11 +1,11 @@
 ﻿---
 name: tailoring
-description: Use when preparing application documents for a specific job. Create an ATS-friendly tailored resume and one-page cover letter from the master resume using only real experience.
+description: Use when preparing documents for a specific job. Create an ATS-friendly tailored resume and one-page cover letter from the master resume using only real experience.
 ---
 
 # Tailoring
 
-**Goal:** produce a tailored, ATS-friendly resume and a specific cover letter for one job.
+**Goal:** tailored, ATS-friendly resume and specific cover letter for one job.
 
 ## Inputs
 
@@ -15,14 +15,14 @@ description: Use when preparing application documents for a specific job. Create
 - Optional workflow artifacts: `match-analysis.json` and `tailoring-brief.json` from
   `workflow.py prepare-resume <key>` contain verified evidence and gaps; use only verified
   evidence, never invent claims or insert missing JD keywords to inflate the match.
-- Optional shortcut: shared content in `my_profile/career/resume/tailoring-base.json` plus the job's
-  own
+- Optional shortcut: `my_profile/career/resume/tailoring-base.json` plus the job's
   `<job folder>/tailoring.json`; render with `python scripts/tailoring/gen.py <job folder>` or
   `build_all.py`. A fresh setup may not have these files — that never blocks the manual workflow.
-  Confirmed structured profile projects are authoritative for Professional Experience
-  (legacy `EXPERIENCE` HTML is ignored then); use `experience_project_order` to
-  select/reorder them. Legacy `PROJECTS`/`project_order`/`EDUCATION`
-  configs still work without structured profile projects.
+  Confirmed profile employment (flat/nested/mixed) overrides legacy `EXPERIENCE` HTML,
+  which is used only when profile employment is empty. `experience_project_order` is a
+  case-insensitive global allowlist of nested project names kept under their roles
+  (unknown names error; empty = automatic order). Legacy `PROJECTS`/`project_order`/
+  `EDUCATION` stay separate.
 
 ## Steps
 
@@ -31,8 +31,7 @@ description: Use when preparing application documents for a specific job. Create
    JD's real keywords. **Never add experience or skills that are not in the master resume.**
 3. Write a specific cover letter (**under one page**) in the user's chosen tone, addressing the role
    and company.
-4. Write the HTML in the system temp directory, convert to PDF, then **delete the HTML and any
-   intermediates**.
+4. Write HTML in system temp, convert to PDF, then **delete HTML/intermediates**.
 5. Save the PDFs into the job folder using the naming convention in
    `application-fill/reference/documents.md`.
 
