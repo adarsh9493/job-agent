@@ -824,6 +824,73 @@ class QuestionnaireBrowserTests(unittest.TestCase):
                     self.assertEqual(errors, [])
                     browser.close()
 
+    def test_preferences_ui_multi_select_single_select_and_legacy_warning(self):
+        sync_playwright = self._playwright()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            updated = prefs.update_preferences({
+                "employment_types": ["full-time", "either", "Custom Role"],
+                "employment_type_preference": "contract",
+            }, root=root)
+            self.assertTrue(updated["ok"], updated)
+            with serve(root) as base:
+                with sync_playwright() as playwright:
+                    browser = launch_browser(self, playwright)
+                    page = browser.new_page(viewport={"width": 1280, "height": 900})
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.set_default_timeout(15000)
+                    page.goto(f"{base}#/onboarding/preferences", wait_until="networkidle")
+                    page.wait_for_selector("text=Target job titles")
+
+                    warning = page.locator(".preferences-warning-mount .alert-warning")
+                    self.assertEqual(warning.count(), 1)
+                    warning_text = warning.inner_text().lower()
+                    self.assertIn("either", warning_text)
+                    self.assertIn("review", warning_text)
+
+                    multi = page.get_by_label("Employment types (optional)")
+                    self.assertEqual(multi.evaluate("el => el.tagName"), "SELECT")
+                    self.assertTrue(multi.evaluate("el => el.multiple"))
+                    self.assertEqual(
+                        multi.evaluate(
+                            "el => Array.from(el.selectedOptions).map(o => o.value)"
+                        ),
+                        ["full_time", "either", "Custom Role"],
+                    )
+                    single = page.get_by_label("Employment type preference (optional)")
+                    self.assertEqual(single.evaluate("el => el.tagName"), "SELECT")
+                    self.assertFalse(single.evaluate("el => el.multiple"))
+                    self.assertEqual(single.input_value(), "contract")
+                    self.assertEqual(
+                        single.locator("option").evaluate_all(
+                            "els => els.map(e => e.value)"
+                        ),
+                        ["", "full_time", "contract", "either"],
+                    )
+
+                    # Saving only the single-select preference preserves the raw list exactly.
+                    single.select_option("either")
+                    page.get_by_role("button", name="Save preferences").click()
+                    page.wait_for_selector("text=Preferences saved and validated.",
+                                           timeout=10000)
+                    stored = prefs.load_preferences(root)
+                    self.assertEqual(stored["employment_type_preference"], "either")
+                    self.assertEqual(stored["employment_types"],
+                                     ["full-time", "either", "Custom Role"])
+
+                    # Editing the multi-select preserves untouched legacy raw tokens and
+                    # leaves the separate single-select preference unchanged.
+                    multi.select_option(["full_time", "contract"])
+                    page.get_by_role("button", name="Save preferences").click()
+                    page.wait_for_selector(".preferences-warning-mount .alert-warning",
+                                           state="detached", timeout=10000)
+                    stored = prefs.load_preferences(root)
+                    self.assertEqual(stored["employment_types"], ["full-time", "contract"])
+                    self.assertEqual(stored["employment_type_preference"], "either")
+                    self.assertEqual(errors, [])
+                    browser.close()
+
     def test_keyboard_accessibility_category_persistence_and_responsive_layout(self):
         sync_playwright = self._playwright()
         with tempfile.TemporaryDirectory() as temp_dir:

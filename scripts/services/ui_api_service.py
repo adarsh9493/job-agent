@@ -848,7 +848,7 @@ def _discovery_config(root=None) -> dict:
     preferences_view = {
         key: preferences.get(key) for key in (
             "target_titles", "locations", "work_modes", "employment_types",
-            "exclusions", "hard_exclusions",
+            "employment_type_preference", "exclusions", "hard_exclusions",
         ) if key in preferences
     }
     return {

@@ -70,6 +70,7 @@ PREFERENCE_PROFILE_SOURCES = frozenset({
     "preferences.locations",
     "preferences.work_modes",
     "preferences.employment_types",
+    "preferences.employment_type_preference",
     "preferences.exclusions",
     "preferences.hard_exclusions",
     "preferences.notice_period",

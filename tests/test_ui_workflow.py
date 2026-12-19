@@ -798,9 +798,10 @@ class QuestionsApiTests(unittest.TestCase):
         self.assertEqual(saved["status"], "needs_review")
         self.assertFalse(saved["auto_reusable"])
         self.assertEqual(saved["answer_bank"]["status"], "needs_review")
-        bank_entry = next(item for item in banks.list_answers(root=self.root)
-                          if item["question"] == "What is your notice period?")
-        self.assertEqual(bank_entry["status"], "needs_review")
+        self.assertEqual(saved["scope"], "application")
+        self.assertFalse(saved["stored_in_answer_bank"])
+        bank_questions = {item["question"] for item in banks.list_answers(root=self.root)}
+        self.assertNotIn("What is your notice period?", bank_questions)
 
         refused = call(self.root, "POST", f"{self.base()}/questions/approve", {
             "question": "What is your notice period?", "approve": False,
@@ -810,17 +811,17 @@ class QuestionsApiTests(unittest.TestCase):
             "question": "What is your notice period?", "approve": True,
         }))
         self.assertEqual(approved_answer["status"], "approved")
-        bank_entry = next(item for item in banks.list_answers(root=self.root)
-                          if item["question"] == "What is your notice period?")
-        self.assertEqual(bank_entry["status"], "approved")
+        self.assertIn("approved for this application only", approved_answer["record"]["reason"])
+        bank_questions = {item["question"] for item in banks.list_answers(root=self.root)}
+        self.assertNotIn("What is your notice period?", bank_questions)
 
         edited = assert_ok(call(self.root, "POST", f"{self.base()}/questions/edit", {
             "question": "What is your notice period?", "answer": "3 weeks",
         }))
         self.assertEqual(edited["status"], "needs_review")
-        bank_entry = next(item for item in banks.list_answers(root=self.root)
-                          if item["question"] == "What is your notice period?")
-        self.assertEqual(bank_entry["status"], "needs_review")
+        self.assertEqual(edited["record"]["proposed_answer"], "3 weeks")
+        bank_questions = {item["question"] for item in banks.list_answers(root=self.root)}
+        self.assertNotIn("What is your notice period?", bank_questions)
 
     def test_restricted_questions_require_per_use_confirmation_and_never_approve(self):
         review = assert_ok(call(self.root, "POST", f"{self.base()}/questions/review", {
@@ -836,9 +837,10 @@ class QuestionsApiTests(unittest.TestCase):
         self.assertEqual(saved["status"], "restricted")
         self.assertTrue(saved["requires_user_confirmation"])
         self.assertFalse(saved["auto_reusable"])
-        bank_entry = next(item for item in banks.list_answers(root=self.root)
-                          if item["question"] == "Do you require visa sponsorship?")
-        self.assertEqual(bank_entry["status"], "restricted")
+        self.assertEqual(saved["scope"], "application")
+        self.assertFalse(saved["stored_in_answer_bank"])
+        bank_questions = {item["question"] for item in banks.list_answers(root=self.root)}
+        self.assertNotIn("Do you require visa sponsorship?", bank_questions)
         refused = call(self.root, "POST", f"{self.base()}/questions/approve", {
             "question": "Do you require visa sponsorship?", "approve": True,
         })
@@ -858,10 +860,9 @@ class QuestionsApiTests(unittest.TestCase):
         self.assertEqual(confirmed["answer_bank_status"], "restricted")
         self.assertFalse(confirmed["record"]["auto_reusable"])
         self.assertTrue(confirmed["record"]["confirmed_for_job"])
-        bank_entry = next(item for item in banks.list_answers(root=self.root)
-                          if item["question"] == "Do you require visa sponsorship?")
-        self.assertEqual(bank_entry["status"], "restricted")
-        self.assertFalse(bank_entry["approved"])
+        self.assertEqual(confirmed["scope"], "application")
+        bank_questions = {item["question"] for item in banks.list_answers(root=self.root)}
+        self.assertNotIn("Do you require visa sponsorship?", bank_questions)
 
     def test_questions_reviewed_requires_resolution_and_confirmation(self):
         review = assert_ok(call(self.root, "POST", f"{self.base()}/questions/review", {
@@ -880,10 +881,13 @@ class QuestionsApiTests(unittest.TestCase):
             "confirm": True,
         }))
         self.assertTrue(done["questions_reviewed"])
-        # Answer Bank summary remains honest: no restricted answer was approved.
+        # Answer Bank summary remains honest: workflow confirmation never adds a global
+        # restricted entry and no restricted answer was approved.
         summary = banks.summary(root=self.root)
-        self.assertEqual(summary["restricted_count"], 2)
+        self.assertEqual(summary["restricted_count"], 1)
         self.assertEqual(summary["approved_count"], 1)
+        bank_questions = {item["question"] for item in banks.list_answers(root=self.root)}
+        self.assertNotIn("Do you require visa sponsorship?", bank_questions)
 
 
 class SubmissionWorkflowApiTests(unittest.TestCase):

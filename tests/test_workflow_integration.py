@@ -460,26 +460,35 @@ class AnswerBankWorkflowTests(unittest.TestCase):
             self.assertFalse(low["auto_reusable"])
             self.assertTrue(low["requires_user_confirmation"])
 
-            # New question saved as needs_review, then explicitly approved/edited/revoked.
+            # Per-application answer workflow never creates global Answer Bank entries.
+            bank_before = copy.deepcopy(banks.list_answers(root=root))
             saved = wf.save_question_answer(
                 root, key, "Are you willing to travel?", "Occasionally", approve=False
             )
             self.assertTrue(saved["ok"])
             self.assertEqual(saved["status"], "needs_review")
-            self.assertIn("Occasionally", banks.find_similar(
-                "Are you willing to travel?", root=root)[0]["answer"])
+            self.assertEqual(saved["scope"], "application")
+            self.assertFalse(saved["stored_in_answer_bank"])
+            self.assertFalse(any(
+                item["question"] == "Are you willing to travel?"
+                for item in banks.list_answers(root=root)
+            ))
             approved = wf.approve_question_answer(root, key, "Are you willing to travel?")
             self.assertEqual(approved["status"], "approved")
+            self.assertEqual(approved["record"]["proposed_answer"], "Occasionally")
             edited = wf.edit_question_answer(
                 root, key, "Are you willing to travel?", "Up to 10 percent"
             )
             self.assertEqual(edited["status"], "needs_review")
+            self.assertEqual(edited["record"]["proposed_answer"], "Up to 10 percent")
             revoked = wf.approve_question_answer(
                 root, key, "Are you willing to travel?", approve=False
             )
             self.assertEqual(revoked["status"], "needs_review")
+            self.assertEqual(banks.list_answers(root=root), bank_before)
 
-            # Restricted/legal question requires explicit per-use confirmation; bank stays restricted.
+            # Restricted/legal question requires explicit per-use confirmation; global bank
+            # is never created, updated, approved, or deleted by workflow actions.
             restricted = wf.review_question(
                 root, key, "Do you require visa sponsorship?"
             )
@@ -491,13 +500,14 @@ class AnswerBankWorkflowTests(unittest.TestCase):
             )
             self.assertEqual(saved_restricted["status"], "restricted")
             self.assertEqual(saved_restricted["answer_bank"]["status"], "restricted")
+            self.assertFalse(saved_restricted["stored_in_answer_bank"])
             denied = wf.approve_question_answer(
                 root, key, "Do you require visa sponsorship?"
             )
             self.assertFalse(denied["ok"])
             restricted_entries = banks.list_answers(root=root, status="restricted")
-            self.assertTrue(any(item["question"] == "Do you require visa sponsorship?"
-                                for item in restricted_entries))
+            self.assertFalse(any(item["question"] == "Do you require visa sponsorship?"
+                                 for item in restricted_entries))
             refused = wf.confirm_question_for_job(
                 root, key, "Do you require visa sponsorship?", approve=False
             )
@@ -508,10 +518,113 @@ class AnswerBankWorkflowTests(unittest.TestCase):
             self.assertTrue(confirmed["ok"])
             self.assertEqual(confirmed["status"], "confirmed_for_job")
             self.assertEqual(confirmed["answer_bank_status"], "restricted")
+            self.assertEqual(confirmed["answer"], "No")
+            self.assertEqual(banks.list_answers(root=root), bank_before)
 
             report = wf.submission_review(root, key)
             self.assertFalse(report["ready_for_submission"])
             self.assertTrue(report["blockers"])
+
+    def test_application_question_actions_never_mutate_global_answer_bank(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [
+                posting(job_id="J1", url="https://example.com/job/1"),
+                posting(job_id="J2", url="https://example.com/job/2", location="Austin, TX"),
+            ], today=TODAY)
+            keys = [item["workflow_key"] for item in discovered["opportunities"]]
+            self.assertEqual(len(keys), 2)
+            key1, key2 = keys
+
+            # Existing user-entered global Answer Bank entries remain read-only suggestions.
+            banks.add_question("Willing to relocate?", "Yes", root=root)
+            self.assertTrue(banks.approve_answer("Willing to relocate?", root=root)["ok"])
+            bank_path = profile_paths.answers_path(root)
+            bank_before = bank_path.read_bytes()
+            bank_entries_before = copy.deepcopy(banks.list_answers(root=root))
+
+            reviewed = wf.review_question(root, key1, "Are you willing to relocate?")
+            self.assertEqual(reviewed["status"], "approved")
+            self.assertEqual(reviewed["proposed_answer"], "Yes")
+            self.assertEqual(reviewed["source"]["type"], "answer_bank")
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+
+            saved1 = wf.save_question_answer(
+                root, key1, "Are you willing to travel?", "Sometimes"
+            )
+            self.assertTrue(saved1["ok"])
+            self.assertEqual(saved1["scope"], "application")
+            self.assertFalse(saved1["stored_in_answer_bank"])
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+
+            approved1 = wf.approve_question_answer(
+                root, key1, "Are you willing to travel?", approve=True
+            )
+            self.assertTrue(approved1["ok"])
+            self.assertEqual(approved1["status"], "approved")
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+
+            edited1 = wf.edit_question_answer(
+                root, key1, "Are you willing to travel?", "Up to 25 percent"
+            )
+            self.assertEqual(edited1["status"], "needs_review")
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+
+            confirmed1 = wf.confirm_question_for_job(
+                root, key1, "Are you willing to travel?", approve=True,
+                answer="Up to 25 percent",
+            )
+            self.assertEqual(confirmed1["status"], "confirmed_for_job")
+            self.assertEqual(confirmed1["scope"], "application")
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+
+            restricted1 = wf.confirm_question_for_job(
+                root, key1, "Do you require visa sponsorship?", approve=True, answer="No"
+            )
+            self.assertTrue(restricted1["ok"])
+            self.assertEqual(restricted1["status"], "confirmed_for_job")
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+
+            # Per-opportunity records stay isolated; job 2 has no travel record/confirmation.
+            info2 = wf.inspect_opportunity(root, key2)
+            self.assertFalse(any(
+                record.get("question") == "Are you willing to travel?"
+                for record in info2["questions"]
+            ))
+            saved2 = wf.save_question_answer(
+                root, key2, "Do you require visa sponsorship?", "Yes"
+            )
+            self.assertEqual(saved2["status"], "restricted")
+            refused_approve = wf.approve_question_answer(
+                root, key2, "Do you require visa sponsorship?", approve=True
+            )
+            self.assertFalse(refused_approve["ok"])
+            self.assertEqual(refused_approve["status"], "restricted")
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+            self.assertEqual(banks.list_answers(root=root), bank_entries_before)
+
+            # Existing user-entered global entries are preserved exactly.
+            stored = banks.list_answers(root=root)
+            self.assertEqual(len(stored), 1)
+            self.assertEqual(stored[0]["question"], "Willing to relocate?")
+            self.assertEqual(stored[0]["answer"], "Yes")
+            self.assertEqual(stored[0]["status"], "approved")
+            # Workflow records remain in runtime/workflow.json with JD fingerprints for
+            # confirmed records and no Answer Bank leakage.
+            state = wf.load_workflow_state(root)
+            record1 = next(
+                record for record in state["opportunities"][key1]["questions"]
+                if record["question"] == "Are you willing to travel?"
+            )
+            self.assertTrue(record1["confirmed_for_job"])
+            self.assertEqual(record1["jd_fingerprint"],
+                             wf.inspect_opportunity(root, key1)["jd_meta"]["fingerprint"])
+            record2 = next(
+                record for record in state["opportunities"][key2]["questions"]
+                if record["question"] == "Do you require visa sponsorship?"
+            )
+            self.assertEqual(record2["proposed_answer"], "Yes")
+            self.assertFalse(record2["confirmed_for_job"])
 
     def test_questions_reviewed_requires_explicit_confirmation_and_resolution(self):
         with tempfile.TemporaryDirectory() as temp_dir:

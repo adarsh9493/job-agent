@@ -458,6 +458,57 @@ class PreferencesProfileReadinessTests(unittest.TestCase):
             self.assertEqual(optional[0], 200)
             self.assertEqual(optional[1]["validation"]["status"], "Optional")
 
+    def test_employment_preference_api_split_normalization_and_legacy_warning(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir, profile=PROFILE)
+            payload = {
+                "target_titles": ["ADAS Validation Engineer"],
+                "employment_types": ["full-time", " either ", "Custom Role"],
+                "employment_type_preference": "full time",
+            }
+            status, saved = call(root, "PUT", "/api/preferences", payload)
+            self.assertEqual(status, 200, saved)
+            self.assertEqual(saved["preferences"]["employment_types"],
+                             ["full-time", " either ", "Custom Role"])
+            self.assertEqual(saved["preferences"]["employment_type_preference"],
+                             "full_time")
+            self.assertTrue(any("either" in warning and "review" in warning
+                                for warning in saved["validation"]["warnings"]))
+            status, loaded = call(root, "GET", "/api/preferences")
+            self.assertEqual(status, 200, loaded)
+            self.assertEqual(loaded["preferences"]["employment_types"],
+                             ["full-time", " either ", "Custom Role"])
+            self.assertEqual(loaded["preferences"]["employment_type_preference"],
+                             "full_time")
+            self.assertTrue(any("either" in warning and "employment_types" in warning
+                                for warning in loaded["validation"]["warnings"]))
+
+            before = profile_paths.profile_json(root).read_bytes()
+            status, invalid = call(root, "PUT", "/api/preferences", {
+                "employment_type_preference": "bogus",
+                "employment_types": ["full-time"],
+            })
+            self.assertEqual(status, 400)
+            self.assertTrue(invalid["details"]["errors"])
+            self.assertEqual(profile_paths.profile_json(root).read_bytes(), before)
+
+            # Separate list save never changes the single-select preference and vice versa.
+            prefs = copy.deepcopy(loaded["preferences"])
+            prefs["employment_types"] = ["contract"]
+            status, saved_list = call(root, "PUT", "/api/preferences", prefs)
+            self.assertEqual(status, 200, saved_list)
+            self.assertEqual(saved_list["preferences"]["employment_types"], ["contract"])
+            self.assertEqual(saved_list["preferences"]["employment_type_preference"],
+                             "full_time")
+            prefs = copy.deepcopy(saved_list["preferences"])
+            prefs["employment_type_preference"] = "either"
+            status, saved_single = call(root, "PUT", "/api/preferences", prefs)
+            self.assertEqual(status, 200, saved_single)
+            self.assertEqual(saved_single["preferences"]["employment_type_preference"],
+                             "either")
+            self.assertEqual(saved_single["preferences"]["employment_types"], ["contract"])
+            self.assertEqual(saved_single["validation"]["warnings"], [])
+
     def test_profile_get_save_validation_and_safe_rejection(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = make_root(temp_dir, profile=PROFILE)

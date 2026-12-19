@@ -435,6 +435,52 @@ class MatchingTierTests(unittest.TestCase):
         self.assertTrue(any("employment type" in item
                             for item in result["preference_mismatches"]))
 
+    def test_employment_type_matching_normalizes_legacy_variants_preserving_custom(self):
+        matched_profile = copy.deepcopy(STRONG_PROFILE)
+        matched_profile["preferences"]["employment_types"] = [
+            "full-time", " full time ", "full_time", "Custom Role",
+        ]
+        matched = matching.evaluate_job(
+            {"jd_text": STRONG_JD + "\nEmployment Type: Full-time\n",
+             "title": "ADAS Validation Engineer", "company": "Fixture Motors",
+             "location": "Detroit, MI", "url": "https://example.com/job/1"},
+            profile=matched_profile,
+        )
+        self.assertFalse(any("employment type" in item
+                             for item in matched["preference_mismatches"]))
+
+        custom = matching.evaluate_job(
+            {"jd_text": STRONG_JD + "\nEmployment Type: Custom Role\n",
+             "title": "ADAS Validation Engineer", "company": "Fixture Motors",
+             "location": "Detroit, MI", "url": "https://example.com/job/1",
+             "employment_type": "Custom Role"},
+            profile=matched_profile,
+        )
+        self.assertFalse(any("employment type" in item
+                             for item in custom["preference_mismatches"]))
+
+        mismatch = matching.evaluate_job(
+            {"jd_text": STRONG_JD + "\nEmployment Type: Contract\n",
+             "title": "ADAS Validation Engineer", "company": "Fixture Motors",
+             "location": "Detroit, MI", "url": "https://example.com/job/1"},
+            profile=matched_profile,
+        )
+        self.assertTrue(any("employment type" in item
+                            for item in mismatch["preference_mismatches"]))
+
+        # A separate single-select preference never rewrites or substitutes for the list.
+        single_only = copy.deepcopy(STRONG_PROFILE)
+        single_only["preferences"]["employment_types"] = []
+        single_only["preferences"]["employment_type_preference"] = "contract"
+        result = matching.evaluate_job(
+            {"jd_text": STRONG_JD + "\nEmployment Type: Full-time\n",
+             "title": "ADAS Validation Engineer", "company": "Fixture Motors",
+             "location": "Detroit, MI", "url": "https://example.com/job/1"},
+            profile=single_only,
+        )
+        self.assertFalse(any("employment type" in item
+                             for item in result["preference_mismatches"]))
+
     def test_missing_jd_is_incomplete_not_tier_c(self):
         result = matching.evaluate_job(
             {"title": "ADAS Validation Engineer", "company": "Fixture Motors",
@@ -461,6 +507,242 @@ class MatchingTierTests(unittest.TestCase):
         text = json.dumps(result) + privacy.redact_secrets(result).__str__()
         for value in ("fixture@example.com", "555-010-0100", "Fixture User"):
             self.assertNotIn(value, text)
+
+
+class WorkAuthorizationMatchingTests(unittest.TestCase):
+    def setUp(self):
+        jd_service.clear_analysis_cache()
+
+    def _legal(self, profile, category, text, section="required"):
+        analysis = {
+            "constraint_items": [
+                {"category": category, "text": text, "section": section}
+            ],
+            "potential_constraints": {},
+        }
+        return matching._legal_constraint_results(analysis, profile)[0]
+
+    def test_canonical_sponsorship_now_and_future_are_distinct(self):
+        generic = "We are unable to sponsor visas for this role."
+        now_only = "We cannot sponsor visas now for this role."
+        future_only = "We cannot sponsor visas in the future for this role."
+
+        both_false = {"work_authorization": {
+            "sponsorship_now": False, "sponsorship_future": False,
+        }}
+        for text in (generic, now_only, future_only):
+            result = self._legal(both_false, "sponsorship", text)
+            self.assertEqual(result["status"], "satisfied", (text, result))
+
+        now_true = {"work_authorization": {
+            "sponsorship_now": True, "sponsorship_future": False,
+        }}
+        self.assertEqual(self._legal(now_true, "sponsorship", generic)["status"],
+                         "hard_block")
+        self.assertEqual(self._legal(now_true, "sponsorship", now_only)["status"],
+                         "hard_block")
+
+        future_true = {"work_authorization": {
+            "sponsorship_now": False, "sponsorship_future": True,
+        }}
+        self.assertEqual(self._legal(future_true, "sponsorship", future_only)["status"],
+                         "hard_block")
+        # Current-only requirement is decided by sponsorship_now, not sponsorship_future.
+        self.assertEqual(self._legal(future_true, "sponsorship", now_only)["status"],
+                         "satisfied")
+        self.assertEqual(self._legal(future_true, "sponsorship", generic)["status"],
+                         "hard_block")
+
+        partial = {"work_authorization": {"sponsorship_now": False}}
+        self.assertEqual(self._legal(partial, "sponsorship", now_only)["status"],
+                         "satisfied")
+        self.assertEqual(self._legal(partial, "sponsorship", future_only)["status"],
+                         "needs_confirmation")
+        self.assertEqual(self._legal(partial, "sponsorship", generic)["status"],
+                         "needs_confirmation")
+
+        nulls = {"work_authorization": {
+            "sponsorship_now": None, "sponsorship_future": None,
+        }}
+        self.assertEqual(self._legal(nulls, "sponsorship", generic)["status"],
+                         "needs_confirmation")
+
+    def test_legacy_aliases_fallback_and_conflicts_fail_closed(self):
+        generic = "We are unable to sponsor visas for this role."
+        legacy_true = {"work_authorization": {"requires_sponsorship": True}}
+        self.assertEqual(self._legal(legacy_true, "sponsorship", generic)["status"],
+                         "hard_block")
+        for key in ("requires_sponsorship", "sponsorship_required", "needs_sponsorship"):
+            for profile in (
+                {"work_authorization": {key: True}},
+                {"sponsorship_required": True},
+            ):
+                self.assertEqual(
+                    self._legal(profile, "sponsorship", generic)["status"], "hard_block"
+                )
+        for profile in (
+            {"work_authorization": {"requires_sponsorship": False}},
+            {"work_authorization": {"sponsorship_required": False}},
+            {"work_authorization": {"needs_sponsorship": False}},
+            {"sponsorship_required": False},
+        ):
+            self.assertEqual(
+                self._legal(profile, "sponsorship", generic)["status"], "satisfied"
+            )
+
+        # Canonical false/false with legacy false agrees and stays satisfied.
+        agrees = {"sponsorship_required": False, "work_authorization": {
+            "sponsorship_now": False, "sponsorship_future": False,
+        }}
+        self.assertEqual(self._legal(agrees, "sponsorship", generic)["status"],
+                         "satisfied")
+        # Canonical false/false with legacy true is ambiguous -> needs confirmation.
+        conflict = {"sponsorship_required": True, "work_authorization": {
+            "sponsorship_now": False, "sponsorship_future": False,
+        }}
+        result = self._legal(conflict, "sponsorship", generic)
+        self.assertEqual(result["status"], "needs_confirmation")
+        self.assertIn("conflict", result["reason"].lower())
+
+        # Canonical true contradicts legacy false -> needs confirmation, not hard block.
+        conflict2 = {"work_authorization": {
+            "sponsorship_now": True, "requires_sponsorship": False,
+        }}
+        result = self._legal(conflict2, "sponsorship", generic)
+        self.assertEqual(result["status"], "needs_confirmation")
+        self.assertIn("conflict", result["reason"].lower())
+
+        # A single canonical false with a conflicting legacy true stays ambiguous.
+        conflict3 = {"work_authorization": {
+            "sponsorship_now": False, "requires_sponsorship": True,
+        }}
+        result = self._legal(conflict3, "sponsorship", generic)
+        self.assertEqual(result["status"], "needs_confirmation")
+        self.assertIn("conflict", result["reason"].lower())
+
+        # Multiple legacy aliases disagreeing fail closed.
+        disagree = {"work_authorization": {
+            "requires_sponsorship": True, "needs_sponsorship": False,
+        }}
+        result = self._legal(disagree, "sponsorship", generic)
+        self.assertEqual(result["status"], "needs_confirmation")
+        self.assertIn("disagree", result["reason"].lower())
+
+        # Invalid canonical value fails closed.
+        invalid = {"work_authorization": {"sponsorship_now": "maybe"}}
+        result = self._legal(invalid, "sponsorship", generic)
+        self.assertEqual(result["status"], "needs_confirmation")
+        self.assertIn("invalid", result["reason"].lower())
+
+    def test_nationality_visa_text_and_resume_never_infer_eligibility(self):
+        generic_sponsor = "We are unable to sponsor visas for this role."
+        work_auth_text = "Authorized to work in the United States without sponsorship."
+        for profile in (
+            {"work_authorization": {"status": "US citizen"}},
+            {"work_authorization": {"status": "Green card holder"}},
+            {"work_authorization": {"status": "H-1B visa holder",
+                                    "visa_type": "H-1B"}},
+            {"work_authorization": {"status": "authorized to work in the US"}},
+            {"work_authorization": {}, "resume_text": "US citizen authorized to work"},
+        ):
+            self.assertEqual(
+                self._legal(profile, "sponsorship", generic_sponsor)["status"],
+                "needs_confirmation", profile,
+            )
+            self.assertEqual(
+                self._legal(profile, "work_authorization", work_auth_text)["status"],
+                "needs_confirmation", profile,
+            )
+            self.assertEqual(
+                self._legal(profile, "work_authorization",
+                            "Must be authorized to work in the United States.")["status"],
+                "needs_confirmation", profile,
+            )
+
+        # Explicit structured current no-sponsorship need is honored for current work auth.
+        explicit_now_false = {"work_authorization": {
+            "sponsorship_now": False, "sponsorship_future": True,
+        }}
+        self.assertEqual(
+            self._legal(explicit_now_false, "work_authorization",
+                        work_auth_text)["status"],
+            "satisfied",
+        )
+        future_required = ("Authorized to work in the United States now and in the "
+                           "future without sponsorship.")
+        self.assertEqual(
+            self._legal(explicit_now_false, "work_authorization",
+                        future_required)["status"],
+            "hard_block",
+        )
+        partial_current = {"work_authorization": {
+            "sponsorship_now": False, "sponsorship_future": None,
+        }}
+        self.assertEqual(
+            self._legal(partial_current, "work_authorization",
+                        future_required)["status"],
+            "needs_confirmation",
+        )
+        # Non-no-sponsorship generic authorization stays conservative across stated periods.
+        self.assertEqual(
+            self._legal({"work_authorization": {"sponsorship_now": True}},
+                        "work_authorization",
+                        "Must be authorized to work in the United States.")["status"],
+            "needs_confirmation",
+        )
+        self.assertEqual(
+            self._legal(explicit_now_false, "work_authorization",
+                        "Must be authorized to work now and in the future.")["status"],
+            "needs_confirmation",
+        )
+        both_false = {"work_authorization": {
+            "sponsorship_now": False, "sponsorship_future": False,
+        }}
+        self.assertEqual(
+            self._legal(both_false, "work_authorization",
+                        "Must be authorized to work now and in the future.")["status"],
+            "satisfied",
+        )
+        # Positive sponsorship availability statement stays conservative.
+        self.assertEqual(
+            self._legal({"work_authorization": {"sponsorship_now": True}},
+                        "sponsorship", "Visa sponsorship is available for this role.")["status"],
+            "needs_confirmation",
+        )
+        # Preferred legal constraint never hard-blocks.
+        preferred = self._legal(
+            {"work_authorization": {"sponsorship_now": True}},
+            "sponsorship",
+            "Preferred Qualifications: unable to sponsor visas",
+            section="preferred",
+        )
+        self.assertEqual(preferred["status"], "needs_confirmation")
+
+    def _job(self, text=STRONG_JD, **metadata):
+        job = {"jd_text": text, "title": "ADAS Validation Engineer",
+               "company": "Fixture Motors", "location": "Detroit, MI",
+               "url": "https://example.com/job/1", "job_id": "J1"}
+        job.update(metadata)
+        return job
+
+    def test_evaluate_job_honors_canonical_sponsorship(self):
+        weak_profile = copy.deepcopy(STRONG_PROFILE)
+        weak_profile["work_authorization"] = {
+            "sponsorship_now": False, "sponsorship_future": False,
+        }
+        text = STRONG_JD + "\nWe are unable to sponsor visas for this role.\n"
+        result = matching.evaluate_job(self._job(text=text), profile=weak_profile)
+        self.assertFalse(result["hard_constraint"])
+        legal = [item for item in result["constraint_evaluations"]
+                 if item["category"] in ("sponsorship", "work_authorization")]
+        self.assertTrue(legal)
+        self.assertTrue(all(item["status"] == "satisfied" for item in legal))
+
+        blocked_profile = copy.deepcopy(STRONG_PROFILE)
+        blocked_profile["work_authorization"] = {"sponsorship_now": True}
+        blocked = matching.evaluate_job(self._job(text=text), profile=blocked_profile)
+        self.assertTrue(blocked["hard_constraint"])
+        self.assertEqual(blocked["tier"], "C")
 
 
 class ScoringAndRankingTests(unittest.TestCase):

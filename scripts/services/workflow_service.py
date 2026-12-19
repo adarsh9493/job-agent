@@ -2834,6 +2834,12 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
     matches = banks.find_similar(question, limit=5, root=root)
     approved_all = [m for m in matches if m.get("status") == "approved"]
     approved_relevant = [m for m in approved_all if m.get("score", 0) >= min_relevance]
+    existing_answer = None
+    if existing:
+        saved = existing.get("proposed_answer") or existing.get("answer")
+        if isinstance(saved, str) and saved.strip():
+            existing_answer = saved.strip()
+    existing_source_type = ((existing or {}).get("source") or {}).get("type", "")
     response = {
         "ok": True,
         "job_key": key,
@@ -2847,12 +2853,22 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
         restricted = [m for m in matches if m.get("status") == "restricted"]
         proposed = restricted[0] if restricted else None
         status = "restricted"
+        if proposed:
+            proposed_answer = proposed.get("answer")
+            source = {"type": "answer_bank", "question": proposed.get("question"),
+                      "status": "restricted", "score": proposed.get("score")}
+        elif existing_answer:
+            proposed_answer = existing_answer
+            source = existing.get("source") or {
+                "type": "user", "status": "restricted", "question": question
+            }
+        else:
+            proposed_answer = None
+            source = {"type": "user_input", "status": "required"}
         update = {
             "status": status,
-            "proposed_answer": proposed.get("answer") if proposed else None,
-            "source": ({"type": "answer_bank", "question": proposed.get("question"),
-                        "status": "restricted", "score": proposed.get("score")}
-                       if proposed else {"type": "user_input", "status": "required"}),
+            "proposed_answer": proposed_answer,
+            "source": source,
             "requires_user_confirmation": True,
             "auto_reusable": False,
             "sensitive": True,
@@ -2878,22 +2894,39 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
         message = "approved answer found; show this answer and source to the user"
     else:
         candidate = matches[0] if matches else None
-        if candidate and candidate.get("status") == "approved":
+        preserve_existing = bool(
+            existing_answer and existing_source_type not in ("answer_bank", "")
+        )
+        if preserve_existing:
+            status = "needs_review"
+            reason = ("existing application answer preserved in the job workspace; "
+                      "explicit confirmation required")
+            proposed_answer = existing_answer
+            source = existing.get("source") or {
+                "type": "user", "status": "needs_review", "question": question
+            }
+        elif candidate and candidate.get("status") == "approved":
             status = "needs_confirmation"
             reason = f"approved answer score {candidate.get('score')} is below relevance " \
                      f"threshold {min_relevance}; ask before reuse"
+            proposed_answer = candidate.get("answer")
+            source = {"type": "answer_bank", "question": candidate.get("question"),
+                      "status": candidate.get("status"), "score": candidate.get("score")}
         elif candidate:
             status = "needs_confirmation"
             reason = "candidate answer is not approved; ask the user before reuse"
+            proposed_answer = candidate.get("answer")
+            source = {"type": "answer_bank", "question": candidate.get("question"),
+                      "status": candidate.get("status"), "score": candidate.get("score")}
         else:
             status = "new_question"
             reason = "no sufficiently relevant approved answer; ask the user for input"
+            proposed_answer = None
+            source = {"type": "user_input", "status": "required"}
         update = {
             "status": status,
-            "proposed_answer": candidate.get("answer") if candidate else None,
-            "source": ({"type": "answer_bank", "question": candidate.get("question"),
-                        "status": candidate.get("status"), "score": candidate.get("score")}
-                       if candidate else {"type": "user_input", "status": "required"}),
+            "proposed_answer": proposed_answer,
+            "source": source,
             "requires_user_confirmation": True,
             "auto_reusable": False,
             "sensitive": False,
@@ -2916,6 +2949,7 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
 
 
 def save_question_answer(root=None, key=None, question="", answer="", approve=False) -> dict:
+    """Save a per-opportunity application answer without touching the global Answer Bank."""
     question = str(question or "").strip()
     answer = str(answer or "").strip()
     if not question or not answer:
@@ -2928,48 +2962,24 @@ def save_question_answer(root=None, key=None, question="", answer="", approve=Fa
     if blocked:
         return blocked
     sensitive = banks.question_requires_restriction(question)
-    bank_result = banks.confirm_new_answer(
-        question, answer, approve=bool(approve) and not sensitive, root=root
-    )
-    if not bank_result.get("ok"):
-        return bank_result
-    if sensitive:
-        status = "restricted"
-        update = {
-            "status": status,
-            "proposed_answer": answer,
-            "source": {"type": "user", "status": "restricted", "question": question},
-            "requires_user_confirmation": True,
-            "auto_reusable": False,
-            "sensitive": True,
-            "confirmed_for_job": False,
-            "reason": "legal/immigration/sensitive answer saved as restricted; explicit "
-                      "per-use confirmation still required",
-        }
-    elif bank_result.get("status") == "approved":
-        status = "approved"
-        update = {
-            "status": status,
-            "proposed_answer": answer,
-            "source": {"type": "user", "status": "approved", "question": question},
-            "requires_user_confirmation": False,
-            "auto_reusable": True,
-            "sensitive": False,
-            "confirmed_for_job": True,
-            "reason": "user provided and explicitly approved this answer",
-        }
-    else:
-        status = "needs_review"
-        update = {
-            "status": status,
-            "proposed_answer": answer,
-            "source": {"type": "user", "status": "needs_review", "question": question},
-            "requires_user_confirmation": True,
-            "auto_reusable": False,
-            "sensitive": False,
-            "confirmed_for_job": False,
-            "reason": "new/edited answer saved as needs_review until explicitly approved",
-        }
+    status = "restricted" if sensitive else "needs_review"
+    update = {
+        "status": status,
+        "proposed_answer": answer,
+        "source": {"type": "user", "status": status, "question": question},
+        "requires_user_confirmation": True,
+        "auto_reusable": False,
+        "sensitive": bool(sensitive),
+        "confirmed_for_job": False,
+        "reason": (
+            "legal/immigration/sensitive answer saved for this application only as "
+            "restricted; explicit per-use confirmation still required and global "
+            "Answer Bank was not changed"
+            if sensitive else
+            "answer saved for this application only as needs_review; it stays in the "
+            "job workspace and is not written to the global Answer Bank"
+        ),
+    }
     record = _upsert_question(entry, question, update)
     state["opportunities"][key] = entry
     save_workflow_state(state, root)
@@ -2978,7 +2988,18 @@ def save_question_answer(root=None, key=None, question="", answer="", approve=Fa
         "job_key": key,
         "question": question,
         "answer": answer,
-        "answer_bank": bank_result,
+        "scope": "application",
+        "stored_in_answer_bank": False,
+        "answer_bank_status": status,
+        "answer_bank": {
+            "ok": True,
+            "persisted": False,
+            "scope": "application-only",
+            "status": status,
+            "question": question,
+            "answer": answer,
+            "global_entry_unchanged": True,
+        },
         "status": status,
         "requires_user_confirmation": update["requires_user_confirmation"],
         "auto_reusable": update["auto_reusable"],
@@ -2988,7 +3009,7 @@ def save_question_answer(root=None, key=None, question="", answer="", approve=Fa
 
 def confirm_question_for_job(root=None, key=None, question="", approve=False,
                              answer=None) -> dict:
-    """Explicit per-use confirmation, required especially for restricted/legal questions."""
+    """Explicit per-use confirmation kept only in this opportunity's workflow record."""
     question = str(question or "").strip()
     if not approve:
         return {"ok": False, "error": "explicit confirmation required for this question"}
@@ -2999,62 +3020,50 @@ def confirm_question_for_job(root=None, key=None, question="", approve=False,
     blocked = _protected_mutation_blocked(entry, key, "confirm an application answer")
     if blocked:
         return blocked
+    existing = _question_record(entry, question)
     answer_text = str(answer).strip() if isinstance(answer, str) and answer.strip() else None
+    if answer_text is None and existing:
+        saved = existing.get("proposed_answer") or existing.get("answer")
+        if isinstance(saved, str) and saved.strip():
+            answer_text = saved.strip()
     if answer_text is None:
+        # Candidate suggestions from the global bank are read-only proposals.
         matches = banks.find_similar(question, limit=5, root=root)
         exact = next((m for m in matches if m.get("question") == question), None)
         candidate = exact or (matches[0] if matches else None)
-        if candidate:
-            answer_text = candidate.get("answer")
+        if candidate and isinstance(candidate.get("answer"), str) and candidate["answer"].strip():
+            answer_text = candidate["answer"].strip()
     if not answer_text:
         return {"ok": False, "error": "an answer is required before confirming this question"}
-    sensitive = banks.question_requires_restriction(question)
-    if sensitive:
-        matches = banks.find_similar(question, limit=5, root=root)
-        if not any(m.get("question") == question and m.get("answer") == answer_text
-                   for m in matches):
-            banks.confirm_new_answer(question, answer_text, approve=False, root=root)
-        record = _upsert_question(entry, question, {
-            "status": "confirmed_for_job",
-            "proposed_answer": answer_text,
-            "source": {"type": "per_use_confirmation", "question": question,
-                       "status": "restricted"},
-            "requires_user_confirmation": False,
-            "auto_reusable": False,
-            "sensitive": True,
-            "confirmed_for_job": True,
-            "confirmed_at": _now(),
-            "reason": "explicit per-use confirmation recorded for this application only",
-        })
-        state["opportunities"][key] = entry
-        save_workflow_state(state, root)
-        return {"ok": True, "job_key": key, "question": question, "status": "confirmed_for_job",
-                "answer": answer_text, "answer_bank_status": "restricted",
-                "requires_user_confirmation": False, "record": copy.deepcopy(record)}
-    # Non-sensitive explicit confirmation: save/approve in the Answer Bank only with approve=True.
-    bank_result = banks.confirm_new_answer(question, answer_text, approve=True, root=root)
-    if not bank_result.get("ok"):
-        return bank_result
-    status = "approved" if bank_result.get("status") == "approved" else "needs_review"
+    sensitive = (
+        banks.question_requires_restriction(question)
+        or bool(existing and existing.get("sensitive"))
+    )
     record = _upsert_question(entry, question, {
-        "status": status,
+        "status": "confirmed_for_job",
         "proposed_answer": answer_text,
-        "source": {"type": "user", "status": bank_result.get("status"),
-                   "question": question},
-        "requires_user_confirmation": status != "approved",
-        "auto_reusable": status == "approved",
-        "confirmed_for_job": status == "approved",
+        "source": {"type": "per_use_confirmation", "question": question,
+                   "status": "restricted" if sensitive else "confirmed_for_application"},
+        "requires_user_confirmation": False,
+        "auto_reusable": False,
+        "sensitive": bool(sensitive),
+        "confirmed_for_job": True,
         "confirmed_at": _now(),
+        "reason": "explicit per-use confirmation recorded for this application only; "
+                  "global Answer Bank was not changed",
     })
     state["opportunities"][key] = entry
     save_workflow_state(state, root)
-    return {"ok": True, "job_key": key, "question": question, "status": status,
-            "answer": answer_text, "answer_bank_status": bank_result.get("status"),
-            "requires_user_confirmation": status != "approved",
+    answer_bank_status = "restricted" if sensitive else "not_modified"
+    return {"ok": True, "job_key": key, "question": question, "status": "confirmed_for_job",
+            "answer": answer_text, "scope": "application",
+            "stored_in_answer_bank": False, "answer_bank_status": answer_bank_status,
+            "requires_user_confirmation": False, "auto_reusable": False,
             "record": copy.deepcopy(record)}
 
 
 def approve_question_answer(root=None, key=None, question="", approve=True) -> dict:
+    """Approve/revoke a per-opportunity answer record without touching the global bank."""
     question = str(question or "").strip()
     state = load_workflow_state(root)
     entry = state["opportunities"].get(key)
@@ -3063,24 +3072,89 @@ def approve_question_answer(root=None, key=None, question="", approve=True) -> d
     blocked = _protected_mutation_blocked(entry, key, "change an answer approval")
     if blocked:
         return blocked
-    result = (banks.approve_answer(question, root=root) if approve
-              else banks.revoke_approval(question, root=root))
-    if not result.get("ok"):
-        return result
-    status = result.get("status", "approved" if approve else "needs_review")
-    record = _upsert_question(entry, question, {
-        "status": status,
-        "requires_user_confirmation": status != "approved",
-        "auto_reusable": status == "approved",
-        "confirmed_for_job": status == "approved",
-    })
+    existing = _question_record(entry, question)
+    sensitive = (
+        banks.question_requires_restriction(question)
+        or bool(existing and existing.get("sensitive"))
+    )
+    if sensitive and approve:
+        return {
+            "ok": False,
+            "status": "restricted",
+            "sensitive": True,
+            "scope": "application",
+            "error": "sensitive/legal questions require explicit per-use confirmation for "
+                     "this application and cannot be approved for automatic reuse",
+        }
+    existing_answer = None
+    if existing:
+        saved = existing.get("proposed_answer") or existing.get("answer")
+        if isinstance(saved, str) and saved.strip():
+            existing_answer = saved.strip()
+    if not existing or not existing_answer:
+        return {"ok": False, "error": "no saved application answer exists for this question"}
+    if sensitive:
+        status = "restricted"
+        update = {
+            "status": status,
+            "proposed_answer": existing_answer,
+            "source": existing.get("source") or {
+                "type": "user", "status": status, "question": question
+            },
+            "requires_user_confirmation": True,
+            "auto_reusable": False,
+            "sensitive": True,
+            "confirmed_for_job": False,
+            "confirmed_at": "",
+            "reason": "restricted answer confirmation revoked for this application only",
+        }
+    elif approve:
+        status = "approved"
+        update = {
+            "status": status,
+            "proposed_answer": existing_answer,
+            "source": {"type": "user", "status": status, "question": question},
+            "requires_user_confirmation": False,
+            "auto_reusable": False,
+            "sensitive": False,
+            "confirmed_for_job": True,
+            "confirmed_at": _now(),
+            "reason": "answer approved for this application only; global Answer Bank "
+                      "was not changed",
+        }
+    else:
+        status = "needs_review"
+        update = {
+            "status": status,
+            "proposed_answer": existing_answer,
+            "source": {"type": "user", "status": status, "question": question},
+            "requires_user_confirmation": True,
+            "auto_reusable": False,
+            "sensitive": False,
+            "confirmed_for_job": False,
+            "confirmed_at": "",
+            "reason": "approval revoked for this application only; global Answer Bank "
+                      "was not changed",
+        }
+    record = _upsert_question(entry, question, update)
     state["opportunities"][key] = entry
     save_workflow_state(state, root)
-    return {"ok": True, "job_key": key, "question": question, "status": status,
-            "answer_bank": result, "record": copy.deepcopy(record)}
+    return {
+        "ok": True,
+        "job_key": key,
+        "question": question,
+        "status": status,
+        "scope": "application",
+        "stored_in_answer_bank": False,
+        "answer_bank_status": "not_modified",
+        "answer_bank": {"ok": True, "persisted": False, "status": "not_modified",
+                        "scope": "application-only", "global_entry_unchanged": True},
+        "record": copy.deepcopy(record),
+    }
 
 
 def edit_question_answer(root=None, key=None, question="", answer="") -> dict:
+    """Edit a per-opportunity answer record without touching the global Answer Bank."""
     question = str(question or "").strip()
     answer = str(answer or "").strip()
     if not question or not answer:
@@ -3092,22 +3166,41 @@ def edit_question_answer(root=None, key=None, question="", answer="") -> dict:
     blocked = _protected_mutation_blocked(entry, key, "edit an application answer")
     if blocked:
         return blocked
-    result = banks.update_answer(question, answer, root=root)
-    if not result.get("ok"):
-        return result
-    status = result.get("status", "needs_review")
+    existing = _question_record(entry, question)
+    if existing is None:
+        return {"ok": False, "error": "no saved application answer exists to edit"}
+    sensitive = (
+        banks.question_requires_restriction(question)
+        or bool(existing.get("sensitive"))
+    )
+    status = "restricted" if sensitive else "needs_review"
     record = _upsert_question(entry, question, {
         "status": status,
         "proposed_answer": answer,
         "source": {"type": "user", "status": status, "question": question},
         "requires_user_confirmation": True,
         "auto_reusable": False,
+        "sensitive": bool(sensitive),
         "confirmed_for_job": False,
+        "confirmed_at": "",
+        "reason": "edited application answer saved for this application only; explicit "
+                  "confirmation required and global Answer Bank was not changed",
     })
     state["opportunities"][key] = entry
     save_workflow_state(state, root)
-    return {"ok": True, "job_key": key, "question": question, "answer": answer,
-            "status": status, "answer_bank": result, "record": copy.deepcopy(record)}
+    return {
+        "ok": True,
+        "job_key": key,
+        "question": question,
+        "answer": answer,
+        "status": status,
+        "scope": "application",
+        "stored_in_answer_bank": False,
+        "answer_bank_status": status,
+        "answer_bank": {"ok": True, "persisted": False, "status": status,
+                        "scope": "application-only", "global_entry_unchanged": True},
+        "record": copy.deepcopy(record),
+    }
 
 
 def mark_questions_reviewed(root=None, key=None, confirm=False) -> dict:

@@ -3951,6 +3951,41 @@ function renderMainAnswerBankPage(content) {
 
 /* ---------------------------------------------------------------- preferences form */
 
+const EMPLOYMENT_TYPE_OPTIONS = Object.freeze([
+  Object.freeze({ value: "full_time", label: "Full-time" }),
+  Object.freeze({ value: "part_time", label: "Part-time" }),
+  Object.freeze({ value: "contract", label: "Contract" }),
+  Object.freeze({ value: "temporary", label: "Temporary" }),
+  Object.freeze({ value: "internship", label: "Internship" }),
+]);
+const EMPLOYMENT_TYPE_PREFERENCE_OPTIONS = Object.freeze([
+  Object.freeze({ value: "full_time", label: "Full-time" }),
+  Object.freeze({ value: "contract", label: "Contract" }),
+  Object.freeze({ value: "either", label: "Either" }),
+]);
+
+function normalizeEmploymentType(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+  const key = text.toLowerCase().replace(/[\s-]+/g, "_");
+  if (["full_time", "part_time", "contract", "temporary", "internship", "either"].includes(key)) {
+    return key;
+  }
+  return text;
+}
+
+function normalizeEmploymentTypePreference(value) {
+  const key = normalizeEmploymentType(value);
+  return ["full_time", "contract", "either"].includes(key) ? key : "";
+}
+
+function employmentTypeLabel(value) {
+  const normalized = normalizeEmploymentType(value);
+  const option = [...EMPLOYMENT_TYPE_OPTIONS, ...EMPLOYMENT_TYPE_PREFERENCE_OPTIONS]
+    .find((item) => item.value === normalized);
+  return option ? option.label : String(value ?? "");
+}
+
 async function renderPreferencesForm(container, options = {}) {
   const { onboarding = false, onContinue = null } = options;
   clear(container);
@@ -3970,6 +4005,14 @@ async function renderPreferencesForm(container, options = {}) {
   container.appendChild(pageHeader(onboarding ? "Job preferences" : "Job Preferences", prefDescription));
   const errorMount = el("div");
   const messageMount = el("div");
+  const warningMount = el("div", { class: "preferences-warning-mount" });
+  const renderWarnings = (warnings) => {
+    clear(warningMount);
+    (Array.isArray(warnings) ? warnings : []).forEach((warning) => {
+      if (String(warning || "").trim()) warningMount.appendChild(inlineAlert(String(warning), "warning"));
+    });
+  };
+  renderWarnings(data.validation && data.validation.warnings);
   const formCard = el("section", { class: "card form-card" });
   const markPreferencesDirty = () => {
     if (!onboarding) return;
@@ -4008,9 +4051,111 @@ async function renderPreferencesForm(container, options = {}) {
   };
   rolesSection.appendChild(listField("target_titles", "Target job titles", "e.g., ADAS Validation Engineer", true));
   rolesSection.appendChild(listField("locations", "Preferred locations", "e.g., Detroit, MI", true));
+
+  const hadEmploymentTypes = Object.prototype.hasOwnProperty.call(draft, "employment_types");
+  const initialEmploymentTypesRaw = Array.isArray(draft.employment_types)
+    ? draft.employment_types.filter((item) => typeof item === "string" && item.trim())
+    : [];
+  const standardEmploymentValues = new Set(EMPLOYMENT_TYPE_OPTIONS.map((item) => item.value));
+  const extraEmploymentTypes = [];
+  const seenExtraEmployment = new Set();
+  for (const rawItem of initialEmploymentTypesRaw) {
+    const normalizedItem = normalizeEmploymentType(rawItem);
+    if (standardEmploymentValues.has(normalizedItem)) continue;
+    if (seenExtraEmployment.has(rawItem)) continue;
+    seenExtraEmployment.add(rawItem);
+    extraEmploymentTypes.push(rawItem);
+  }
+  const employmentTypesSelect = el("select", {
+    attrs: {
+      multiple: true,
+      size: String(Math.max(3, EMPLOYMENT_TYPE_OPTIONS.length + extraEmploymentTypes.length)),
+      "aria-label": "Employment types (optional)",
+    },
+    dataset: { prefKey: "employment_types", prefKind: "employment_types" },
+  });
+  for (const optionDef of EMPLOYMENT_TYPE_OPTIONS) {
+    const option = el("option", { value: optionDef.value, text: optionDef.label });
+    option.selected = initialEmploymentTypesRaw.some(
+      (item) => normalizeEmploymentType(item) === optionDef.value
+    );
+    employmentTypesSelect.appendChild(option);
+  }
+  for (const rawItem of extraEmploymentTypes) {
+    const option = el("option", {
+      value: rawItem,
+      text: normalizeEmploymentType(rawItem) === "either"
+        ? "Either (legacy - review or remove)"
+        : `${rawItem.trim()} (preserved custom)`,
+    });
+    option.selected = true;
+    employmentTypesSelect.appendChild(option);
+  }
+  employmentTypesSelect.addEventListener("change", markPreferencesDirty);
+
+  function buildEmploymentTypesSelection() {
+    const selected = new Set(
+      Array.from(employmentTypesSelect.selectedOptions).map((option) => option.value)
+    );
+    const output = [];
+    for (const rawItem of initialEmploymentTypesRaw) {
+      const normalizedItem = normalizeEmploymentType(rawItem);
+      const selectedKey = standardEmploymentValues.has(normalizedItem)
+        ? normalizedItem : rawItem;
+      if (selected.has(selectedKey) && !output.includes(rawItem)) output.push(rawItem);
+    }
+    const initialCanonical = new Set(
+      initialEmploymentTypesRaw.map((item) => normalizeEmploymentType(item))
+    );
+    for (const optionDef of EMPLOYMENT_TYPE_OPTIONS) {
+      if (selected.has(optionDef.value) && !initialCanonical.has(optionDef.value)) {
+        output.push(optionDef.value);
+      }
+    }
+    for (const rawItem of extraEmploymentTypes) {
+      if (selected.has(rawItem) && !output.includes(rawItem)) output.push(rawItem);
+    }
+    return output;
+  }
+
+  const hadEmploymentPreference = Object.prototype.hasOwnProperty.call(
+    draft, "employment_type_preference"
+  );
+  const initialEmploymentPreference = normalizeEmploymentTypePreference(
+    draft.employment_type_preference
+  );
+  const employmentPreferenceSelect = el("select", {
+    attrs: { "aria-label": "Employment type preference (optional)" },
+    dataset: { prefKey: "employment_type_preference", prefKind: "employment_preference" },
+  });
+  employmentPreferenceSelect.appendChild(el("option", { value: "", text: "Not specified" }));
+  for (const optionDef of EMPLOYMENT_TYPE_PREFERENCE_OPTIONS) {
+    employmentPreferenceSelect.appendChild(
+      el("option", { value: optionDef.value, text: optionDef.label })
+    );
+  }
+  employmentPreferenceSelect.value = initialEmploymentPreference;
+  employmentPreferenceSelect.addEventListener("change", markPreferencesDirty);
+
+  const employmentTypesField = el("div", { class: "field" }, [
+    el("label", { text: "Employment types (optional)" }),
+    employmentTypesSelect,
+    el("p", {
+      class: "small muted",
+      text: "Select every employment arrangement you would consider (multi-select).",
+    }),
+  ]);
   rolesSection.appendChild(el("div", { class: "grid grid-2" }, [
     listField("work_modes", "Work modes", "e.g., remote, hybrid, onsite"),
-    listField("employment_types", "Employment types", "e.g., full-time, contract"),
+    employmentTypesField,
+  ]));
+  rolesSection.appendChild(el("div", { class: "field" }, [
+    el("label", { text: "Employment type preference (optional)" }),
+    employmentPreferenceSelect,
+    el("p", {
+      class: "small muted",
+      text: "Separate single-select primary preference (full-time, contract, or either). Stored independently from the employment types list.",
+    }),
   ]));
   compSection.appendChild(listField("exclusions", "Exclusions", "e.g., manager roles, security clearance", true));
 
@@ -4080,6 +4225,19 @@ async function renderPreferencesForm(container, options = {}) {
     formCard.querySelectorAll("[data-pref-kind='list']").forEach((input) => {
       payload[input.dataset.prefKey] = splitList(input.value, input.dataset.prefLines === "1");
     });
+    const builtEmploymentTypes = buildEmploymentTypesSelection();
+    if (builtEmploymentTypes.length || hadEmploymentTypes) {
+      payload.employment_types = builtEmploymentTypes;
+    } else {
+      delete payload.employment_types;
+    }
+    const employmentPreference = employmentPreferenceSelect.value;
+    if (!employmentPreference) {
+      if (hadEmploymentPreference) payload.employment_type_preference = null;
+      else delete payload.employment_type_preference;
+    } else {
+      payload.employment_type_preference = employmentPreference;
+    }
     if (relocationSelect.value === "true") payload.relocation = true;
     else if (relocationSelect.value === "false") payload.relocation = false;
     else payload.relocation = null;
@@ -4098,6 +4256,7 @@ async function renderPreferencesForm(container, options = {}) {
       Object.assign(draft, saved.preferences || {});
       state.preferencesDraft = null;
       state.preferencesDraftDirty = false;
+      renderWarnings(saved.validation && saved.validation.warnings);
       if (onboarding) {
         try { state.startup = await api("GET", "/api/startup"); } catch (error) { /* optional */ }
         refreshOnboardingNavigator();
@@ -4117,7 +4276,7 @@ async function renderPreferencesForm(container, options = {}) {
     logisticsFields.forEach((field) => logisticsGrid.appendChild(field));
     logisticsSection.appendChild(logisticsGrid);
   }
-  formCard.append(rolesSection, compSection, logisticsSection);
+  formCard.append(warningMount, rolesSection, compSection, logisticsSection);
   formCard.appendChild(errorMount);
   formCard.appendChild(messageMount);
   const prefActions = [saveButton];
@@ -5252,7 +5411,18 @@ function renderPreferenceSummary(prefs) {
   add("Target titles", prefs.target_titles);
   add("Locations", prefs.locations);
   add("Work modes", prefs.work_modes);
-  add("Employment types", prefs.employment_types);
+  add(
+    "Employment types",
+    Array.isArray(prefs.employment_types)
+      ? prefs.employment_types.map((item) => employmentTypeLabel(item))
+      : prefs.employment_types
+  );
+  add(
+    "Employment type preference",
+    prefs.employment_type_preference
+      ? employmentTypeLabel(prefs.employment_type_preference)
+      : ""
+  );
   add("Exclusions", prefs.exclusions);
   add("Hard exclusions", prefs.hard_exclusions);
   if (!rows.length) {
@@ -6030,7 +6200,7 @@ function buildQuestionsSection(detail, base, reload) {
       el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("message", 18)),
       el("div", {}, [
         el("h2", { text: "Application questions & Answer Bank" }),
-        el("p", { class: "card-subtitle", text: "Only approved, sufficiently relevant Answer Bank answers may be reused automatically. New answers start as needs review (or restricted for legal/immigration questions and are never auto-approved). Restricted questions require explicit per-application confirmation." }),
+        el("p", { class: "card-subtitle", text: "Answers entered here are saved for this application only in the job workspace and never automatically create or change global Answer Bank entries. Approved, sufficiently relevant Answer Bank answers are shown as read-only suggestions. Restricted questions require explicit per-application confirmation." }),
       ]),
     ]),
     statusBadge(detail.questions_reviewed ? "Ready" : "Needs review"),
@@ -6111,7 +6281,7 @@ function renderQuestionRecord(record, detail, base, reload, messageMount, locked
   if (source.type === "answer_bank") {
     sourceText = `Answer Bank: "${source.question || ""}" (${source.status || "unknown"}${source.score !== undefined ? ", relevance " + source.score : ""})`;
   } else if (source.type === "user") {
-    sourceText = "Your answer";
+    sourceText = "Your answer (this application only)";
   } else if (source.type === "per_use_confirmation") {
     sourceText = "Explicit per-use confirmation for this application";
   }
@@ -6121,7 +6291,7 @@ function renderQuestionRecord(record, detail, base, reload, messageMount, locked
     card.appendChild(el("p", { class: "small warning-text", text: "Legal/immigration/sponsorship question: restricted — requires explicit per-use confirmation and is never auto-approved." }));
   }
   if (record.auto_reusable) {
-    card.appendChild(el("p", { class: "small", text: "Approved and relevant: eligible for reuse according to the existing Answer Bank relevance rules." }));
+    card.appendChild(el("p", { class: "small", text: "Approved global source suggestion: matched under the existing Answer Bank policy." }));
   } else if (record.requires_user_confirmation && !confirmed) {
     card.appendChild(el("p", { class: "small", text: "Requires your explicit confirmation before use." }));
   }
@@ -6146,10 +6316,10 @@ function renderQuestionRecord(record, detail, base, reload, messageMount, locked
       }
     }
     const buttons = [];
-    buttons.push(button("Save answer to Answer Bank", "button button-secondary button-small", () => {
+    buttons.push(button("Save answer for this application", "button button-secondary button-small", () => {
       const value = textarea.value.trim();
       if (!value) { clear(actionMount); actionMount.appendChild(inlineAlert("Enter an answer first.", "error")); return; }
-      call("answer", { question, answer: value }, restricted ? "Answer saved as restricted (requires per-use confirmation)." : "Answer saved as needs review. Approve it explicitly before reuse.");
+      call("answer", { question, answer: value }, restricted ? "Answer saved for this application only as restricted (requires per-use confirmation)." : "Answer saved for this application only as needs review. Confirm it for this application before use.");
     }));
     if (restricted) {
       buttons.push(button("Confirm for this application only", "button button-small", async () => {
@@ -6164,15 +6334,15 @@ function renderQuestionRecord(record, detail, base, reload, messageMount, locked
         call("confirm", { question, approve: true, answer: value }, "Answer confirmed for this application only (Answer Bank status remains restricted).");
       }));
     } else if (record.status === "needs_review") {
-      buttons.push(button("Approve for automatic reuse", "button button-small", async () => {
+      buttons.push(button("Approve answer for this application", "button button-small", async () => {
         const value = textarea.value.trim() || answerText;
         const allowed = await confirmAction({
-          title: "Approve answer for reuse",
-          message: `Approve this answer for automatic reuse when relevant?\n\n${question}\n\n${value}`,
+          title: "Approve answer for this application",
+          message: `Approve this answer for this application only?\n\n${question}\n\n${value}\n\nThe global Answer Bank is not changed.`,
           confirmLabel: "Approve answer",
         });
         if (!allowed) return;
-        call("approve", { question, approve: true }, "Answer approved for reuse when relevant.");
+        call("approve", { question, approve: true }, "Answer approved for this application only.");
       }));
     } else if (record.status === "approved") {
       buttons.push(button("Use this approved answer for this application", "button button-small", () => {
@@ -6196,7 +6366,7 @@ function renderQuestionRecord(record, detail, base, reload, messageMount, locked
     card.appendChild(el("div", { class: "row" }, buttons));
     card.appendChild(actionMount);
   } else {
-    card.appendChild(el("p", { class: "small approval-note", text: record.status === "approved" ? "Approved for reuse when relevant." : "Confirmed for this application only." }));
+    card.appendChild(el("p", { class: "small approval-note", text: record.status === "approved" ? "Approved for this application only." : "Confirmed for this application only." }));
   }
   card.appendChild(el("div", { class: "meta-row" }, [
     record.updated_at ? el("span", { text: `Updated ${formatTimestamp(record.updated_at)}` }) : null,

@@ -275,7 +275,7 @@
       "reuse_policy": "reusable_after_approval",
       "explicit_confirmation_required": false,
       "conditional_on": null,
-      "profile_source": "preferences.employment_types",
+      "profile_source": "preferences.employment_type_preference",
       "order": 2
     },
     {

@@ -626,8 +626,9 @@ class ScenarioEAnswerBankTests(unittest.TestCase):
             self.assertTrue(confirmed["ok"])
             self.assertEqual(confirmed["status"], "confirmed_for_job")
             self.assertEqual(confirmed["answer_bank_status"], "restricted")
-            self.assertTrue(any(
-                item["question"] == "Do you require visa sponsorship?"
+            self.assertEqual(confirmed["answer"], "No")
+            self.assertTrue(all(
+                item["question"] != "Do you require visa sponsorship?"
                 for item in banks.list_answers(root=root, status="restricted")
             ))
             review = wf.submission_review(root, key)

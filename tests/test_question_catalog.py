@@ -393,6 +393,16 @@ class QuestionCatalogLoadingTests(unittest.TestCase):
                          "identity.legal_name")
         self.assertEqual(all_questions["preferences.work_mode"]["profile_source"],
                          "preferences.work_modes")
+        self.assertEqual(
+            all_questions["preferences.preferred_employment_types"]["profile_source"],
+            "preferences.employment_types",
+        )
+        self.assertEqual(
+            all_questions["preferences.full_time_or_contract"]["profile_source"],
+            "preferences.employment_type_preference",
+        )
+        self.assertIn("preferences.employment_type_preference",
+                      catalog.PREFERENCE_PROFILE_SOURCES)
         self.assertEqual(all_questions["education.highest_level"]["profile_source"],
                          "education")
         for item in (all_questions["compensation.desired_salary"],

@@ -68,6 +68,7 @@ LIST_PREFERENCE_KEYS = frozenset(preferences_service.LIST_KEYS)
 STRING_PREFERENCE_KEYS = frozenset(preferences_service.STRING_KEYS)
 BOOL_PREFERENCE_KEYS = frozenset(preferences_service.BOOL_OR_NULL_KEYS)
 SCALAR_PREFERENCE_KEYS = frozenset(preferences_service.SCALAR_OR_NULL_KEYS)
+SINGLE_PREFERENCE_KEYS = frozenset(preferences_service.SINGLE_SELECT_KEYS)
 
 
 class QuestionnaireError(ValueError):
@@ -155,6 +156,10 @@ def _parse_range(value):
     return low, high
 
 
+def _compact_choice(value) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value or "").strip().casefold())
+
+
 def _match_choice(value, choices, *, allow_label=True):
     if isinstance(value, str):
         wanted = value.strip()
@@ -169,6 +174,12 @@ def _match_choice(value, choices, *, allow_label=True):
             for choice in choices:
                 if str(choice.get("value", "")).strip().casefold() == folded:
                     return choice
+            compact = _compact_choice(wanted)
+            if compact:
+                for choice in choices:
+                    if _compact_choice(choice.get("value")) == compact \
+                            or _compact_choice(choice.get("label")) == compact:
+                        return choice
     return None
 
 
@@ -463,6 +474,9 @@ class _Context:
             preferences_service.load_preferences(root) if self.profile_valid else {}
         )
         if self.profile_valid:
+            self.warnings.extend(
+                preferences_service.employment_type_review_warnings(self.preferences)
+            )
             for question in self.questions:
                 source = question.get("profile_source")
                 if source in PROFILE_SECTION_SOURCES and not _structured_source_mapping_supported(
@@ -513,6 +527,16 @@ def _source_origin(profile_source: str) -> str:
 
 
 def _format_source_display(question: dict, origin: str, raw) -> str:
+    if origin == "preferences":
+        source = question.get("profile_source")
+        if source == "preferences.employment_types" and isinstance(raw, list):
+            raw = [
+                preferences_service.normalize_employment_type(item)
+                if isinstance(item, str) else item
+                for item in raw
+            ]
+        elif source == "preferences.employment_type_preference" and isinstance(raw, str):
+            raw = preferences_service.normalize_employment_type_preference(raw) or raw
     if isinstance(raw, list):
         if origin == "profile" and question.get("answer_type") in ("single_choice", "multi_choice"):
             # Profile education/certification lists are not choice values; preserve readable entries.
@@ -616,7 +640,18 @@ def _source_value(question: dict, ctx: _Context) -> dict:
         raw = ctx.preferences.get(key)
         if _has_value(raw):
             info["present"] = True
-            info["value"] = copy.deepcopy(raw)
+            normalized_raw = raw
+            if source == "preferences.employment_types" and isinstance(raw, list):
+                normalized_raw = [
+                    preferences_service.normalize_employment_type(item)
+                    if isinstance(item, str) else item
+                    for item in raw
+                ]
+            elif source == "preferences.employment_type_preference" and isinstance(raw, str):
+                normalized_raw = (
+                    preferences_service.normalize_employment_type_preference(raw) or raw
+                )
+            info["value"] = copy.deepcopy(normalized_raw)
             info["display_value"] = _format_source_display(question, origin, raw)
         return info
     info["error"] = f"unknown profile source {source!r}"
@@ -1325,7 +1360,8 @@ def _authoritative_preference_value(question: dict, normalized: dict | None,
     if clearing:
         if key in LIST_PREFERENCE_KEYS:
             return []
-        if key in BOOL_PREFERENCE_KEYS or key in SCALAR_PREFERENCE_KEYS:
+        if key in BOOL_PREFERENCE_KEYS or key in SCALAR_PREFERENCE_KEYS \
+                or key in SINGLE_PREFERENCE_KEYS:
             return None
         return ""
     answer_type = question.get("answer_type")
@@ -1339,6 +1375,16 @@ def _authoritative_preference_value(question: dict, normalized: dict | None,
         if answer_type == "single_choice":
             return [normalized["value"]]
         return [normalized["answer"]]
+    if key in SINGLE_PREFERENCE_KEYS:
+        mapped = preferences_service.normalize_employment_type_preference(
+            normalized.get("value") if normalized.get("value") is not None
+            else normalized.get("answer")
+        )
+        if mapped is None:
+            raise ValueError(
+                "employment_type_preference must be one of full_time, contract, either"
+            )
+        return mapped
     if key in BOOL_PREFERENCE_KEYS:
         return bool(normalized["value"]) if isinstance(normalized["value"], bool) else normalized["answer"]
     if key in SCALAR_PREFERENCE_KEYS:

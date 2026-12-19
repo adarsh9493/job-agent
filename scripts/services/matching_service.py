@@ -12,7 +12,7 @@ import re
 from datetime import date
 from pathlib import Path
 
-from . import candidate_evidence_service, jd_analysis_service, profile_service
+from . import candidate_evidence_service, jd_analysis_service, preferences_service, profile_service
 
 SCHEMA_VERSION = 1
 TIER_LABELS = {"A": "Strong match", "B": "Potential match", "C": "Weak match",
@@ -292,16 +292,162 @@ def _profile_bool(profile: dict, *keys):
     return None
 
 
+def _explicit_bool_state(mapping, key):
+    """Return ('valid'|'missing'|'invalid', bool|None) for one optional boolean field."""
+    if not isinstance(mapping, dict) or key not in mapping:
+        return "missing", None
+    value = mapping.get(key)
+    if value is None:
+        return "missing", None
+    if isinstance(value, str):
+        if not value.strip():
+            return "missing", None
+        lowered = value.strip().lower()
+        if lowered in ("true", "yes", "y", "1"):
+            return "valid", True
+        if lowered in ("false", "no", "n", "0", "none"):
+            return "valid", False
+        return "invalid", None
+    if isinstance(value, bool):
+        return "valid", value
+    if isinstance(value, int) and value in (0, 1):
+        return "valid", bool(value)
+    return "invalid", None
+
+
+def _sponsorship_profile_state(profile: dict) -> dict:
+    """Resolve canonical sponsorship booleans with explicit legacy fallback/conflicts.
+
+    Canonical fields (work_authorization.sponsorship_now / sponsorship_future) take
+    precedence per period. Legacy single-value aliases fill only missing periods and
+    any disagreement fails closed as ambiguous.
+    """
+    profile = profile if isinstance(profile, dict) else {}
+    work_auth = profile.get("work_authorization") if isinstance(
+        profile.get("work_authorization"), dict) else {}
+    canonical: dict[str, bool] = {}
+    invalid_fields: list[str] = []
+    for period, key in (("now", "sponsorship_now"), ("future", "sponsorship_future")):
+        state, value = _explicit_bool_state(work_auth, key)
+        if state == "invalid":
+            invalid_fields.append(f"work_authorization.{key}")
+        elif state == "valid":
+            canonical[period] = value
+
+    legacy_values: list[tuple[str, bool]] = []
+    for mapping, key, label in (
+        (profile, "sponsorship_required", "sponsorship_required"),
+        (work_auth, "requires_sponsorship", "work_authorization.requires_sponsorship"),
+        (work_auth, "sponsorship_required", "work_authorization.sponsorship_required"),
+        (work_auth, "needs_sponsorship", "work_authorization.needs_sponsorship"),
+    ):
+        state, value = _explicit_bool_state(mapping, key)
+        if state == "invalid":
+            invalid_fields.append(label)
+        elif state == "valid":
+            legacy_values.append((label, value))
+
+    legacy_distinct = {value for _label, value in legacy_values}
+    legacy = next(iter(legacy_distinct)) if len(legacy_distinct) == 1 else None
+    reason = ""
+    conflict = False
+    if invalid_fields:
+        conflict = True
+        reason = "invalid sponsorship field value(s): " + ", ".join(invalid_fields)
+    elif len(legacy_distinct) > 1:
+        conflict = True
+        reason = "legacy sponsorship aliases disagree"
+    elif legacy is not None and canonical:
+        any_canonical_true = any(value is True for value in canonical.values())
+        all_canonical_false = all(value is False for value in canonical.values())
+        if legacy is False and any_canonical_true:
+            conflict = True
+            reason = "legacy sponsorship aliases conflict with canonical sponsorship fields"
+        elif legacy is True and all_canonical_false:
+            # A legacy single-value need cannot safely override an explicit canonical
+            # "no sponsorship" period; the remaining period is ambiguous.
+            conflict = True
+            reason = "legacy sponsorship aliases conflict with canonical sponsorship fields"
+
+    now = canonical.get("now")
+    future = canonical.get("future")
+    if conflict:
+        now = None
+        future = None
+    elif legacy is not None:
+        if now is None:
+            now = legacy
+        if future is None:
+            future = legacy
+    return {
+        "now": now,
+        "future": future,
+        "conflict": conflict,
+        "ambiguous": conflict,
+        "has_canonical": bool(canonical),
+        "has_legacy": bool(legacy_values),
+        "reason": reason,
+    }
+
+
+def _states_no_sponsorship(text: str) -> bool:
+    lowered = str(text or "").lower()
+    return bool(re.search(r"(no|not|unable|without|does not|cannot|will not).{0,20}"
+                          r"(sponsor|visa)", lowered)
+                or re.search(r"(sponsor|visa).{0,20}(unavailable|not available)", lowered))
+
+
+def _constraint_periods(text: str, category: str) -> tuple[str, ...]:
+    """Infer whether a posting constraint concerns current and/or future sponsorship."""
+    lowered = str(text or "").lower()
+    mentions_future = bool(re.search(
+        r"\b(future|later|eventually|long[- ]term|after\s+starting)\b", lowered
+    ))
+    mentions_now = bool(re.search(
+        r"\b(now|current|currently|present|immediate|immediately|existing|today)\b",
+        lowered,
+    ))
+    if mentions_future and not mentions_now:
+        return ("future",)
+    if mentions_now and not mentions_future:
+        return ("now",)
+    if mentions_now and mentions_future:
+        return ("now", "future")
+    if category == "work_authorization" or re.search(
+            r"\b(authori[sz]ed\s+to\s+work|right\s+to\s+work|work\s+authori[sz]ation|"
+            r"eligible\s+to\s+work)\b", lowered):
+        return ("now",)
+    return ("now", "future")
+
+
+def _no_sponsorship_result(text: str, category: str, state: dict) -> tuple[str, str]:
+    if state["conflict"]:
+        return ("needs_confirmation",
+                "profile sponsorship information is ambiguous (" + state["reason"]
+                + "); explicit confirmation required")
+    periods = _constraint_periods(text, category)
+    values = [(period, state.get(period)) for period in periods]
+    if any(value is True for _period, value in values):
+        required = "now" if state.get("now") is True else "future"
+        if state.get("now") is True and state.get("future") is True:
+            required = "now and future"
+        return ("hard_block",
+                "posting states sponsorship is unavailable and profile explicitly "
+                f"indicates sponsorship is required ({required})")
+    missing = [period for period, value in values if value is None]
+    if missing:
+        return ("needs_confirmation",
+                "profile does not explicitly establish sponsorship need for "
+                + " and ".join(missing)
+                + "; explicit confirmation required (status/visa text is not used to infer eligibility)")
+    return ("satisfied", "profile explicitly indicates no sponsorship is required")
+
+
 def _legal_constraint_results(analysis: dict, profile: dict) -> list[dict]:
     results = []
     constraints = analysis.get("potential_constraints", {})
-    work_auth = profile.get("work_authorization") if isinstance(
-        profile.get("work_authorization"), dict) else {}
-    work_text = " ".join(str(value) for value in work_auth.values() if value is not None).lower()
-    sponsorship_required = _profile_bool(profile, "sponsorship_required")
-    if sponsorship_required is None:
-        sponsorship_required = _profile_bool(work_auth, "requires_sponsorship",
-                                             "sponsorship_required", "needs_sponsorship")
+    profile = profile if isinstance(profile, dict) else {}
+    sponsorship_state = _sponsorship_profile_state(profile)
     clearance = _profile_value(profile, "clearance", "security_clearance",
                                "clearance_status")
     clearance_text = str(clearance).lower() if clearance is not None else ""
@@ -320,36 +466,46 @@ def _legal_constraint_results(analysis: dict, profile: dict) -> list[dict]:
         section = item.get("section", "")
         if category not in _LEGAL_CATEGORIES:
             continue
-        lowered = text.lower()
+        no_sponsor = _states_no_sponsorship(text)
         if category == "sponsorship":
-            no_sponsor = bool(re.search(r"(no|not|unable|without|does not|cannot|"
-                                        r"will not).{0,20}(sponsor|visa)", lowered)
-                              or re.search(r"(sponsor|visa).{0,20}(unavailable|not available)",
-                                           lowered))
             if not no_sponsor:
                 status, reason = "needs_confirmation", \
                     "sponsorship statement requires explicit user confirmation"
-            elif sponsorship_required is True or "need sponsorship" in work_text:
-                status, reason = "hard_block", \
-                    "posting states sponsorship is unavailable and profile indicates " \
-                    "sponsorship is required"
-            elif sponsorship_required is False or any(
-                    word in work_text for word in ("citizen", "green card",
-                                                   "permanent resident", "authorized")):
-                status, reason = "satisfied", "profile explicitly indicates no sponsorship need"
             else:
-                status, reason = "needs_confirmation", \
-                    "sponsorship availability/eligibility is not established in the profile"
+                status, reason = _no_sponsorship_result(
+                    text, category, sponsorship_state
+                )
         elif category == "work_authorization":
-            if any(word in work_text for word in ("citizen", "green card",
-                                                  "permanent resident", "authorized", "ead")):
-                status, reason = "satisfied", "profile explicitly records work authorization"
-            elif work_text or sponsorship_required is not None:
-                status, reason = "needs_confirmation", \
-                    "work authorization is stated but not enough to determine eligibility"
+            if sponsorship_state["conflict"]:
+                status, reason = "needs_confirmation", (
+                    "profile sponsorship information is ambiguous ("
+                    + sponsorship_state["reason"] + "); explicit confirmation required"
+                )
+            elif no_sponsor:
+                status, reason = _no_sponsorship_result(
+                    text, category, sponsorship_state
+                )
             else:
-                status, reason = "needs_confirmation", \
-                    "profile does not contain an explicit work-authorization statement"
+                periods = _constraint_periods(text, category)
+                values = [(period, sponsorship_state.get(period)) for period in periods]
+                if any(value is True for _period, value in values):
+                    needed = [period for period, value in values if value is True]
+                    status, reason = "needs_confirmation", (
+                        "profile indicates sponsorship is required ("
+                        + " and ".join(needed)
+                        + "); work authorization eligibility requires explicit confirmation"
+                    )
+                elif any(value is None for _period, value in values):
+                    missing = [period for period, value in values if value is None]
+                    status, reason = "needs_confirmation", (
+                        "profile does not explicitly establish work authorization or "
+                        "sponsorship need for " + " and ".join(missing)
+                        + " (status/visa text is not used to infer eligibility)"
+                    )
+                else:
+                    status, reason = "satisfied", (
+                        "profile explicitly indicates no sponsorship is required"
+                    )
         else:  # clearance
             if clearance_bool is True or any(word in clearance_text for word in
                                              ("active", "yes", "eligible", "ts", "secret")):
@@ -407,12 +563,15 @@ def _preference_results(job: dict, analysis: dict, preferences: dict,
     elif modes and work_mode not in modes:
         mismatches.append(f"work mode '{work_mode}' differs from preferences")
 
-    employment_types = [str(item).lower() for item in preferences.get("employment_types", [])
-                        if str(item).strip()]
-    job_type = str(role.get("employment_type") or "unknown").lower()
+    employment_types = preferences_service.normalize_employment_types(
+        preferences.get("employment_types", [])
+    )
+    job_type_raw = str(role.get("employment_type") or "unknown").strip().lower()
+    job_type = (preferences_service.normalize_employment_type(job_type_raw).lower()
+                if job_type_raw and job_type_raw != "unknown" else "unknown")
     if employment_types and job_type == "unknown":
         mismatches.append("employment type is unknown")
-    elif employment_types and not any(item in job_type or job_type in item
+    elif employment_types and not any(item.lower() in job_type or job_type in item.lower()
                                       for item in employment_types):
         mismatches.append(f"employment type '{job_type}' differs from preferences")
 

@@ -577,10 +577,10 @@ class H3ConfirmationInvalidationTests(unittest.TestCase):
                                  for blocker in blockers_after))
             self.assertFalse(any("legal/eligibility confirmation required" in blocker
                                  for blocker in blockers_after))
-            # Restricted Answer Bank entries remain restricted.
-            self.assertTrue(any(
+            # Workflow question confirmations never create global Answer Bank entries.
+            self.assertFalse(any(
                 item["question"] == question
-                for item in banks.list_answers(root=root, status="restricted")
+                for item in banks.list_answers(root=root)
                 if isinstance(item, dict)
             ))
 

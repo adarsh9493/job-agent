@@ -21,6 +21,92 @@ LIST_KEYS = ("target_titles", "locations", "work_modes", "employment_types", "ex
 STRING_KEYS = ("notice_period", "start_date", "cover_letter_tone")
 BOOL_OR_NULL_KEYS = ("relocation", "willing_to_relocate")
 SCALAR_OR_NULL_KEYS = ("salary_floor", "salary_expectations")
+SINGLE_SELECT_KEYS = ("employment_type_preference",)
+EMPLOYMENT_TYPE_PREFERENCE_VALUES = ("full_time", "contract", "either")
+_CANONICAL_EMPLOYMENT_TYPES = frozenset({
+    "full_time", "part_time", "contract", "temporary", "internship",
+})
+
+
+def _employment_type_key(value) -> str:
+    """Normalize case/whitespace/hyphen/underscore variants for comparison only."""
+    return re.sub(r"[\s\-]+", "_", str(value or "").strip().lower())
+
+
+def normalize_employment_type(value) -> str:
+    """Map known legacy spellings to canonical tokens while preserving custom values."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    key = _employment_type_key(text)
+    if key in _CANONICAL_EMPLOYMENT_TYPES or key == "either":
+        return key
+    return text
+
+
+def normalize_employment_types(values) -> list[str]:
+    """Return normalized employment type values without dropping custom entries."""
+    if not isinstance(values, list):
+        return []
+    normalized: list[str] = []
+    for item in values:
+        if not isinstance(item, str) or not item.strip():
+            continue
+        mapped = normalize_employment_type(item)
+        if mapped and mapped not in normalized:
+            normalized.append(mapped)
+    return normalized
+
+
+def normalize_employment_type_preference(value):
+    """Return canonical employment_type_preference or None when unset/invalid."""
+    if value is None or not isinstance(value, str) or not value.strip():
+        return None
+    key = _employment_type_key(value)
+    return key if key in EMPLOYMENT_TYPE_PREFERENCE_VALUES else None
+
+
+def _employment_type_preference_valid(value) -> bool:
+    if value is None:
+        return True
+    if not isinstance(value, str):
+        return False
+    if not value.strip():
+        return True
+    return _employment_type_key(value) in EMPLOYMENT_TYPE_PREFERENCE_VALUES
+
+
+def employment_type_review_warnings(preferences: dict) -> list[str]:
+    """Surface explicit review guidance for legacy ambiguous employment type values."""
+    warnings: list[str] = []
+    if not isinstance(preferences, dict):
+        return warnings
+    values = preferences.get("employment_types")
+    if isinstance(values, list) and any(
+        isinstance(item, str) and _employment_type_key(item) == "either"
+        for item in values
+    ):
+        warnings.append(
+            "preferences.employment_types contains legacy value 'either'; review "
+            "employment types and set the separate employment_type_preference explicitly "
+            "(existing preference preserved; not rewritten or removed)"
+        )
+    return warnings
+
+
+def _normalized_write_preferences(preferences: dict, *, keys=None) -> dict:
+    """Normalize only explicitly written employment_type_preference; never migrate lists."""
+    cleaned = copy.deepcopy(preferences)
+    if not isinstance(cleaned, dict):
+        return cleaned
+    if "employment_type_preference" not in cleaned:
+        return cleaned
+    if keys is not None and "employment_type_preference" not in keys:
+        return cleaned
+    cleaned["employment_type_preference"] = normalize_employment_type_preference(
+        cleaned.get("employment_type_preference")
+    )
+    return cleaned
 
 COMPANIES_TEMPLATE = (
     "# Target Companies\n\n"
@@ -99,6 +185,12 @@ def validate_preferences(preferences=None, root=None) -> dict:
         elif key in STRING_KEYS:
             if value is not None and not isinstance(value, str):
                 errors.append(f"preferences.{key} must be a string")
+        elif key in SINGLE_SELECT_KEYS:
+            if not _employment_type_preference_valid(value):
+                errors.append(
+                    "preferences.employment_type_preference must be one of "
+                    "full_time, contract, either, or null/unset"
+                )
         elif key in BOOL_OR_NULL_KEYS:
             if value is not None and not isinstance(value, bool):
                 errors.append(f"preferences.{key} must be true, false, or null")
@@ -108,6 +200,7 @@ def validate_preferences(preferences=None, root=None) -> dict:
                 errors.append(f"preferences.{key} must be a number, string, or null")
         else:
             warnings.append(f"unknown preference key preserved: {key}")
+    warnings.extend(employment_type_review_warnings(preferences))
     if errors:
         return {"valid": False, "status": "Invalid", "errors": errors, "warnings": warnings,
                 "empty": not bool(preferences)}
@@ -123,6 +216,7 @@ def save_preferences(preferences: dict, root=None) -> dict:
     if not validation["valid"]:
         return {"ok": False, "error": "invalid preferences",
                 "errors": validation["errors"], "warnings": validation["warnings"]}
+    write_preferences = _normalized_write_preferences(preferences)
     path = profile_paths.profile_json(root)
     if not path.is_file():
         init = profile_service.initialize_profile(root)
@@ -137,7 +231,7 @@ def save_preferences(preferences: dict, root=None) -> dict:
                         "path": str(path)}
             old_raw = copy.deepcopy(raw)
             payload = copy.deepcopy(raw)
-            payload["preferences"] = dict(preferences)
+            payload["preferences"] = dict(write_preferences)
             profile_validation = profile_service.validate_profile(payload)
             if not profile_validation["valid"]:
                 return {"ok": False, "error": "profile validation failed",
@@ -153,7 +247,7 @@ def save_preferences(preferences: dict, root=None) -> dict:
     except storage.LockTimeoutError as error:
         return {"ok": False, "code": "lock_timeout", "error": str(error)}
     return {"ok": True, "path": str(path), "status": validation["status"],
-            "preferences": dict(preferences)}
+            "preferences": dict(write_preferences), "warnings": validation["warnings"]}
 
 
 def update_preferences(patch: dict, root=None) -> dict:
@@ -179,8 +273,10 @@ def update_preferences(patch: dict, root=None) -> dict:
             if not validation["valid"]:
                 return {"ok": False, "error": "invalid preferences",
                         "errors": validation["errors"], "warnings": validation["warnings"]}
+            written = (dict(_normalized_write_preferences(merged, keys=set(patch)))
+                       if "employment_type_preference" in patch else merged)
             payload = copy.deepcopy(raw)
-            payload["preferences"] = merged
+            payload["preferences"] = written
             profile_validation = profile_service.validate_profile(payload)
             if not profile_validation["valid"]:
                 return {"ok": False, "error": "profile validation failed",
@@ -196,7 +292,7 @@ def update_preferences(patch: dict, root=None) -> dict:
     except storage.LockTimeoutError as error:
         return {"ok": False, "code": "lock_timeout", "error": str(error)}
     return {"ok": True, "path": str(path), "status": validation["status"],
-            "preferences": dict(merged)}
+            "preferences": dict(written), "warnings": validation["warnings"]}
 
 
 def approved_companies(root=None) -> list[str]:

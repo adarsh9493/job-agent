@@ -595,6 +595,184 @@ class QuestionnaireAnswerPersistenceTests(unittest.TestCase):
             self.assertEqual(removed_preferred["question_id"], "personal.preferred_name")
             self.assertIn("question_id_not_in_catalog", removed_preferred["reasons"])
 
+    def test_employment_preference_question_saves_are_independent(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir, preferences={
+                "target_titles": ["ADAS Validation Engineer"],
+                "employment_types": ["full-time"],
+            })
+            saved_single = q.save_answer(
+                "preferences.full_time_or_contract", "Contract", root=root
+            )
+            self.assertTrue(saved_single["ok"], saved_single)
+            self.assertEqual(saved_single["origin"], "preferences")
+            self.assertEqual(saved_single["source_of_truth"],
+                             "preferences.employment_type_preference")
+            stored = prefs.load_preferences(root)
+            self.assertEqual(stored["employment_type_preference"], "contract")
+            self.assertEqual(stored["employment_types"], ["full-time"])
+            self.assertEqual(stored["target_titles"], ["ADAS Validation Engineer"])
+            self.assertEqual(banks.count(root=root), 0)
+
+            single_state = q.get_question_state("preferences.full_time_or_contract", root=root)
+            self.assertEqual(single_state["status"], q.STATE_FROM_PROFILE)
+            self.assertEqual(single_state["value"], "contract")
+            self.assertEqual(single_state["display_value"], "Contract")
+            self.assertEqual(single_state["authoritative_source"],
+                             "preferences.employment_type_preference")
+            list_state = q.get_question_state(
+                "preferences.preferred_employment_types", root=root
+            )
+            self.assertEqual(list_state["value"], ["full_time"])
+            self.assertEqual(list_state["display_value"], "Full-time")
+            self.assertEqual(list_state["authoritative_source"],
+                             "preferences.employment_types")
+            # Read normalization never rewrites the stored legacy list.
+            self.assertEqual(prefs.load_preferences(root)["employment_types"],
+                             ["full-time"])
+
+            saved_list = q.save_answer(
+                "preferences.preferred_employment_types",
+                ["part_time", "contract"], root=root,
+            )
+            self.assertTrue(saved_list["ok"], saved_list)
+            stored = prefs.load_preferences(root)
+            self.assertEqual(stored["employment_types"], ["part_time", "contract"])
+            self.assertEqual(stored["employment_type_preference"], "contract")
+            self.assertEqual(banks.count(root=root), 0)
+
+            legacy_variant = q.save_answer(
+                "preferences.full_time_or_contract", "full time", root=root
+            )
+            self.assertTrue(legacy_variant["ok"], legacy_variant)
+            stored = prefs.load_preferences(root)
+            self.assertEqual(stored["employment_type_preference"], "full_time")
+            self.assertEqual(stored["employment_types"], ["part_time", "contract"])
+
+            cleared_single = q.clear_answer(
+                "preferences.full_time_or_contract", root=root
+            )
+            self.assertTrue(cleared_single["ok"], cleared_single)
+            self.assertTrue(cleared_single["cleared"])
+            stored = prefs.load_preferences(root)
+            self.assertIsNone(stored.get("employment_type_preference"))
+            self.assertEqual(stored["employment_types"], ["part_time", "contract"])
+            self.assertEqual(
+                q.get_question_state("preferences.full_time_or_contract", root=root)["status"],
+                q.STATE_NOT_ANSWERED,
+            )
+
+            self.assertTrue(q.save_answer(
+                "preferences.full_time_or_contract", "either", root=root
+            )["ok"])
+            cleared_list = q.clear_answer(
+                "preferences.preferred_employment_types", root=root
+            )
+            self.assertTrue(cleared_list["ok"], cleared_list)
+            self.assertTrue(cleared_list["cleared"])
+            stored = prefs.load_preferences(root)
+            self.assertEqual(stored["employment_types"], [])
+            self.assertEqual(stored["employment_type_preference"], "either")
+
+            before = profile_paths.profile_json(root).read_bytes()
+            invalid = q.save_answer(
+                "preferences.full_time_or_contract", "bogus", root=root
+            )
+            self.assertFalse(invalid["ok"])
+            self.assertEqual(profile_paths.profile_json(root).read_bytes(), before)
+
+    def test_employment_preference_normalization_preservation_and_review_warning(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir, preferences={
+                "employment_types": ["full-time", " either ", "Freelance"],
+                "employment_type_preference": "full time",
+                "exclusions": ["manager roles"],
+            })
+            raw_before = profile_paths.profile_json(root).read_bytes()
+            stored = prefs.load_preferences(root)
+            self.assertEqual(profile_paths.profile_json(root).read_bytes(), raw_before)
+            self.assertEqual(stored["employment_types"],
+                             ["full-time", " either ", "Freelance"])
+            self.assertEqual(stored["employment_type_preference"], "full time")
+            validation = prefs.validate_preferences(stored, root=root)
+            self.assertTrue(validation["valid"], validation)
+            self.assertTrue(any(
+                "either" in warning and "review" in warning
+                and "employment_types" in warning
+                for warning in validation["warnings"]
+            ), validation["warnings"])
+            self.assertEqual(
+                prefs.normalize_employment_types(stored["employment_types"]),
+                ["full_time", "either", "Freelance"],
+            )
+            for variant in ("full-time", "full time", "full_time", "Full Time"):
+                self.assertEqual(prefs.normalize_employment_type(variant), "full_time")
+            self.assertEqual(prefs.normalize_employment_type("part-time"), "part_time")
+            self.assertEqual(prefs.normalize_employment_type("Custom Role"), "Custom Role")
+            for variant in ("full-time", "full time", "full_time"):
+                self.assertEqual(
+                    prefs.normalize_employment_type_preference(variant), "full_time"
+                )
+            self.assertEqual(prefs.normalize_employment_type_preference("contract"),
+                             "contract")
+            self.assertEqual(prefs.normalize_employment_type_preference("either"), "either")
+            self.assertIsNone(prefs.normalize_employment_type_preference(None))
+            self.assertIsNone(prefs.normalize_employment_type_preference("bogus"))
+
+            # Unrelated update preserves raw legacy values exactly (no silent rewrite/removal).
+            updated = prefs.update_preferences({"target_titles": ["ADAS"]}, root=root)
+            self.assertTrue(updated["ok"], updated)
+            stored = prefs.load_preferences(root)
+            self.assertEqual(stored["employment_types"],
+                             ["full-time", " either ", "Freelance"])
+            self.assertEqual(stored["employment_type_preference"], "full time")
+            self.assertEqual(stored["target_titles"], ["ADAS"])
+
+            list_state = q.get_question_state(
+                "preferences.preferred_employment_types", root=root
+            )
+            self.assertEqual(list_state["value"],
+                             ["full_time", "either", "Freelance"])
+            self.assertIn("Full-time", list_state["display_value"])
+            self.assertIn("Freelance", list_state["display_value"])
+            single_state = q.get_question_state(
+                "preferences.full_time_or_contract", root=root
+            )
+            self.assertEqual(single_state["value"], "full_time")
+            self.assertEqual(single_state["display_value"], "Full-time")
+            snapshot = q.questionnaire_snapshot(root=root)
+            self.assertTrue(any(
+                "either" in warning and "employment_types" in warning
+                for warning in snapshot["warnings"]
+            ))
+
+            # Updating the list keeps legacy raw tokens intact.
+            updated_list = prefs.update_preferences({
+                "employment_types": ["full-time", "either", "Custom Role"],
+            }, root=root)
+            self.assertTrue(updated_list["ok"], updated_list)
+            stored = prefs.load_preferences(root)
+            self.assertEqual(stored["employment_types"],
+                             ["full-time", "either", "Custom Role"])
+            self.assertEqual(stored["employment_type_preference"], "full time")
+
+            before = profile_paths.profile_json(root).read_bytes()
+            invalid = prefs.update_preferences(
+                {"employment_type_preference": "bogus"}, root=root
+            )
+            self.assertFalse(invalid["ok"])
+            self.assertTrue(invalid["errors"])
+            self.assertEqual(profile_paths.profile_json(root).read_bytes(), before)
+
+            explicit = prefs.update_preferences(
+                {"employment_type_preference": "full-time"}, root=root
+            )
+            self.assertTrue(explicit["ok"], explicit)
+            stored = prefs.load_preferences(root)
+            self.assertEqual(stored["employment_type_preference"], "full_time")
+            self.assertEqual(stored["employment_types"],
+                             ["full-time", "either", "Custom Role"])
+
 
 class QuestionnaireMalformedStateAndApiTests(unittest.TestCase):
     def test_malformed_profile_answer_bank_and_progress_files_fail_safely(self):
