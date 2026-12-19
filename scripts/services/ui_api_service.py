@@ -364,11 +364,28 @@ def confirm_resume(payload, root=None) -> dict:
             "startup": startup_state(root)}
 
 
-def list_answers(root=None, status: str | None = None) -> dict:
+def list_answers(root=None, status: str | None = None, unlinked: bool = False) -> dict:
     if status is not None and status not in banks.VALID_STATUSES:
         raise UIError(400, "unknown answer status filter", code="invalid_status")
     entries = banks.list_answers(root=root, status=status, include_answers=True)
     summary = _sanitize(banks.summary(root=root), root=root)
+    if unlinked:
+        entries = [
+            entry for entry in entries
+            if not questionnaire_service.answer_bank_entry_is_catalog_linked(entry)
+        ]
+        counts = {name: 0 for name in banks.VALID_STATUSES}
+        for entry in entries:
+            entry_status = entry.get("status")
+            if entry_status in counts:
+                counts[entry_status] += 1
+        summary = {
+            **summary,
+            "answer_count": len(entries),
+            "approved_count": counts.get(banks.STATUS_APPROVED, 0),
+            "needs_review_count": counts.get(banks.STATUS_NEEDS_REVIEW, 0),
+            "restricted_count": counts.get(banks.STATUS_RESTRICTED, 0),
+        }
     return {"ok": True, "answers": entries, "summary": summary}
 
 
@@ -1825,7 +1842,8 @@ def _dispatch_routes(method: str, path: str, payload=None, *, root=None,
                 return 200, get_resume_review(root)
             if route == "/api/answers":
                 status = query.get("status", [None])[0]
-                return 200, list_answers(root, status=status)
+                unlinked = _query_bool(query, "unlinked", False)
+                return 200, list_answers(root, status=status, unlinked=unlinked)
             if route == "/api/questionnaire":
                 return 200, get_questionnaire(root, query)
             if route == "/api/questionnaire/categories":

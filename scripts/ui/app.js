@@ -1964,6 +1964,8 @@ async function renderProfileStep(container) {
 
 function renderAnswerBankManager(container, options = {}) {
   clear(container);
+  const unlinkedOnly = Boolean(options.unlinkedOnly);
+  const answersEndpoint = unlinkedOnly ? "/api/answers?unlinked=true" : "/api/answers";
   const local = {
     answers: [],
     summary: null,
@@ -1976,7 +1978,13 @@ function renderAnswerBankManager(container, options = {}) {
   };
   const summaryMount = el("div", { class: "answer-summary row" });
   const messageMount = el("div");
-  const searchInput = el("input", { type: "search", attrs: { placeholder: "Search questions or answers…", "aria-label": "Search answer bank" } });
+  const searchInput = el("input", {
+    type: "search",
+    attrs: {
+      placeholder: "Search questions or answers…",
+      "aria-label": unlinkedOnly ? "Search legacy answers" : "Search answer bank",
+    },
+  });
   const searchWrap = el("div", { class: "search-field" }, [icon("search", 16), searchInput]);
   const filterButtons = [
     ["all", "All"],
@@ -2112,7 +2120,10 @@ function renderAnswerBankManager(container, options = {}) {
   function renderList() {
     clear(listMount);
     if (local.loading) {
-      listMount.appendChild(el("p", { class: "muted", text: "Loading Answer Bank…" }));
+      listMount.appendChild(el("p", {
+        class: "muted",
+        text: unlinkedOnly ? "Loading unlinked legacy answers…" : "Loading Answer Bank…",
+      }));
       return;
     }
     if (local.error) {
@@ -2121,11 +2132,25 @@ function renderAnswerBankManager(container, options = {}) {
     }
     const visible = visibleAnswers();
     if (!visible.length) {
-      listMount.appendChild(emptyState(
-        "message",
-        local.answers.length ? "No answers match this search or filter" : "Your Answer Bank is empty",
-        local.answers.length ? "Try a different search or status filter." : "Add a common application question and answer above. You can skip this step and add answers later.",
-      ));
+      if (!local.answers.length && unlinkedOnly) {
+        listMount.appendChild(emptyState(
+          "message",
+          "No unlinked legacy answers",
+          "Custom legacy answers that do not match a canonical catalog question appear here. Canonical questions are managed in the Answer Bank above; nothing is migrated automatically.",
+        ));
+      } else {
+        listMount.appendChild(emptyState(
+          "message",
+          local.answers.length
+            ? (unlinkedOnly
+              ? "No legacy answers match this search or filter"
+              : "No answers match this search or filter")
+            : "Your Answer Bank is empty",
+          local.answers.length
+            ? "Try a different search or status filter."
+            : "Add a common application question and answer above. You can skip this step and add answers later.",
+        ));
+      }
       return;
     }
     for (const item of visible) {
@@ -2210,7 +2235,7 @@ function renderAnswerBankManager(container, options = {}) {
   async function refresh() {
     try {
       const [data, startup] = await Promise.all([
-        api("GET", "/api/answers"),
+        api("GET", answersEndpoint),
         api("GET", "/api/startup").catch(() => null),
       ]);
       if (startup) state.startup = startup;
@@ -2233,8 +2258,13 @@ function renderAnswerBankManager(container, options = {}) {
     el("div", { class: "card-heading card-heading-sm" }, [
       el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("plus", 16)),
       el("div", {}, [
-        el("h2", { text: "Add a saved answer" }),
-        el("p", { class: "card-subtitle", text: "Approved answers may be reused when sufficiently relevant. New or edited answers start as needs review. Restricted legal/immigration/sensitive questions require explicit per-use confirmation and cannot be approved for automatic reuse." }),
+        el("h2", { text: unlinkedOnly ? "Add a legacy answer" : "Add a saved answer" }),
+        el("p", {
+          class: "card-subtitle",
+          text: unlinkedOnly
+            ? "Add a custom question that does not match a canonical catalog question. If the question matches the catalog, the backend links it to the canonical Answer Bank instead of keeping it here. New or edited answers start as needs review; restricted sensitive questions cannot be approved for automatic reuse."
+            : "Approved answers may be reused when sufficiently relevant. New or edited answers start as needs review. Restricted legal/immigration/sensitive questions require explicit per-use confirmation and cannot be approved for automatic reuse.",
+        }),
       ]),
     ]),
     messageMount,
@@ -2548,6 +2578,8 @@ function staleReasonLabel(reason) {
 
 function renderCanonicalQuestionnaire(container, options = {}) {
   const settings = options || {};
+  const onboardingOnly = settings.onboardingOnly !== false;
+  const onboardingQueryValue = onboardingOnly ? "true" : "false";
   clear(container);
   const mount = el("div", { class: "questionnaire" });
   container.appendChild(mount);
@@ -2572,6 +2604,15 @@ function renderCanonicalQuestionnaire(container, options = {}) {
   let questionMap = {};
   let endpointStaleMap = new Map();
   let interactionSerial = 0;
+  let searchQuery = "";
+  let activeFilter = "all";
+  let categoriesMount = null;
+  let categoryNavMount = null;
+  let filterResultCount = null;
+  let filterSearchInput = null;
+  let filterClearButton = null;
+  let filterButtons = [];
+  let totalQuestionCount = 0;
   const localBusy = {};
 
   function staleEntries() {
@@ -2589,8 +2630,8 @@ function renderCanonicalQuestionnaire(container, options = {}) {
 
   async function fetchAll() {
     const [snap, progress, stale] = await Promise.all([
-      api("GET", "/api/questionnaire?onboarding_only=true&apply_conditions=false"),
-      api("GET", "/api/questionnaire/progress?onboarding_only=true"),
+      api("GET", `/api/questionnaire?onboarding_only=${onboardingQueryValue}&apply_conditions=false`),
+      api("GET", `/api/questionnaire/progress?onboarding_only=${onboardingQueryValue}`),
       api("GET", "/api/questionnaire/stale"),
     ]);
     if (!snap || !Array.isArray(snap.categories)) {
@@ -2895,6 +2936,7 @@ function renderCanonicalQuestionnaire(container, options = {}) {
         categoryId: String(q.category_id || ""),
         sensitivity: String(q.sensitivity || ""),
         reusePolicy: String(q.reuse_policy || ""),
+        onboardingSuitable: q.onboarding_suitable === true ? "true" : "false",
       },
       attrs: { "aria-labelledby": labelId },
     });
@@ -2917,6 +2959,13 @@ function renderCanonicalQuestionnaire(container, options = {}) {
     const badge = (text, className) => el("span", { class: `pill ${className || "pill-neutral"}`, text });
     const badges = el("div", { class: "questionnaire-question-badges" });
     badges.appendChild(badge(q.required ? "Required" : "Optional", q.required ? "pill-primary" : "pill-neutral"));
+    if (!onboardingOnly) {
+      badges.appendChild(badge(
+        q.onboarding_suitable === true ? "Onboarding" : "Application-only",
+        q.onboarding_suitable === true ? "pill-onboarding" : "pill-application-only"
+      ));
+    }
+    if (!profileSourced) badges.appendChild(badge("Global Answer Bank", "pill-neutral"));
     badges.appendChild(badge(
       restricted ? "Restricted — confirmation required" : "Reusable after approval",
       restricted ? "pill-restricted" : "pill-neutral"
@@ -2927,6 +2976,13 @@ function renderCanonicalQuestionnaire(container, options = {}) {
     if (sourceInfo) badges.appendChild(badge(sourceInfo.badge, "pill-primary"));
     head.appendChild(badges);
     card.appendChild(head);
+
+    if (!onboardingOnly && q.onboarding_suitable !== true) {
+      card.appendChild(el("p", {
+        class: "questionnaire-scope-note small muted",
+        text: "Application-only question: not part of onboarding. Saving an answer stores it explicitly in the global Answer Bank under this question's reuse or confirmation policy. Per-application answers remain in the job workspace and are never promoted automatically.",
+      }));
+    }
 
     if (profileSourced) {
       const info = sourceInfo || {
@@ -2965,10 +3021,26 @@ function renderCanonicalQuestionnaire(container, options = {}) {
         ));
       }
       const actions = el("div", { class: "questionnaire-actions" });
-      actions.appendChild(linkButton(info.actionLabel, onboardingHash(info.step || "profile"), {
-        className: "button button-secondary button-small",
-        icon: "edit",
-      }));
+      const editHandler = info.kind === "preferences"
+        ? settings.onEditPreferences : settings.onEditProfile;
+      if (typeof editHandler === "function") {
+        const editorLink = el("a", {
+          class: "button button-secondary button-small",
+          attrs: { href: "#" },
+        });
+        editorLink.appendChild(icon("edit", 15));
+        editorLink.appendChild(el("span", { text: info.actionLabel }));
+        editorLink.addEventListener("click", (event) => {
+          event.preventDefault();
+          editHandler();
+        });
+        actions.appendChild(editorLink);
+      } else {
+        actions.appendChild(linkButton(info.actionLabel, onboardingHash(info.step || "profile"), {
+          className: "button button-secondary button-small",
+          icon: "edit",
+        }));
+      }
       card.appendChild(actions);
       return card;
     }
@@ -3326,11 +3398,13 @@ function renderCanonicalQuestionnaire(container, options = {}) {
     return card;
   }
 
-  function buildCategory(category) {
+  function buildCategory(category, visibleQuestions = null, filtering = false) {
     const cid = String(category.id || "");
     const bodyId = `questionnaire-category-${safeQuestionDomId(cid)}-body`;
     let isOpen = state.questionnaireExpanded[cid] !== false;
-    const categoryQuestions = Array.isArray(category.questions) ? category.questions : [];
+    const allCategoryQuestions = Array.isArray(category.questions) ? category.questions : [];
+    const categoryQuestions = Array.isArray(visibleQuestions)
+      ? visibleQuestions : allCategoryQuestions;
     const section = el("section", {
       class: "card questionnaire-category",
       dataset: { categoryId: cid },
@@ -3368,19 +3442,33 @@ function renderCanonicalQuestionnaire(container, options = {}) {
     const progressCategories = (progressData && Array.isArray(progressData.categories))
       ? progressData.categories : [];
     const cp = progressCategories.find((item) => item && item.id === cid) || null;
-    const total = cp && typeof cp.total === "number" ? cp.total : categoryQuestions.length;
-    const answered = cp && typeof cp.answered === "number"
-      ? cp.answered
-      : categoryQuestions.filter((item) => item.answered).length;
-    const counts = (cp && cp.counts) || {};
-    const ready = cp
-      ? Number(counts.answered_approved || 0) + Number(counts.answered_from_profile || 0)
-      : categoryQuestions.filter((item) =>
-          item.status === "answered_approved" || item.status === "answered_from_profile"
-        ).length;
-    const needsReview = cp ? Number(counts.answered_needs_review || 0) : 0;
-    const requiresConfirmation = cp ? Number(counts.requires_confirmation || 0) : 0;
-    const skippedCount = cp ? Number(counts.skipped || 0) : 0;
+    let total = 0;
+    let answered = 0;
+    let ready = 0;
+    let needsReview = 0;
+    let requiresConfirmation = 0;
+    let skippedCount = 0;
+    if (!filtering && cp) {
+      total = typeof cp.total === "number" ? cp.total : categoryQuestions.length;
+      answered = typeof cp.answered === "number"
+        ? cp.answered
+        : categoryQuestions.filter((item) => item.answered).length;
+      const counts = cp.counts || {};
+      ready = Number(counts.answered_approved || 0) + Number(counts.answered_from_profile || 0);
+      needsReview = Number(counts.answered_needs_review || 0);
+      requiresConfirmation = Number(counts.requires_confirmation || 0);
+      skippedCount = Number(counts.skipped || 0);
+    } else {
+      const countStatus = (status) => categoryQuestions.filter((item) =>
+        String(item.status || item.state || "") === status
+      ).length;
+      total = categoryQuestions.length;
+      answered = categoryQuestions.filter((item) => item.answered === true).length;
+      ready = countStatus("answered_approved") + countStatus("answered_from_profile");
+      needsReview = countStatus("answered_needs_review");
+      requiresConfirmation = countStatus("requires_confirmation");
+      skippedCount = countStatus("skipped");
+    }
 
     const progressWrap = el("div", { class: "questionnaire-category-progress" });
     progressWrap.appendChild(el("span", {
@@ -3433,21 +3521,157 @@ function renderCanonicalQuestionnaire(container, options = {}) {
     return section;
   }
 
+  function questionnaireFilterDefinitions() {
+    const filters = [
+      ["all", "All"],
+      ["onboarding", "Onboarding"],
+    ];
+    if (!onboardingOnly) filters.push(["application_only", "Application-only"]);
+    filters.push(
+      ["needs_review", "Needs review"],
+      ["approved", "Approved"],
+      ["restricted", "Restricted"],
+      ["unanswered", "Not answered"],
+      ["skipped", "Skipped"],
+    );
+    return filters;
+  }
+
+  function questionnaireQuestionMatches(q, category, normalizedSearch) {
+    const status = String(q.status || q.state || "not_answered");
+    if (activeFilter === "onboarding" && q.onboarding_suitable !== true) return false;
+    if (activeFilter === "application_only" && q.onboarding_suitable === true) return false;
+    if (activeFilter === "needs_review" && status !== "answered_needs_review") return false;
+    if (activeFilter === "approved" && status !== "answered_approved") return false;
+    if (activeFilter === "restricted" && !questionRequiresConfirmation(q)) return false;
+    if (activeFilter === "unanswered" && (q.answered === true || status !== "not_answered")) return false;
+    if (activeFilter === "skipped" && status !== "skipped") return false;
+    if (!normalizedSearch) return true;
+    const pieces = [
+      q.id,
+      q.question,
+      q.description,
+      q.category_id,
+      category && category.name,
+      category && category.description,
+      q.display_value,
+      q.answer,
+      q.reason,
+      q.source_of_truth,
+    ];
+    if (Array.isArray(q.choices)) {
+      q.choices.forEach((choice) => {
+        if (choice && choice.value !== undefined && choice.value !== null) pieces.push(choice.value);
+        if (choice) pieces.push(questionnaireChoiceLabel(choice));
+      });
+    }
+    if (q.answer_type === "boolean") pieces.push("yes", "no");
+    const haystack = pieces.filter((item) => item !== undefined && item !== null && item !== "")
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(normalizedSearch);
+  }
+
+  function updateQuestionnaireFilterControls() {
+    filterButtons.forEach((btn) => {
+      const active = btn.dataset.filter === activeFilter;
+      btn.className = active
+        ? "button button-small active" : "button button-secondary button-small";
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    if (filterClearButton) {
+      const hasFilter = activeFilter !== "all" || Boolean(searchQuery.trim());
+      filterClearButton.disabled = !hasFilter;
+      filterClearButton.hidden = !hasFilter;
+    }
+  }
+
+  function clearQuestionnaireFilters() {
+    searchQuery = "";
+    activeFilter = "all";
+    if (filterSearchInput) filterSearchInput.value = "";
+    updateQuestionnaireFilterControls();
+    renderCategories();
+  }
+
+  function jumpToQuestionnaireCategory(cid) {
+    if (!categoriesMount) return;
+    const section = Array.from(categoriesMount.querySelectorAll(".questionnaire-category"))
+      .find((item) => item.dataset.categoryId === cid);
+    if (!section) return;
+    const body = section.querySelector(".questionnaire-category-body");
+    const toggle = section.querySelector(".questionnaire-category-toggle");
+    if (body && body.hidden && toggle) toggle.click();
+    if (typeof section.scrollIntoView === "function") {
+      section.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    if (toggle && typeof toggle.focus === "function") {
+      toggle.focus({ preventScroll: true });
+    }
+  }
+
+  function renderCategories() {
+    if (!categoriesMount || !snapshot) return;
+    clear(categoriesMount);
+    if (categoryNavMount) clear(categoryNavMount);
+    const normalizedSearch = searchQuery.trim().toLowerCase();
+    const filtering = activeFilter !== "all" || Boolean(normalizedSearch);
+    const categories = Array.isArray(snapshot.categories) ? snapshot.categories : [];
+    let visibleCount = 0;
+    categories.forEach((category) => {
+      const allQuestions = Array.isArray(category.questions) ? category.questions : [];
+      const visibleQuestions = allQuestions.filter((item) =>
+        questionnaireQuestionMatches(item, category, normalizedSearch)
+      );
+      if (!visibleQuestions.length) return;
+      visibleCount += visibleQuestions.length;
+      categoriesMount.appendChild(buildCategory(category, visibleQuestions, filtering));
+      if (categoryNavMount) {
+        const navButton = button(
+          `Jump to ${String(category.name || category.id || "")}`,
+          "questionnaire-category-nav-button",
+          () => jumpToQuestionnaireCategory(String(category.id || "")),
+          { icon: "arrow-right", iconSize: 14 }
+        );
+        navButton.dataset.categoryNav = String(category.id || "");
+        categoryNavMount.appendChild(navButton);
+      }
+    });
+    if (!visibleCount) {
+      categoriesMount.appendChild(emptyState(
+        "search",
+        "No questions match your search or filters",
+        "Try a different search term or clear the active filter to see all questions.",
+        [button("Clear search and filters", "button button-secondary", clearQuestionnaireFilters)],
+      ));
+    }
+    if (filterResultCount) {
+      filterResultCount.textContent = `Showing ${visibleCount} of ${totalQuestionCount} questions`;
+    }
+    updateQuestionnaireFilterControls();
+  }
+
   function renderSummary() {
     const progress = progressData || (snapshot && snapshot.progress) || {};
     const stale = staleEntries();
     const categories = snapshot && Array.isArray(snapshot.categories) ? snapshot.categories : [];
     let conditionalUnavailableCount = 0;
+    let onboardingQuestionCount = 0;
+    let applicationOnlyQuestionCount = 0;
     categories.forEach((category) => {
       (Array.isArray(category.questions) ? category.questions : []).forEach((item) => {
         if (item && item.available === false) conditionalUnavailableCount += 1;
+        if (item && item.onboarding_suitable === true) onboardingQuestionCount += 1;
+        else if (item) applicationOnlyQuestionCount += 1;
       });
     });
     const section = el("section", { class: "card questionnaire-summary" });
     section.appendChild(el("h2", { text: "Questionnaire progress" }));
     section.appendChild(el("p", {
       class: "section-hint",
-      text: "Questions reflect the current catalog and conditional availability. Profile and preferences answers are read-only here; restricted answers require fresh confirmation each time and cannot be approved for automatic reuse.",
+      text: onboardingOnly
+        ? "Questions reflect the current catalog and conditional availability. Profile and preferences answers are read-only here; restricted answers require fresh confirmation each time and cannot be approved for automatic reuse."
+        : "All catalog questions are shown, with application-only questions marked separately from onboarding questions. Answers saved here are explicit global Answer Bank entries. Per-application answers remain in the job workspace and are never promoted automatically. Restricted answers require fresh confirmation each time and cannot be approved for automatic reuse.",
     }));
     const pills = el("div", { class: "row questionnaire-summary-pills" });
     const addPill = (text, className) => pills.appendChild(el("span", {
@@ -3464,6 +3688,10 @@ function renderCanonicalQuestionnaire(container, options = {}) {
     );
     addPill(`Not answered: ${Number(progress.not_answered || 0)}`, "pill-neutral");
     addPill(`Skipped: ${Number(progress.skipped || 0)}`, "pill-optional");
+    if (!onboardingOnly) {
+      addPill(`Onboarding questions: ${onboardingQuestionCount}`, "pill-onboarding");
+      addPill(`Application-only questions: ${applicationOnlyQuestionCount}`, "pill-application-only");
+    }
     if (conditionalUnavailableCount > 0) {
       addPill(`Conditional unavailable: ${conditionalUnavailableCount}`, "pill-neutral");
     }
@@ -3522,14 +3750,33 @@ function renderCanonicalQuestionnaire(container, options = {}) {
   function renderAll() {
     interactionSerial += 1;
     clear(mount);
+    categoriesMount = null;
+    categoryNavMount = null;
+    filterResultCount = null;
+    filterSearchInput = null;
+    filterClearButton = null;
+    filterButtons = [];
+    const headerActions = [];
+    if (typeof settings.onOpenLegacy === "function") {
+      headerActions.push(button(
+        "Jump to legacy answers",
+        "button button-secondary",
+        settings.onOpenLegacy,
+        { icon: "message" }
+      ));
+    }
+    headerActions.push(button(
+      "Refresh questionnaire",
+      "button button-secondary",
+      () => {
+        loadQuestionnaire({ initial: false });
+      },
+      { icon: "refresh", disabled: fetching }
+    ));
     mount.appendChild(pageHeader(
       settings.title || "Answer Bank",
       settings.intro || "Answer common application questions from the catalog. Answers stay local. Restricted answers require fresh confirmation each time and cannot be approved for automatic reuse.",
-      [
-        button("Refresh questionnaire", "button button-secondary", () => {
-          loadQuestionnaire({ initial: false });
-        }, { icon: "refresh", disabled: fetching }),
-      ]
+      headerActions
     ));
 
     if (loading && !snapshot) {
@@ -3556,9 +3803,11 @@ function renderCanonicalQuestionnaire(container, options = {}) {
     if (snapshot) {
       questionMap = {};
       const categories = Array.isArray(snapshot.categories) ? snapshot.categories : [];
+      totalQuestionCount = 0;
       categories.forEach((category) => {
         (Array.isArray(category.questions) ? category.questions : []).forEach((item) => {
           if (item && item.id) questionMap[String(item.id)] = item;
+          if (item) totalQuestionCount += 1;
         });
       });
       endpointStaleMap = new Map();
@@ -3567,7 +3816,70 @@ function renderCanonicalQuestionnaire(container, options = {}) {
         if (entry && entry.question) endpointStaleMap.set(`text:${String(entry.question)}`, entry);
       });
       renderSummary();
-      categories.forEach((category) => mount.appendChild(buildCategory(category)));
+
+      const filterSection = el("section", {
+        class: "card questionnaire-filter-card",
+        attrs: { "aria-label": "Answer Bank search and filters" },
+      });
+      const filterRow = el("div", { class: "questionnaire-filter-row" });
+      filterSearchInput = el("input", {
+        type: "search",
+        value: searchQuery,
+        attrs: {
+          placeholder: "Search questions, choices, or answers…",
+          "aria-label": "Search Answer Bank questions or answers",
+        },
+      });
+      filterSearchInput.addEventListener("input", () => {
+        searchQuery = filterSearchInput.value;
+        updateQuestionnaireFilterControls();
+        renderCategories();
+      });
+      const filterSearchWrap = el("div", { class: "search-field questionnaire-filter-search" }, [
+        icon("search", 16),
+        filterSearchInput,
+      ]);
+      filterRow.appendChild(filterSearchWrap);
+
+      const filterDefs = questionnaireFilterDefinitions();
+      if (!filterDefs.some(([key]) => key === activeFilter)) activeFilter = "all";
+      filterButtons = filterDefs.map(([key, label]) => {
+        const btn = button(label, "button button-secondary button-small", () => {
+          activeFilter = key;
+          updateQuestionnaireFilterControls();
+          renderCategories();
+        });
+        btn.dataset.filter = key;
+        return btn;
+      });
+      const filterTabs = el("div", {
+        class: "filter-tabs questionnaire-filter-tabs",
+        attrs: { role: "group", "aria-label": "Filter questions" },
+      }, filterButtons);
+      filterRow.appendChild(filterTabs);
+      filterClearButton = button(
+        "Clear search and filters",
+        "button button-secondary button-small",
+        clearQuestionnaireFilters
+      );
+      filterRow.appendChild(filterClearButton);
+      filterSection.appendChild(filterRow);
+      filterResultCount = el("p", {
+        class: "questionnaire-result-count small muted",
+        attrs: { role: "status" },
+      });
+      filterSection.appendChild(filterResultCount);
+      categoryNavMount = el("nav", {
+        class: "questionnaire-category-nav",
+        attrs: { "aria-label": "Questionnaire category navigation" },
+      });
+      filterSection.appendChild(categoryNavMount);
+      mount.appendChild(filterSection);
+
+      categoriesMount = el("div", { class: "questionnaire-categories" });
+      mount.appendChild(categoriesMount);
+      updateQuestionnaireFilterControls();
+      renderCategories();
     }
     renderContinueAction();
   }
@@ -3593,6 +3905,48 @@ function renderAnswersStep(container) {
     continueLabel: "Continue to preferences",
     onContinue: () => navigateOnboarding("preferences"),
   });
+}
+
+function renderMainAnswerBankPage(content) {
+  const jumpToLegacy = () => {
+    const section = document.getElementById("legacy-answer-bank");
+    if (!section) return;
+    if (typeof section.scrollIntoView === "function") {
+      section.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    const heading = section.querySelector("h2");
+    if (heading && typeof heading.focus === "function") {
+      heading.setAttribute("tabindex", "-1");
+      heading.focus({ preventScroll: true });
+    }
+  };
+  renderCanonicalQuestionnaire(content, {
+    onboardingOnly: false,
+    title: "Answer Bank",
+    intro: "Manage all canonical application answers across the 9 catalog categories. Answers saved here are explicit global Answer Bank entries. Application-only questions are marked and are not part of onboarding; per-application answers remain in the job workspace and are never promoted automatically. Restricted answers require fresh confirmation each time and cannot be approved for automatic reuse.",
+    onEditProfile: () => renderMain("profile"),
+    onEditPreferences: () => renderMain("preferences"),
+    onOpenLegacy: jumpToLegacy,
+  });
+  const legacySection = el("section", {
+    class: "card questionnaire-legacy-section",
+    attrs: { id: "legacy-answer-bank" },
+  });
+  const legacyHeading = el("div", { class: "card-heading questionnaire-legacy-heading" }, [
+    el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("message", 16)),
+    el("div", {}, [
+      el("h2", { attrs: { tabindex: "-1" }, text: "Unlinked legacy answers" }),
+      el("p", {
+        class: "card-subtitle",
+        text: "Custom legacy answers that do not match any canonical catalog question. They are preserved as-is and excluded from the canonical list to prevent duplicates. Canonical questions are managed above; legacy answers are never migrated, approved, deleted, or modified automatically.",
+      }),
+    ]),
+  ]);
+  legacySection.appendChild(legacyHeading);
+  const legacyMount = el("div", { class: "questionnaire-legacy-mount" });
+  legacySection.appendChild(legacyMount);
+  content.appendChild(legacySection);
+  renderAnswerBankManager(legacyMount, { unlinkedOnly: true });
 }
 
 /* ---------------------------------------------------------------- preferences form */
@@ -3943,15 +4297,8 @@ function renderMain(page = "dashboard") {
   }
   else if (page === "applications") renderApplicationsPage(content);
   else if (page === "resume") renderMyResumePage(content);
-  else if (page === "answers") {
-    content.appendChild(pageHeader(
-      "Answer Bank",
-      "Manage reusable answers for common application questions. Approved answers can be reused when relevant; restricted answers always require per-use confirmation.",
-    ));
-    const mount = el("div");
-    content.appendChild(mount);
-    renderAnswerBankManager(mount, {});
-  } else if (page === "preferences") {
+  else if (page === "answers") renderMainAnswerBankPage(content);
+  else if (page === "preferences") {
     renderPreferencesForm(content, {});
   } else if (page === "profile") {
     renderProfileForm(content, {});

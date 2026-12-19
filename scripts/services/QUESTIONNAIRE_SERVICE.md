@@ -261,8 +261,10 @@ errors return 400 with a stable `code` and sanitized `details`.
 | `POST /api/questionnaire/answers/approve` | `{question_id}` | approve permitted reusable answer; restricted/sensitive/profile-source fails 400. |
 | `POST /api/questionnaire/answers/revoke` | `{question_id}` | revoke approval; returns `needs_review`/`restricted` state. |
 
-Unchanged existing endpoints: `/api/answers`, `/api/answers/approve`, `/api/answers/revoke`,
-`/api/profile`, `/api/preferences`, `/api/resume/...`, `/api/onboarding/init`.
+Unchanged existing endpoints: `/api/answers` (optional query `unlinked=true` returns only legacy
+entries that do not match any catalog question, with a summary scoped to that subset),
+`/api/answers/approve`, `/api/answers/revoke`, `/api/profile`, `/api/preferences`,
+`/api/resume/...`, `/api/onboarding/init`.
 
 ## Out of scope for Phase 2
 

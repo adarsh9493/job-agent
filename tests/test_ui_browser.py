@@ -145,8 +145,8 @@ def _seeded_profile(temp_dir: str) -> tuple[Path, str]:
         COMPANIES_MD, encoding="utf-8"
     )
     banks.initialize(root=root)
-    assert banks.add_question("Willing to relocate?", "Yes", root=root)["ok"]
-    assert banks.approve_answer("Willing to relocate?", root=root)["ok"]
+    assert banks.add_question("What is your preferred office snack?", "Fruit", root=root)["ok"]
+    assert banks.approve_answer("What is your preferred office snack?", root=root)["ok"]
     tracker_service.initialize_tracker(root)
     (profile_paths.resume_dir(root) / "tailoring-base.json").write_text(
         json.dumps(TAILORING_BASE), encoding="utf-8"
@@ -631,35 +631,45 @@ class BrowserSmokeTests(unittest.TestCase):
                     page.keyboard.press("Enter")
                     page.wait_for_selector("text=Discovered opportunities")
 
-                    # Answer Bank: edit resets approval, approve/revoke, cancel/accept modal delete.
+                    # Answer Bank: main page uses canonical questionnaire + legacy unlinked
+                    # answers; edit resets approval, approve/revoke, cancel/accept delete.
                     page.get_by_role("button", name="Answer Bank", exact=True).click()
-                    page.wait_for_selector("text=Willing to relocate?")
+                    page.wait_for_selector("text=Questionnaire progress")
+                    page.wait_for_selector("#legacy-answer-bank")
+                    page.wait_for_selector("text=What is your preferred office snack?")
                     self.assertTrue(page.get_by_label("Question", exact=True).count() >= 1)
-                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
+                    card = page.locator(".answer-item", has_text="What is your preferred office snack?").first
                     card.get_by_role("button", name="Edit", exact=True).click()
-                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
-                    card.locator("textarea[aria-label='Edit answer']").fill("Yes, with relocation support")
+                    card = page.locator(".answer-item", has_text="What is your preferred office snack?").first
+                    card.locator("textarea[aria-label='Edit answer']").fill("Pretzels and fruit")
                     card.get_by_role("button", name="Save changes").click()
                     page.wait_for_function(
-                        "() => document.body.innerText.includes('Yes, with relocation support')"
+                        "() => document.body.innerText.includes('Pretzels and fruit')"
                         " && document.body.innerText.includes('needs review')",
                         timeout=10000,
                     )
-                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
+                    card = page.locator(".answer-item", has_text="What is your preferred office snack?").first
                     card.get_by_role("button", name="Approve", exact=True).click()
-                    page.wait_for_selector(".answer-item.answer-status-approved")
-                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
+                    page.locator(
+                        "#legacy-answer-bank .answer-item.answer-status-approved",
+                        has_text="What is your preferred office snack?",
+                    ).wait_for()
+                    card = page.locator(".answer-item", has_text="What is your preferred office snack?").first
                     card.get_by_role("button", name="Revoke approval").click()
-                    page.wait_for_selector(".answer-item.answer-status-needs_review")
-                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
+                    page.locator(
+                        "#legacy-answer-bank .answer-item.answer-status-needs_review",
+                        has_text="What is your preferred office snack?",
+                    ).wait_for()
+                    card = page.locator(".answer-item", has_text="What is your preferred office snack?").first
                     card.get_by_role("button", name="Delete", exact=True).click()
                     _cancel_modal(page)
-                    self.assertEqual(page.locator(".answer-item", has_text="Willing to relocate?").count(), 1)
-                    card = page.locator(".answer-item", has_text="Willing to relocate?").first
+                    self.assertEqual(page.locator(".answer-item", has_text="What is your preferred office snack?").count(), 1)
+                    card = page.locator(".answer-item", has_text="What is your preferred office snack?").first
                     card.get_by_role("button", name="Delete", exact=True).click()
                     _accept_modal(page)
                     page.wait_for_function(
-                        "() => !document.body.innerText.includes('Willing to relocate?')", timeout=10000
+                        "() => !document.body.innerText.includes('What is your preferred office snack?')",
+                        timeout=10000,
                     )
 
                     # Preferences: grouped form save and discard reset.

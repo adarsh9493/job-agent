@@ -1252,14 +1252,19 @@ class UiAcceptanceBrowserTests(unittest.TestCase):
                     self.assertGreater(page.locator("a", has_text="Preview").count(), 0)
                     self.assertGreater(page.locator("a", has_text="Download").count(), 0)
 
-                    # Answer Bank.
+                    # Answer Bank: canonical main questionnaire + legacy unlinked section.
                     page.get_by_role("button", name="Answer Bank", exact=True).click()
-                    page.wait_for_selector(
-                        "text=What name would you prefer to be called?", timeout=15000
+                    page.wait_for_selector("text=Questionnaire progress", timeout=15000)
+                    page.wait_for_selector("[data-question-id='personal.preferred_name']", timeout=15000)
+                    preferred_card = page.locator("[data-question-id='personal.preferred_name']")
+                    self.assertIn(
+                        "Approved",
+                        preferred_card.locator(".questionnaire-question-badges").inner_text(),
                     )
+                    self.assertIn("Fixture Preferred", preferred_card.inner_text())
+                    page.wait_for_selector("#legacy-answer-bank", timeout=15000)
                     page.wait_for_selector("text=Do you require visa sponsorship?", timeout=15000)
-                    answer_text = page.locator(".answer-list").inner_text()
-                    self.assertIn("approved", answer_text)
+                    answer_text = page.locator("#legacy-answer-bank .answer-list").inner_text()
                     self.assertIn("restricted", answer_text)
 
                     # Job Preferences persisted values from onboarding.

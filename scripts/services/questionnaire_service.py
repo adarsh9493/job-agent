@@ -1070,6 +1070,29 @@ def get_catalog_question(question_id: str, catalog=None) -> dict | None:
     return catalog_service.get_question(question_id, _load_catalog(catalog))
 
 
+def answer_bank_entry_is_catalog_linked(entry, catalog=None) -> bool:
+    """Return True when a saved Answer Bank entry matches any canonical catalog question.
+
+    Classification uses the shared catalog matching rules: stored metadata question_id,
+    canonical question text, normalized text, and aliases. Ambiguous matches are treated
+    as catalog-linked (fail closed) so they are never duplicated in the legacy manager.
+    """
+    if not isinstance(entry, dict):
+        return False
+    loaded = _load_catalog(catalog)
+    references = []
+    question_id = entry.get("question_id")
+    if isinstance(question_id, str) and question_id.strip():
+        references.append(question_id.strip())
+    question = entry.get("question")
+    if isinstance(question, str) and question.strip():
+        references.append(question.strip())
+    for reference in references:
+        if catalog_service.match_question_references(reference, loaded):
+            return True
+    return False
+
+
 def _grouped_from_context(ctx: _Context, *, onboarding_only: bool, apply_conditions: bool,
                           include_empty: bool = True) -> list[dict]:
     grouped = []
