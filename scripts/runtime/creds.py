@@ -1,10 +1,10 @@
 #!/usr/bin/env python
-"""Read-only-by-default access to the credential vault (`data/vault/credentials.txt`).
+"""Read-only-by-default access to the credential vault (`my_profile/secrets/credentials.txt`).
 
     python scripts/runtime/creds.py list
     python scripts/runtime/creds.py get --domain generalmotors
     printf '%s' "$PW" | python scripts/runtime/creds.py set --key workday_foo_password --password-stdin
-    python scripts/runtime/creds.py new --key workday_foo --username adarsh.9493@gmail.com
+    python scripts/runtime/creds.py new --key workday_foo --username you@example.com
 
 Secrets are always masked. `new` generates a 24-character password, stores it, and never prints it.
 There is no command-line option that reveals a password.
@@ -20,9 +20,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from _common import DATA, emit, norm
-
-VAULT = DATA / "vault" / "credentials.txt"
+from _common import VAULT_PATH as VAULT, emit, norm
+import cli_privacy  # noqa: E402
 
 
 def _parse(text: str):
@@ -169,8 +168,9 @@ def _generate_password(length: int = 24) -> str:
             return value
 
 
+@cli_privacy.redact_io
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("list", help="list stored credential keys (secrets masked)")
@@ -243,4 +243,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

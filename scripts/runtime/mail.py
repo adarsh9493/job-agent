@@ -14,6 +14,7 @@ import argparse
 from datetime import date, timedelta
 
 from _common import emit
+import cli_privacy  # noqa: E402
 
 
 def build_query(domain: str, since: str | None = None, days: int = 3,
@@ -36,8 +37,9 @@ def build_query(domain: str, since: str | None = None, days: int = 3,
     }
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     query = sub.add_parser("query")
     query.add_argument("--domain", required=True)
@@ -55,4 +57,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

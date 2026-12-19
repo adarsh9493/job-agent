@@ -1,12 +1,12 @@
 #!/usr/bin/env python
-"""Split `data/profile/tailoring-content.json` into a small base file plus one file per job.
+"""Split `career/resume/tailoring-content.json` into a small base file plus one file per job.
 
     python scripts/maintenance/split_tailoring.py
     python scripts/maintenance/split_tailoring.py --check
 
 Why: the agent used to load a ~209 KB file (35 job configs) to tailor one resume. After the split
-`gen.py` reads `data/profile/tailoring-base.json` (projects + experience + education, ~10 KB) and
-exactly one `tailoring.json` from the job folder. The original file is left untouched.
+`gen.py` reads `my_profile/career/resume/tailoring-base.json` (projects + experience + education,
+~10 KB) and exactly one `tailoring.json` from the job folder. The original file is left untouched.
 """
 from __future__ import annotations
 
@@ -18,10 +18,21 @@ from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "data" / "profile" / "tailoring-content.json"
-BASE = ROOT / "data" / "profile" / "tailoring-base.json"
-APPS = ROOT / "data" / "applications"
-ARCHIVE = ROOT / "data" / "profile" / "tailoring-jobs"
+RUNTIME_DIR = ROOT / "scripts" / "runtime"
+if str(RUNTIME_DIR) not in sys.path:
+    sys.path.insert(0, str(RUNTIME_DIR))
+from profile_paths import (  # noqa: E402
+    history_dir,
+    resume_dir,
+    tailoring_content,
+    tailoring_jobs,
+)
+import cli_privacy  # noqa: E402
+
+SOURCE = tailoring_content()
+BASE = resume_dir() / "tailoring-base.json"
+APPS = history_dir()
+ARCHIVE = tailoring_jobs()
 
 
 def write(path: Path, payload: dict) -> None:
@@ -33,15 +44,16 @@ def write(path: Path, payload: dict) -> None:
 def job_target(key: str, config: dict) -> Path:
     folder = config.get("folder")
     if folder:
-        for area in ("current", "history"):
+        for area in ("current", "archive"):
             candidate = APPS / area / folder
             if candidate.is_dir():
                 return candidate / "tailoring.json"
     return ARCHIVE / f"{key}.json"
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="verify the split, write nothing")
     args = parser.parse_args(argv)
 
@@ -85,4 +97,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

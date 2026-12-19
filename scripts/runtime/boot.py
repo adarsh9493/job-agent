@@ -15,12 +15,10 @@ import argparse
 import json
 from datetime import date
 
-from _common import DATA, STATE_PATH, read_json
+from _common import LEGAL_BLOCKERS, LOCK_PATH as LOCK, STATE_PATH, read_json
 import checkpoint
 import state as state_module
-
-LEGAL_BLOCKERS = DATA / "profile" / "legal-blockers.json"
-LOCK = DATA / "state" / "run.lock"
+import cli_privacy  # noqa: E402
 BRIEF_LIMIT = 2048
 
 
@@ -99,8 +97,9 @@ def _fit(payload: dict) -> dict:
     return payload
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--measure", action="store_true",
                         help="print the briefing only (context budget gate)")
     args = parser.parse_args(argv)
@@ -112,4 +111,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

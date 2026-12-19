@@ -1,20 +1,28 @@
 ﻿---
 name: tailoring
-description: Use when preparing application documents for a specific job. Create an ATS-friendly tailored resume and one-page cover letter from the master resume using only real experience.
+description: Use when preparing documents for a specific job. Create an ATS-friendly tailored resume and one-page cover letter from the master resume using only real experience.
 ---
 
 # Tailoring
 
-**Goal:** produce a tailored, ATS-friendly resume and a specific cover letter for one job.
+**Goal:** tailored, ATS-friendly resume and specific cover letter for one job.
 
 ## Inputs
 
-- `data/master/` — master resume (the **only** source of truth) and master cover letter.
-- The job description (`job-description.md`) and `data/profile/profile.json`.
+- `my_profile/career/resume/` — master resume (the **only** source of truth) and master cover letter.
+- The job description (`job-description.md`) and `my_profile/profile.json`.
 - `templates/resume.html`, `templates/cover-letter.html`.
-- Optional shortcut: shared content in `data/profile/tailoring-base.json` plus the job's own
+- Optional workflow artifacts: `match-analysis.json` and `tailoring-brief.json` from
+  `workflow.py prepare-resume <key>` contain verified evidence and gaps; use only verified
+  evidence, never invent claims or insert missing JD keywords to inflate the match.
+- Optional shortcut: `my_profile/career/resume/tailoring-base.json` plus the job's
   `<job folder>/tailoring.json`; render with `python scripts/tailoring/gen.py <job folder>` or
   `build_all.py`. A fresh setup may not have these files — that never blocks the manual workflow.
+  Confirmed profile employment (flat/nested/mixed) overrides legacy `EXPERIENCE` HTML,
+  which is used only when profile employment is empty. `experience_project_order` is a
+  case-insensitive global allowlist of nested project names kept under their roles
+  (unknown names error; empty = automatic order). Legacy `PROJECTS`/`project_order`/
+  `EDUCATION` stay separate.
 
 ## Steps
 
@@ -23,8 +31,7 @@ description: Use when preparing application documents for a specific job. Create
    JD's real keywords. **Never add experience or skills that are not in the master resume.**
 3. Write a specific cover letter (**under one page**) in the user's chosen tone, addressing the role
    and company.
-4. Write the HTML in the system temp directory, convert to PDF, then **delete the HTML and any
-   intermediates**.
+4. Write HTML in system temp, convert to PDF, then **delete HTML/intermediates**.
 5. Save the PDFs into the job folder using the naming convention in
    `application-fill/reference/documents.md`.
 
@@ -41,7 +48,8 @@ Length: **2 pages is the target; 3 pages allowed.** Never cut real, relevant con
 4. **Key Projects & Programs** — every project/program from the master, scannable at a glance.
 5. **Professional Experience** — each role lists its **projects as labelled sub-blocks** (project
    name + dates + its own bullets). Never bury project names in a run-on company line.
-6. **Education** — CSU Fullerton (2017) + JNTU (2014) only. **Never Trine University.**
+6. **Education** — entries exactly as they appear in the master resume and `profile.json`. Never
+   add a school, degree, or date that is not there.
 7. **Additional** — only if there is real content (certifications, tools). Omit if empty.
 
 Project presentation and ATS rules: `reference/resume-structure.md`.

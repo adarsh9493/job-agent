@@ -18,12 +18,11 @@ Detail behind the resume shape in `SKILL.md`.
   "test-bench configuration", "instrumentation and data acquisition", "dynamometer", "NI-XNET").
   If the user does not have it, do NOT claim it — mention the closest real experience instead.
 - Lead **every bullet with the outcome or the thing built**, then the method/tool.
-- Prefer concrete nouns and numbers from the master (5 vehicle programs, 14-member team, ~3,100 test
-  cases, bench/vehicle environments, CAN/CAN-FD, QNX/Android AOS, HIL, Mx-Suite, VN-1630,
-  ValueCAN4).
+- Prefer concrete nouns and numbers from the master (program counts, team size, test-case counts,
+  bench/vehicle environments, CAN/CAN-FD, QNX/Android AOS, HIL, Mx-Suite, VN-1630, ValueCAN4).
 - Single column, standard fonts, no tables or graphics that break ATS parsing.
-- Never state a tenure that isn't true: **9+ years total** (Apr 2017 → present); **Ford is Feb 2021 →
-  present (~5.5 yrs, contract via Actalent)**.
+- Never state a tenure that isn't true. Take every employer, title, and date from the master
+  resume; never round dates or extend a contract role.
 
 ## Honest gaps
 

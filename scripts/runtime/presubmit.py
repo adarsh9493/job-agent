@@ -2,7 +2,7 @@
 """Final pre-submit gate: guard checks + verified PDFs + two-pass review evidence.
 
     python scripts/runtime/presubmit.py --company "Lucid Motors" --title "ADAS Validation Engineer" \\
-        --job-id 4009378007 --folder data/applications/current/Lucid_ADAS --match 87
+        --job-id 4009378007 --folder my_profile/applications/history/current/Lucid_ADAS --match 87
 
 Prints one JSON line. Exit 0 only when every gate passes and `submit` is true; any failure
 prints `{"ok":false,...}` and exits 1. Run it immediately before clicking Submit.
@@ -17,6 +17,7 @@ from pathlib import Path
 from _common import emit
 import events
 import guard
+import cli_privacy  # noqa: E402
 
 TAILORING_DIR = Path(__file__).resolve().parents[1] / "tailoring"
 if str(TAILORING_DIR) not in sys.path:
@@ -159,8 +160,9 @@ def evaluate(company, title=None, job_id=None, url=None, folder=None, match=None
     }
 
 
+@cli_privacy.redact_io
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--company", required=True)
     parser.add_argument("--title")
     parser.add_argument("--job-id")
@@ -177,4 +179,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

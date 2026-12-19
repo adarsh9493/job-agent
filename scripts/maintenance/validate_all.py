@@ -16,6 +16,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+_RUNTIME_DIR = ROOT / "scripts" / "runtime"
+if str(_RUNTIME_DIR) not in sys.path:
+    sys.path.append(str(_RUNTIME_DIR))
+import cli_privacy  # noqa: E402
 
 GATES = (
     ("tests", [sys.executable, "-m", "unittest", "discover", "-s", "tests"]),
@@ -25,8 +29,9 @@ GATES = (
 )
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--verbose", action="store_true", help="show each gate's output")
     args = parser.parse_args(argv)
 
@@ -47,4 +52,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

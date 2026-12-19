@@ -18,6 +18,7 @@ import tempfile
 from pathlib import Path
 
 import checkpoint
+import cli_privacy  # noqa: E402
 
 CURRENT_SCHEMA = checkpoint.SCHEMA_VERSION
 
@@ -97,10 +98,11 @@ def migrate_file(path: Path, apply: bool = False) -> dict:
     return result
 
 
+@cli_privacy.redact_io
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--state", type=Path, default=checkpoint.DEFAULT_STATE,
-                        help="checkpoint path (default: data/state/state.json)")
+                        help="checkpoint path (default: my_profile/runtime/state.json)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="plan only; do not write")
     mode.add_argument("--apply", action="store_true", help="backup then apply migration")
@@ -115,4 +117,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

@@ -1,6 +1,6 @@
 """Session runtime tests: briefing, run lock, schema migration, checkpoints, event log.
 
-All tests use temporary fixtures; nothing here reads or writes real `data/`.
+All tests use temporary fixtures; nothing here reads or writes a real profile.
 """
 import contextlib
 import io
@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -61,6 +61,24 @@ def captured(func, *args):
     return code, out.getvalue()
 
 
+# Fixed wall clock for lease fixtures: the 12-hour TTL is exercised by moving the fixture age,
+# never by depending on the real date.
+FIXED_NOW = datetime.fromisoformat("2026-12-14T09:00:00-05:00")
+
+
+def write_lock(path, age_hours=0.0, released=False, pid=None):
+    """A run-lock file whose age is relative to FIXED_NOW."""
+    path = Path(path)
+    since = (FIXED_NOW - timedelta(hours=age_hours)).isoformat(timespec="seconds")
+    path.write_text(json.dumps({
+        "pid": os.getpid() if pid is None else pid,
+        "since": since,
+        "heartbeat_at": since,
+        "released": released,
+    }), encoding="utf-8")
+    return path
+
+
 class BriefingTests(unittest.TestCase):
     def test_briefing_fits_budget_and_carries_the_next_decision(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -100,16 +118,72 @@ class BriefingTests(unittest.TestCase):
     def test_briefing_reports_a_held_lock(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             state_path = write_state(Path(temp_dir) / "state.json")
-            lock = Path(temp_dir) / "run.lock"
-            lock.write_text(json.dumps({"pid": os.getpid(), "since": "2026-10-31T08:00:00-04:00"}),
-                            encoding="utf-8")
-            with patch.object(boot, "STATE_PATH", state_path), \
+            lock = write_lock(Path(temp_dir) / "run.lock", age_hours=0.5)
+            with patch.object(checkpoint, "_now", return_value=FIXED_NOW), \
+                    patch.object(boot, "STATE_PATH", state_path), \
                     patch.object(boot, "LOCK", lock), \
                     patch.object(boot, "LEGAL_BLOCKERS", Path(temp_dir) / "missing.json"), \
                     patch.object(boot, "next_company", return_value="Lucid Motors"):
                 payload = boot.build()
 
         self.assertEqual(payload["lock"], f"held:{os.getpid()}")
+
+    def test_briefing_reports_a_stale_lock_as_free(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = write_state(Path(temp_dir) / "state.json")
+            lock = write_lock(Path(temp_dir) / "run.lock", age_hours=13)
+            with patch.object(checkpoint, "_now", return_value=FIXED_NOW), \
+                    patch.object(boot, "STATE_PATH", state_path), \
+                    patch.object(boot, "LOCK", lock), \
+                    patch.object(boot, "LEGAL_BLOCKERS", Path(temp_dir) / "missing.json"), \
+                    patch.object(boot, "next_company", return_value="Lucid Motors"):
+                payload = boot.build()
+
+        self.assertEqual(payload["lock"], "free")
+
+
+class LockLeaseTests(unittest.TestCase):
+    def test_active_lease_is_held_and_counts_its_age(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            lock = write_lock(Path(temp_dir) / "run.lock", age_hours=1.5)
+            with patch.object(checkpoint, "_now", return_value=FIXED_NOW):
+                status = checkpoint.lock_status(lock)
+
+        self.assertTrue(status["held"])
+        self.assertFalse(status["stale"])
+        self.assertEqual(status["pid"], os.getpid())
+        self.assertEqual(status["age_hours"], 1.5)
+
+    def test_lease_inside_the_ttl_is_still_held(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            lock = write_lock(Path(temp_dir) / "run.lock", age_hours=11.9)
+            with patch.object(checkpoint, "_now", return_value=FIXED_NOW):
+                status = checkpoint.lock_status(lock)
+
+        self.assertTrue(status["held"])
+        self.assertFalse(status["stale"])
+
+    def test_expired_lease_is_stale_and_replaced_on_acquire(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            lock = write_lock(Path(temp_dir) / "run.lock", age_hours=12.5, pid=424242)
+            with patch.object(checkpoint, "_now", return_value=FIXED_NOW):
+                status = checkpoint.lock_status(lock)
+                acquired = checkpoint.acquire_lock(lock)
+
+        self.assertFalse(status["held"])
+        self.assertTrue(status["stale"])
+        self.assertTrue(acquired["ok"])
+        self.assertTrue(acquired["stale_replaced"])
+        self.assertEqual(acquired["pid"], os.getpid())
+
+    def test_released_lease_is_not_held_even_when_fresh(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            lock = write_lock(Path(temp_dir) / "run.lock", age_hours=0.5, released=True)
+            with patch.object(checkpoint, "_now", return_value=FIXED_NOW):
+                status = checkpoint.lock_status(lock)
+
+        self.assertFalse(status["held"])
+        self.assertFalse(status["stale"])
 
 
 class RunLockTests(unittest.TestCase):

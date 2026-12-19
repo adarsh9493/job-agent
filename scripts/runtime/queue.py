@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Render the working queue from `state.json` into a tiny `queue.md` the agent can read whole.
 
-    python scripts/runtime/queue.py view          # rebuild data/state/queue.md and print it
+    python scripts/runtime/queue.py view          # rebuild my_profile/runtime/queue.md and print it
     python scripts/runtime/queue.py view --json   # same data as one JSON line
 
 The queue lives in `state.queue` (array of objects with company, title, url, job_id, status,
@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 
 from _common import QUEUE_MD, STATE_PATH, emit, read_json, write_json
+import cli_privacy  # noqa: E402
 
 QUEUE_LIMIT = 2048
 
@@ -38,8 +39,9 @@ def render(items: list[dict], limit: int = QUEUE_LIMIT) -> str:
     return text
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     view = sub.add_parser("view")
     view.add_argument("--json", action="store_true")
@@ -57,4 +59,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

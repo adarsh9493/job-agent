@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta name="description" content="Job Agent local career workspace" />
+    <title>Job Agent — Local Career Workspace</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-frame">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="32" height="32" fill="none">
+              <rect width="32" height="32" rx="9" fill="currentColor" />
+              <path d="M9.5 16.6l4.1 4.1L22.8 11.4" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+              <circle cx="23.4" cy="9.2" r="1.35" fill="#ffffff" opacity="0.8" />
+            </svg>
+          </span>
+          <span class="brand-copy">
+            <span class="brand-name">Job Agent</span>
+            <span class="brand-sub">Local career workspace</span>
+          </span>
+        </div>
+        <div class="topbar-right">
+          <span class="local-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="5" y="11" width="14" height="9" rx="2" />
+              <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+            </svg>
+            Local only
+          </span>
+          <div id="status-pill" class="pill pill-neutral" role="status">Loading…</div>
+        </div>
+      </header>
+      <main id="view" class="view" aria-live="polite">
+        <section class="app-loading" role="status">
+          <span class="app-loading-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="44" height="44" fill="none">
+              <rect width="32" height="32" rx="9" fill="currentColor" />
+              <path d="M9.5 16.6l4.1 4.1L22.8 11.4" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <h1>Loading Job Agent…</h1>
+          <p>Checking your local profile and readiness.</p>
+          <span class="spinner spinner-lg" aria-hidden="true"></span>
+        </section>
+      </main>
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    </div>
+    <noscript>
+      <div class="noscript">Job Agent needs JavaScript enabled for this local interface.</div>
+    </noscript>
+    <script src="/app.js"></script>
+  </body>
+</html>

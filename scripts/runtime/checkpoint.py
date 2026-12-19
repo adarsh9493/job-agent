@@ -12,9 +12,10 @@ from datetime import datetime
 from pathlib import Path
 
 import events
+from profile_paths import state_path
+import cli_privacy  # noqa: E402
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_STATE = REPO_ROOT / "data" / "state" / "state.json"
+DEFAULT_STATE = state_path()
 LOCK_MAX_AGE_HOURS = 12
 SCHEMA_VERSION = 1
 SESSION_COUNTERS = (
@@ -186,6 +187,11 @@ def _write_lock(handle, info):
     os.fsync(handle.fileno())
 
 
+def _now():
+    """Current local time; tests patch this so lease fixtures stay deterministic."""
+    return datetime.now().astimezone()
+
+
 def _lock_state(info):
     if not info:
         return {"held": False, "stale": True}
@@ -193,7 +199,7 @@ def _lock_state(info):
     age_hours = None
     try:
         started = datetime.fromisoformat(str(since))
-        age_hours = (datetime.now().astimezone() - started).total_seconds() / 3600
+        age_hours = (_now() - started).total_seconds() / 3600
     except (ValueError, TypeError):
         pass
     stale = age_hours is None or age_hours < 0 or age_hours > LOCK_MAX_AGE_HOURS
@@ -231,7 +237,7 @@ def acquire_lock(path=None):
                 return {"ok": True, "pid": os.getpid(), "since": status.get("since"),
                         "reused": True}
             return {"ok": False, "reason": "another run holds the lock", **status}
-        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        now = _now().isoformat(timespec="seconds")
         info = {"pid": os.getpid(), "since": now, "heartbeat_at": now, "released": False}
         _write_lock(handle, info)
         return {"ok": True, "pid": os.getpid(), "since": now,
@@ -248,7 +254,7 @@ def release_lock(path=None):
         if not info or info.get("released"):
             return {"ok": True, "released": False}
         info["released"] = True
-        info["released_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        info["released_at"] = _now().isoformat(timespec="seconds")
         _write_lock(handle, info)
     return {"ok": True, "released": True}
 
@@ -263,7 +269,7 @@ def refresh_lock(path=None):
         status = _lock_state(info)
         if not status.get("held"):
             return {"ok": False, "reason": "run lock lease is not active", **status}
-        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        now = _now().isoformat(timespec="seconds")
         info["heartbeat_at"] = now
         _write_lock(handle, info)
     return {"ok": True, "heartbeat_at": now}
@@ -298,7 +304,7 @@ def set_mode(path, mode):
         if not lock.get("ok"):
             raise ValueError(lock["reason"])
 
-    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    now = _now().isoformat(timespec="seconds")
     state["mode"] = mode
     state["last_updated"] = now
     if mode == "running":
@@ -332,7 +338,7 @@ def save(path, payload):
     errors = validate_state(merged)
     if errors:
         raise ValueError("; ".join(errors))
-    merged["last_updated"] = datetime.now().astimezone().isoformat(timespec="seconds")
+    merged["last_updated"] = _now().isoformat(timespec="seconds")
     write_state_atomically(path, merged)
     if merged.get("mode") == "running":
         refresh_lock(_sidecar(path, "run.lock"))
@@ -355,7 +361,7 @@ def initialize_state(path):
     if path.exists():
         raise FileExistsError(f"checkpoint already exists: {path}")
 
-    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    now = _now().isoformat(timespec="seconds")
     state = {
         "version": 1,
         "schema_version": SCHEMA_VERSION,
@@ -379,13 +385,14 @@ def initialize_state(path):
     return state
 
 
+@cli_privacy.redact_io
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__)
     parser.add_argument(
         "--state",
         type=Path,
         default=DEFAULT_STATE,
-        help="checkpoint JSON path (default: data/state/state.json)",
+        help="checkpoint JSON path (default: my_profile/runtime/state.json)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     validate_command = commands.add_parser("validate", help="validate checkpoint structure")
@@ -449,4 +456,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

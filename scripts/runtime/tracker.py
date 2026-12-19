@@ -9,6 +9,8 @@
         --note "Recruiter screen booked"
 
 Output is one line of JSON. The workbook schema is fixed (see agent/skills/tracker/SKILL.md).
+`summary` needs an existing workbook: when it is missing it prints an actionable message on
+stderr and exits 3 without creating or touching anything.
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from _common import TRACKER_PATH, emit, norm, today
+import cli_privacy  # noqa: E402
 
 COLUMNS = (
     "Date Applied", "Company", "Job Title", "Job ID", "Job URL", "Location",
@@ -159,12 +162,32 @@ def _style(sheet, row_index: int, status: str) -> None:
     cell.font = Font(color=font, bold=bold)
 
 
+def applications(path=TRACKER_PATH) -> list[dict]:
+    """Read-only list of tracker application rows (never creates or modifies the workbook)."""
+    return _rows(_workbook(path))
+
+
 def has_applied(company: str, job_id=None, url=None, title=None, path=TRACKER_PATH) -> dict:
     for row in _rows(_workbook(path)):
         if _matches(row, company, job_id, url, title):
             return {"applied": True, "row": row["row"], "title": row.get("Job Title"),
                     "status": row.get("Status"), "date": str(row.get("Date Applied") or "")}
     return {"applied": False}
+
+
+def _save_workbook(workbook, path) -> None:
+    """Write the workbook atomically so concurrent reads never see a partial zip."""
+    path = Path(path)
+    handle, temporary = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{path.stem}.", suffix=".xlsx"
+    )
+    os.close(handle)
+    try:
+        workbook.save(temporary)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 def add(company: str, title: str, path=TRACKER_PATH, **fields) -> dict:
@@ -188,7 +211,7 @@ def add(company: str, title: str, path=TRACKER_PATH, **fields) -> dict:
     for index, name in enumerate(COLUMNS, start=1):
         sheet.cell(row=row_index, column=index, value=values[name])
     _style(sheet, row_index, values["Status"])
-    workbook.save(path)
+    _save_workbook(workbook, path)
     return {"ok": True, "row": row_index, "company": company, "title": title,
             "status": values["Status"]}
 
@@ -213,7 +236,7 @@ def update(company: str, job_id=None, url=None, title=None, status=None, match=N
             existing = (cell.value or "").strip()
             cell.value = f"{existing}\n{today()} {note}".strip()
             changed.append("Notes")
-        workbook.save(path)
+        _save_workbook(workbook, path)
         return {"ok": True, "row": row["row"], "changed": changed}
     return {"ok": False, "error": "no matching row"}
 
@@ -237,8 +260,9 @@ def summary(path=TRACKER_PATH) -> dict:
             "followups_due": followups[:10]}
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
     initialize_command = sub.add_parser("init", help="create the empty tracker if missing")
@@ -274,7 +298,13 @@ def main(argv: list[str] | None = None) -> int:
         emit(has_applied(args.company, args.job_id, args.url, args.title))
         return 0
     if args.command == "summary":
-        emit(summary())
+        path = TRACKER_PATH
+        if not os.path.isfile(path):
+            print(f"tracker: no workbook at {path}; run "
+                  f"'python scripts/runtime/tracker.py init' to create an empty tracker "
+                  f"(nothing was created and nothing was changed)", file=sys.stderr)
+            return 3
+        emit(summary(path))
         return 0
     if args.command == "add":
         emit(add(
@@ -293,4 +323,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

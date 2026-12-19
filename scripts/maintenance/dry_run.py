@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "runtime"))
 
 import fresh_scan  # noqa: E402
 import migrate_state  # noqa: E402
+import cli_privacy  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures"
 
@@ -45,7 +46,7 @@ def run() -> dict:
     fresh = [p for p in in_scope if p["url"] not in already]
     steps["dedupe"] = len(fresh)
 
-    # Pre-submit gate inputs, taken from fixtures instead of data/.
+    # Pre-submit gate inputs, taken from fixtures instead of a real profile.
     gate = {
         "mode_running": True,
         "review_passes": [True, True],
@@ -62,8 +63,9 @@ def run() -> dict:
     return steps
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--verbose", action="store_true", help="print every step")
     args = parser.parse_args(argv)
 
@@ -81,4 +83,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

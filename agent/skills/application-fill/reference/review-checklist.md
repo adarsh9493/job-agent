@@ -8,11 +8,11 @@ Resolve gaps from known profile data; log legal/eligibility blockers and continu
 1. **No invented facts.** Every work/education/skill claim matches `profile.json` and the master
    resume. A JD skill the user lacks is noted in the tracker/notes; tailoring stays honest and the
    application proceeds (partial matches are fine, goal = interviews).
-2. **Legal/eligibility answers are known and consistent.** Work authorization, sponsorship
-   (profile = "Yes, need now"), and the role is eligible per profile exclusions (no
-   defense/contract/staffing, and **not a manager/people-manager role** — Manager / Director /
-   Head of / VP / Chief / Supervisor in the title). Location, salary floor, and freshness were
-   checked at search time. A manager title means **abort — do not submit**.
+2. **Legal/eligibility answers are known and consistent.** Work authorization, sponsorship, and
+   the profile's exclusions come from `profile.json`. The role must not be a manager/people-manager
+   role — Manager / Director / Head of / VP / Chief / Supervisor in the title. Location, salary
+   floor, and freshness were checked at search time. A manager title means **abort — do not
+   submit**.
 3. **No SSN, government ID, bank, or card numbers** entered; pause for manual entry if asked.
 
 ## Pass 2 — Completeness & accuracy
@@ -22,7 +22,8 @@ Resolve gaps from known profile data; log legal/eligibility blockers and continu
    paraphrase ("Master's Degree" not "Masters Degree"; "I don't wish to answer" not "Prefer not to
    say").
 6. **Expected compensation is within the stated range.**
-7. **Education shows CSU Fullerton (2017) + JNTU (2014) only — never Trine University.**
+7. **Education entries match `profile.json` and the master resume** — never add a school, degree,
+   or date that is not there.
 8. **Resume attached**, verified via the visible attachment filename text (not `.files.length`).
    Attach and verify the cover letter if the portal offers or requires a cover-letter field; if no
    such field exists, proceed and record the limitation in the tracker — an unavailable optional
@@ -48,8 +49,8 @@ Before running `presubmit.py`, save `<job-folder>/review.json` with this shape:
   "legal_unknowns": [],
   "required_empty": [],
   "attachments": {
-    "resume": "Adarsh_Ramanujapuram_Resume.pdf",
-    "cover": "Adarsh_Ramanujapuram_CoverLetter.pdf"
+    "resume": "First_Last_Resume.pdf",
+    "cover": "First_Last_CoverLetter.pdf"
   },
   "cover_field": "uploaded"
 }

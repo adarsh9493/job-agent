@@ -23,8 +23,15 @@ import io
 import os
 import re
 import sys
+from pathlib import Path
 
 from pypdf import PdfReader
+
+RUNTIME_DIR = Path(__file__).resolve().parents[1] / "runtime"
+if str(RUNTIME_DIR) not in sys.path:
+    sys.path.insert(0, str(RUNTIME_DIR))
+from profile_paths import archive_dir, current_dir  # noqa: E402
+import cli_privacy  # noqa: E402
 
 VOCAB = [
     "simulink", "matlab", "stateflow", "targetlink", "dspace", "control desk", "automation desk",
@@ -115,6 +122,7 @@ def verdict(value: int) -> str:
     return "apply anyway (low match)"
 
 
+@cli_privacy.redact_io
 def main(argv: list[str]) -> int:
     if len(argv) >= 5 and argv[1] == "--jd" and argv[3] == "--resume":
         jd = io.open(argv[2], encoding="utf-8", errors="replace").read()
@@ -137,14 +145,16 @@ def main(argv: list[str]) -> int:
             print("JD terms not in the resume: " + ", ".join(gaps))
         return 0
 
-    root = os.path.join("data", "applications")
     rows = []
-    for folder in sorted(glob.glob(os.path.join(root, "*"))):
-        if not os.path.isdir(folder):
+    for root in (current_dir(), archive_dir()):
+        if not root.is_dir():
             continue
-        row = score_folder(folder)
-        if row:
-            rows.append((row[0], os.path.basename(folder)))
+        for folder in sorted(glob.glob(os.path.join(str(root), "*"))):
+            if not os.path.isdir(folder):
+                continue
+            row = score_folder(folder)
+            if row:
+                rows.append((row[0], os.path.basename(folder)))
     rows.sort(reverse=True)
     for value, name in rows:
         print(f"{value:3d}%  {verdict(value):34s}  {name}")
@@ -153,4 +163,4 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv))
+    raise SystemExit(cli_privacy.run_safely(lambda: main(sys.argv)))

@@ -1,10 +1,10 @@
 #!/usr/bin/env python
-"""Read or write one value in `data/state/state.json`, or get the compact session slice.
+"""Read or write one value in `my_profile/runtime/state.json`, or get the compact session slice.
 
     python scripts/runtime/state.py get sweep.cursor
     python scripts/runtime/state.py set current.step "form"
     python scripts/runtime/state.py keys
-    python scripts/runtime/state.py hot          # rebuild data/state/hot.json (<= 1024 bytes)
+    python scripts/runtime/state.py hot          # rebuild my_profile/runtime/hot.json (<= 1024 bytes)
 
 `hot` is the only state file the agent reads at session start. The full state.json keeps the
 history; hot.json carries just what the next decision needs.
@@ -16,6 +16,7 @@ import sys
 from datetime import datetime, timezone
 
 from _common import HOT_PATH, STATE_PATH, dot_get, dot_set, emit, read_json, write_json
+import cli_privacy  # noqa: E402
 
 HOT_LIMIT = 1024
 
@@ -70,8 +71,9 @@ def emit_text(payload) -> str:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
     get = sub.add_parser("get", help="print one value")
@@ -118,4 +120,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))

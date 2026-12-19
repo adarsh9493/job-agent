@@ -1,13 +1,21 @@
 #!/usr/bin/env python
-"""Archive application folders that contain confirmation evidence."""
+"""Archive application folders that contain confirmation evidence.
 
+    python scripts/runtime/archive.py            # move confirmed folders to archive/
+    python scripts/runtime/archive.py --help     # usage only; moves nothing
+"""
+
+import argparse
 import os
 import shutil
 import sys
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-CURRENT_DIR = os.path.join(REPO_ROOT, "data", "applications", "current")
-HISTORY_DIR = os.path.join(REPO_ROOT, "data", "applications", "history")
+from _common import ARCHIVE_DIR as _ARCHIVE_DIR
+from _common import CURRENT_DIR as _CURRENT_DIR
+import cli_privacy
+
+CURRENT_DIR = str(_CURRENT_DIR)
+HISTORY_DIR = str(_ARCHIVE_DIR)
 CONFIRMATION_FILE = "confirmation_screenshot.png"
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic")
 NAME_HINTS = ("confirm", "applied", "submitt", "success", "acknowledg", "receipt")
@@ -62,17 +70,21 @@ def archive_applied_folders(current_dir=CURRENT_DIR, history_dir=HISTORY_DIR):
     return results
 
 
-def main():
+@cli_privacy.redact_io
+def main(argv=None):
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
+    parser.parse_args(argv)
+
     print("=== Archive confirmed applications ===")
-    results = archive_applied_folders()
+    results = archive_applied_folders(CURRENT_DIR, HISTORY_DIR)
     moved = [(name, detail) for name, action, detail in results if action == "moved"]
     left = [name for name, action, _ in results if action == "left"]
     conflicts = [name for name, action, _ in results if action == "conflict"]
 
     for name, detail in moved:
-        print(f"  archived -> history/: {name} (via {detail})")
+        print(f"  archived -> archive/: {name} (via {detail})")
     for name in conflicts:
-        print(f"  SKIPPED (already in history/): {name}")
+        print(f"  SKIPPED (already in archive/): {name}")
     for name in left:
         print(f"  left in current/ (no confirmation evidence): {name}")
     print(f"  moved: {len(moved)} | left: {len(left)} | conflicts: {len(conflicts)}")
@@ -80,4 +92,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli_privacy.run_safely(main))

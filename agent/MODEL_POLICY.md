@@ -17,13 +17,14 @@ Deterministic work. A script does the real work; the model only calls it and rea
 | Answers bank lookup/add | `scripts/runtime/answers.py` |
 | Match score, PDF verify | `scripts/tailoring/match_score.py`, `verify_pdf.py` |
 | Archive, checkpoint | `scripts/runtime/archive.py`, `checkpoint.py` |
-| Mail watch | `scripts/runtime/gmail.py` |
+| Workflow orchestration/review | `scripts/runtime/workflow.py` |
+| Mail watch | `scripts/runtime/mail.py` |
 | URL allowlist, pre-submit gate | `scripts/runtime/guard.py`, `presubmit.py` |
 
 ## Heavy tier - stronger model
 
 Judgement that cannot be reduced to a script. Never guess: if the answer is not in
-`data/profile/`, log it and skip.
+`my_profile/career/`, log it and skip.
 
 | Work | Why heavy |
 |---|---|

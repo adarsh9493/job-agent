@@ -21,8 +21,8 @@ screenshots are the source of truth for "did it go out"). Company names in the
 tracker are free text, so matching is done on a normalised alias key.
 
 Usage:
-    python skills/job-search/scripts/sweep.py                   # print approved-company order
-    python skills/job-search/scripts/sweep.py --company Lucid    # check active interview block
+    python scripts/runtime/sweep.py                   # print approved-company order
+    python scripts/runtime/sweep.py --company Lucid    # check active interview block
 """
 from __future__ import annotations
 
@@ -33,11 +33,16 @@ import re
 import sys
 from datetime import date, datetime, timedelta
 
-PROJ = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-TRACKER = os.path.join(PROJ, "data", "tracker", "applications.xlsx")
-COMPANIES = os.path.join(PROJ, "data", "profile", "companies.md")
-COMPANIES_JSON = os.path.join(PROJ, "data", "profile", "companies.json")
-STATE = os.path.join(PROJ, "data", "state", "state.json")
+from _common import COMPANIES_JSON as _COMPANIES_JSON
+from _common import COMPANIES_MD as _COMPANIES_MD
+from _common import STATE_PATH as _STATE_PATH
+from _common import TRACKER_PATH as _TRACKER_PATH
+import cli_privacy  # noqa: E402
+
+TRACKER = str(_TRACKER_PATH)
+COMPANIES = str(_COMPANIES_MD)
+COMPANIES_JSON = str(_COMPANIES_JSON)
+STATE = str(_STATE_PATH)
 # statuses that represent a real application (used to derive the rotating cursor)
 APPLIED_STATUS = (
     "applied", "application", "interview", "offer", "rejected",
@@ -142,6 +147,8 @@ def key(name: str) -> str:
 def _rows():
     import openpyxl
 
+    if not os.path.isfile(TRACKER):
+        return []
     ws = openpyxl.load_workbook(TRACKER, data_only=True)["Applications"]
     out = []
     for row in ws.iter_rows(min_row=2, values_only=True):
@@ -332,30 +339,36 @@ def status(company: str, today: date | None = None) -> dict:
             "interview_blocked": interview_blocked, "reason": reason}
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
+@cli_privacy.redact_io
+def main(argv: list[str] | None = None) -> int:
+    ap = cli_privacy.RedactingArgumentParser()
     ap.add_argument("--company")
     ap.add_argument("--today")
     ap.add_argument("--cursor", help="start the sweep at this company (name or tracker key)")
     ap.add_argument("--companies-file", default=COMPANIES)
     ap.add_argument("--next", action="store_true",
                     help="print only the next company to work (JSON)")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     today = datetime.strptime(args.today, "%Y-%m-%d").date() if args.today else date.today()
+    tracker_missing = not os.path.isfile(TRACKER)
 
     if args.next:
         entries = plan(today, args.companies_file, args.cursor)
         nxt = next((entry for entry in entries if not entry.get("interview_blocked")), None)
         if nxt is None:
-            print(json.dumps({"next": None, "reason": "every company is interview-blocked"},
-                             separators=(",", ":")))
+            reason = ("no approved companies in companies.md" if not entries
+                      else "every company is interview-blocked")
+            print(json.dumps({"next": None, "reason": reason}, separators=(",", ":")))
             return 0
-        print(json.dumps({
+        payload = {
             "next": nxt["company"],
             "last": nxt["last"].isoformat() if nxt["last"] else None,
             "days": nxt["days"],
             "index": nxt["idx"],
-        }, separators=(",", ":")))
+        }
+        if tracker_missing:
+            payload["tracker"] = f"missing: {TRACKER} (run tracker.py init)"
+        print(json.dumps(payload, separators=(",", ":")))
         return 0
 
     if args.company:
@@ -368,6 +381,9 @@ def main() -> int:
         return 1 if s.get("interview_blocked") else 0
 
     entries = plan(today, args.companies_file, args.cursor)
+    if tracker_missing:
+        print(f"sweep: no tracker workbook at {TRACKER}; planning without application history "
+              f"(create it with 'python scripts/runtime/tracker.py init')", file=sys.stderr)
     start = next((e["company"] for e in entries if e.get("start")), "?")
     print(f"approved-company order (rotating cursor) — {today}\n"
           f"round starts at: {start}\n")
@@ -382,4 +398,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli_privacy.run_safely(main))

@@ -1,6 +1,6 @@
 # Job Agent
 
-Autonomous job-application agent. Personal and generated data lives in `data/` (gitignored).
+Autonomous job-application agent. Personal and generated data lives in `my_profile/` (gitignored).
 Canonical instructions: this file + `agent/skills/` (one skill per step, plus a skill's
 `reference/` file only when named). Tool names: `agent/TOOLS.md`; model tiers:
 `agent/MODEL_POLICY.md`. Edit `agent/`, then run `scripts/maintenance/sync_adapters.py`.
@@ -12,7 +12,8 @@ whole — use the slices:
 python scripts/runtime/boot.py
 python scripts/runtime/state.py get|set <path> [v]
 python scripts/runtime/sweep.py --next
-python scripts/runtime/answers.py find|add "<q>"
+python scripts/runtime/answers.py find|add|approve "<q>"
+python scripts/runtime/onboarding.py status
 python scripts/runtime/tracker.py init|has-applied|add|update|summary
 python scripts/runtime/companies.py show "<name>"
 python scripts/runtime/mail.py query --domain <d> --since <date>
@@ -35,8 +36,8 @@ python scripts/runtime/queue.py view
 4. **Never submit** when the user is legally or otherwise ineligible, or a required legal answer is
    unknown. Sponsorship: apply when the posting is silent; block only when it says sponsorship is
    unavailable or the profile establishes ineligibility. Other genuine legal/eligibility blockers:
-   pause that application, inform the user, log to `data/profile/legal-blockers.json`, continue
-   without waiting.
+   pause that application, inform the user, log to
+   `my_profile/career/preferences/legal-blockers.json`, continue without waiting.
 5. **Never store** SSN, government ID numbers, bank or card numbers. If a form asks, pause for
    manual entry.
 6. **Respect work-authorization limits.** Never apply to roles the user is ineligible for.
@@ -45,22 +46,21 @@ python scripts/runtime/queue.py view
    all / I accept; else close/× or I do not accept) with a real click before anything else;
    re-check after each fresh navigation.
 9. **Never press Enter/Return inside form fields** — Greenhouse react-selects trigger the implicit
-   Submit (Lucid 2026-10-12); close menus with Escape. **Review every filled form twice before
+   Submit; close menus with Escape. **Review every filled form twice before
    Submit** (pass 1 truth & eligibility, pass 2 completeness & accuracy —
-   `application-fill/reference/review-checklist.md`). The agent submits **on its own** when both
-   passes are clean. Attach the cover letter when the portal offers an upload field; no field is
-   not a blocker (record it). Only then click Submit.
+   `application-fill/reference/review-checklist.md`). The agent submits **on its own** only
+   after both passes are clean and the user explicitly approves that application. Attach the
+   cover letter when the portal offers an upload field; no field is not a blocker (record it).
+   Only then click Submit.
 10. **Write like a human.** Free text (answers, "why this role", cover letters, recruiter messages)
     must read like the user talking — natural, specific, plain-spoken; no resume-speak, buzzwords,
-    or templated filler. Real experience only; never state an untrue tenure — **9+ years
-    total** (Apr 2017 → present), **Ford Feb 2021 → present (~5.5 yrs, contract via Actalent)**.
-    Prefer concrete detail (CAN logs, HIL/SIL rigs, target hardware) to adjectives.
-11. **Be autonomous — don't lean on the user.** Decide, act, record. Save each new answer to the
-    answers bank immediately; self-answer anything consistent with the profile; batch genuinely
-    required questions; ask at most once per session. Legal/eligibility unknowns (rule 4) are
-    the only exception: pause that application, inform the user, log the blocker, continue. Target
-    zero input between "start" and "stop"; a brand-new user reaches full autonomy within 5
-    applications. Keep the setup user-agnostic (personal data under `data/`).
+    or templated filler. Real experience only; never state an untrue tenure — take every employer,
+    title, date, and total years from the master resume and `profile.json`. Prefer concrete detail to
+    adjectives; the tailoring skill holds the examples.
+11. **Be autonomous — don't lean on the user.** Decide, act, record. Save each newly learned
+    answer immediately; reuse only approved answers, asking before needs-review or restricted ones.
+    Batch required questions; ask at most once per session. Rule 4 unknowns are the only exception.
+    Aim for zero input between "start" and "stop"; new users reach autonomy within 5 applications.
 12. **Use one visible browser page only.** Reuse it sequentially; never open parallel pages. Close
     finished and remaining pages when supported, and verify closure. If controls expose no page/close
     operation, open none and report that; never claim closure.

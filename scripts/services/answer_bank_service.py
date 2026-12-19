@@ -1,0 +1,1072 @@
+"""Answer Bank backend service with backward-compatible approval metadata.
+
+Existing files keep the schema ``{"version": 1, "updated_at": ..., "answers": {q: a}}``.
+New metadata is stored in an optional top-level ``metadata`` mapping keyed by question:
+
+    {"status": "approved" | "needs_review" | "restricted",
+     "created_at": "YYYY-MM-DD", "updated_at": "YYYY-MM-DD", "approved_at": "..."}
+
+Optional Phase 1 metadata fields (all backward-compatible, never inferred):
+``question_id``, ``original_question``, ``category``, ``answer_type``, ``sensitivity``,
+``reuse_policy``, ``source`` (onboarding/application/manual), ``scope`` (global/application),
+``catalog_version``, ``confirmed_at``, ``reviewed_at``, ``structured_value``, and
+``explicit_confirmation_required``.
+
+Answers without metadata (legacy files) are never assumed approved: they are reported as
+``needs_review``, or ``restricted`` when the question is legal/immigration/sensitive.
+Application-specific answers use ``scope="application"`` in the data model but are deliberately
+rejected by the global bank writer; they must stay in opportunity/workflow state until an explicit
+save-for-future action.
+"""
+from __future__ import annotations
+
+import copy
+import re
+import sys
+from pathlib import Path
+
+_RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
+if str(_RUNTIME) not in sys.path:
+    sys.path.insert(0, str(_RUNTIME))
+
+import profile_paths  # noqa: E402
+from . import privacy, question_catalog_service, storage  # noqa: E402
+
+VERSION = 1
+STATUS_APPROVED = "approved"
+STATUS_NEEDS_REVIEW = "needs_review"
+STATUS_RESTRICTED = "restricted"
+VALID_STATUSES = (STATUS_APPROVED, STATUS_NEEDS_REVIEW, STATUS_RESTRICTED)
+
+SOURCE_ONBOARDING = "onboarding"
+SOURCE_APPLICATION = "application"
+SOURCE_MANUAL = "manual"
+VALID_SOURCES = question_catalog_service.VALID_ANSWER_SOURCES
+SCOPE_GLOBAL = "global"
+SCOPE_APPLICATION = "application"
+VALID_SCOPES = question_catalog_service.VALID_ANSWER_SCOPES
+_REUSABLE = question_catalog_service.REUSE_REUSABLE_AFTER_APPROVAL
+_PER_APPLICATION = question_catalog_service.REUSE_PER_APPLICATION_CONFIRMATION
+_RESERVED_METADATA_KEYS = {
+    "status", "approved", "approved_at", "created_at", "updated_at", "reason",
+    "needs_confirmation", "restricted", "approval_dependency",
+}
+_SENSITIVITY_RANK = {
+    "none": 0,
+    "personal_contact": 1,
+    "preference": 1,
+    "professional_background": 1,
+    "compensation": 2,
+    "work_authorization": 2,
+    "legal": 2,
+    "voluntary_demographic": 2,
+}
+
+STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "do", "does", "for", "from", "have", "how",
+    "i", "if", "in", "is", "it", "of", "on", "or", "please", "the", "this", "to", "was", "we",
+    "what", "when", "where", "which", "who", "why", "will", "with", "you", "your",
+}
+
+
+def _resolve_path(path=None, root=None) -> Path:
+    return Path(path) if path is not None else profile_paths.answers_path(root)
+
+
+def _effective_root(root, resolved: Path):
+    """Use an explicit root, or infer the profile root from a standard bank path."""
+    if root is not None:
+        return root
+    try:
+        bank = Path(resolved)
+        if (bank.name == "answers-bank.json"
+                and bank.parent.name == "answers"
+                and bank.parent.parent.name == "career"):
+            return bank.parents[2]
+    except (OSError, ValueError, IndexError):
+        pass
+    return root
+
+
+def empty_bank() -> dict:
+    return {"version": VERSION, "updated_at": storage.today(), "answers": {}}
+
+
+def norm(text) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(text or "").lower())
+
+
+def words(text) -> list[str]:
+    return [
+        word for word in re.findall(r"[a-z0-9+#]+", str(text or "").lower())
+        if word not in STOPWORDS
+    ]
+
+
+def score(question: str, candidate: str) -> float:
+    """Exact-match, normalized-containment, and token-overlap scoring (unchanged)."""
+    asked = words(question)
+    if not asked or not candidate:
+        return 0.0
+    known = set(words(candidate))
+    overlap = len(set(asked) & known) / len(set(asked))
+    if norm(question) == norm(candidate):
+        return 1.0
+    if norm(question) and norm(question) in norm(candidate):
+        return max(overlap, 0.95)
+    return overlap
+
+
+def setup_guidance(path=None, root=None) -> str:
+    resolved = _resolve_path(path, root)
+    return (
+        f"answers bank not found at {resolved}; run onboarding to create it, or "
+        "run 'python scripts/runtime/answers.py init' / add one with "
+        "'python scripts/runtime/answers.py add \"<question>\" \"<answer>\"'"
+    )
+
+
+def _read_raw(path: Path):
+    """Return (raw, error). Missing file -> empty bank; malformed file -> error, never rewritten."""
+    if not path.is_file():
+        return empty_bank(), None
+    raw = storage.read_json(path, default=None)
+    if not isinstance(raw, dict) or not isinstance(raw.get("answers"), dict):
+        return None, f"answers bank at {path} is unreadable; left untouched"
+    normalized = dict(raw)
+    normalized["version"] = raw.get("version", VERSION)
+    normalized["updated_at"] = raw.get("updated_at", storage.today())
+    normalized["answers"] = dict(raw["answers"])
+    metadata = raw.get("metadata")
+    normalized["metadata"] = dict(metadata) if isinstance(metadata, dict) else {}
+    return normalized, None
+
+
+def _resolve_policy(question: str, metadata_entry=None) -> dict:
+    metadata_qid = metadata_entry.get("question_id") if isinstance(metadata_entry, dict) else None
+    try:
+        return question_catalog_service.resolve_answer_policy(
+            question, metadata_question_id=metadata_qid
+        )
+    except Exception:
+        return {
+            "catalog_question": None,
+            "question_id": "",
+            "catalog_version": "",
+            "requires_restriction": True,
+            "reason": "catalog policy unavailable",
+        }
+
+
+def _metadata_requires_restriction(metadata_entry) -> bool:
+    """True when optional catalog/metadata policy requires restricted per-use handling."""
+    if not isinstance(metadata_entry, dict):
+        return False
+    if metadata_entry.get("sensitivity") in question_catalog_service.SENSITIVE_SENSITIVITIES:
+        return True
+    if metadata_entry.get("reuse_policy") == _PER_APPLICATION:
+        return True
+    return metadata_entry.get("explicit_confirmation_required") is True
+
+
+def _authoritative_restriction_reason(question: str, metadata_entry=None) -> str:
+    """Return restriction reason from privacy, authoritative catalog, or stored metadata."""
+    reason = privacy.sensitive_reason(question)
+    if reason:
+        return reason
+    if isinstance(metadata_entry, dict):
+        sensitivity = metadata_entry.get("sensitivity")
+        if sensitivity in question_catalog_service.SENSITIVE_SENSITIVITIES:
+            return f"restricted: sensitivity classification '{sensitivity}'"
+        if metadata_entry.get("reuse_policy") == _PER_APPLICATION:
+            return "restricted: requires explicit confirmation per application"
+        if metadata_entry.get("explicit_confirmation_required") is True:
+            return "restricted: explicit confirmation required"
+    policy = _resolve_policy(question, metadata_entry)
+    if policy.get("requires_restriction"):
+        return "restricted: catalog " + str(policy.get("reason") or "requires confirmation")
+    return ""
+
+
+def _effective_status(question: str, metadata_entry) -> str:
+    if _authoritative_restriction_reason(question, metadata_entry):
+        return STATUS_RESTRICTED
+    if isinstance(metadata_entry, dict):
+        status = metadata_entry.get("status")
+        if status in VALID_STATUSES:
+            return status
+    return STATUS_NEEDS_REVIEW
+
+
+def _restricted_reason(question: str, metadata_entry) -> str:
+    reason = _authoritative_restriction_reason(question, metadata_entry)
+    return reason or "sensitive question"
+
+
+def validate_answer_metadata(metadata, *, question=None, catalog_entry=None) -> dict:
+    """Validate optional Answer Bank metadata fields; never mutates or stores the input."""
+    errors: list[str] = []
+    if metadata is None:
+        return {"valid": True, "errors": []}
+    if not isinstance(metadata, dict):
+        return {"valid": False, "errors": ["metadata must be an object"]}
+    for field in ("question_id", "original_question", "category", "catalog_version"):
+        if field in metadata and not (
+                isinstance(metadata[field], str) and metadata[field].strip()):
+            errors.append(f"metadata.{field} must be a non-empty string")
+    if "answer_type" in metadata \
+            and metadata.get("answer_type") not in question_catalog_service.SUPPORTED_ANSWER_TYPES:
+        errors.append(
+            f"metadata.answer_type must be one of: "
+            f"{', '.join(question_catalog_service.SUPPORTED_ANSWER_TYPES)}"
+        )
+    if "sensitivity" in metadata \
+            and metadata.get("sensitivity") not in question_catalog_service.SUPPORTED_SENSITIVITIES:
+        errors.append(
+            f"metadata.sensitivity must be one of: "
+            f"{', '.join(question_catalog_service.SUPPORTED_SENSITIVITIES)}"
+        )
+    if "reuse_policy" in metadata \
+            and metadata.get("reuse_policy") not in question_catalog_service.SUPPORTED_REUSE_POLICIES:
+        errors.append(
+            f"metadata.reuse_policy must be one of: "
+            f"{', '.join(question_catalog_service.SUPPORTED_REUSE_POLICIES)}"
+        )
+    if "source" in metadata and metadata.get("source") not in VALID_SOURCES:
+        errors.append(f"metadata.source must be one of: {', '.join(VALID_SOURCES)}")
+    if "scope" in metadata and metadata.get("scope") not in VALID_SCOPES:
+        errors.append(f"metadata.scope must be one of: {', '.join(VALID_SCOPES)}")
+    if "explicit_confirmation_required" in metadata \
+            and not isinstance(metadata.get("explicit_confirmation_required"), bool):
+        errors.append("metadata.explicit_confirmation_required must be true or false")
+    for field in ("confirmed_at", "reviewed_at", "created_at", "updated_at", "approved_at",
+                  "reason"):
+        if field in metadata and not isinstance(metadata[field], str):
+            errors.append(f"metadata.{field} must be a string")
+    if "status" in metadata and metadata.get("status") not in VALID_STATUSES:
+        errors.append(f"metadata.status must be one of: {', '.join(VALID_STATUSES)}")
+    sensitivity = metadata.get("sensitivity")
+    reuse_policy = metadata.get("reuse_policy")
+    explicit = metadata.get("explicit_confirmation_required")
+    if sensitivity in question_catalog_service.SENSITIVE_SENSITIVITIES:
+        if reuse_policy != _PER_APPLICATION:
+            errors.append(
+                f"metadata with sensitivity {sensitivity!r} must use "
+                f"reuse_policy {_PER_APPLICATION!r}"
+            )
+        if explicit is not True:
+            errors.append(
+                f"metadata with sensitivity {sensitivity!r} must set "
+                "explicit_confirmation_required=true"
+            )
+    if reuse_policy == _PER_APPLICATION and explicit is not True:
+        errors.append(
+            "metadata with reuse_policy per_application_confirmation must set "
+            "explicit_confirmation_required=true"
+        )
+    if explicit is True and reuse_policy != _PER_APPLICATION:
+        errors.append(
+            "metadata with explicit_confirmation_required=true must use "
+            f"reuse_policy {_PER_APPLICATION!r}"
+        )
+    if reuse_policy == _REUSABLE and explicit is True:
+        errors.append(
+            "metadata with reuse_policy reusable_after_approval must not set "
+            "explicit_confirmation_required=true"
+        )
+    if isinstance(catalog_entry, dict):
+        if "question_id" in metadata and catalog_entry.get("id") \
+                and metadata["question_id"] != catalog_entry.get("id"):
+            errors.append("metadata.question_id does not match catalog_entry.id")
+        if "category" in metadata and catalog_entry.get("category_id") \
+                and metadata["category"] != catalog_entry.get("category_id"):
+            errors.append("metadata.category does not match catalog_entry.category_id")
+    return {"valid": not errors, "errors": errors}
+
+
+def _apply_new_metadata(question: str, existing_entry, new_metadata) -> dict:
+    entry = copy.deepcopy(existing_entry) if isinstance(existing_entry, dict) else {}
+    existing_restricted = _metadata_requires_restriction(entry) or (
+        isinstance(existing_entry, dict) and existing_entry.get("status") == STATUS_RESTRICTED
+    )
+    existing_sensitivity = existing_entry.get("sensitivity") if isinstance(
+        existing_entry, dict
+    ) else None
+    existing_reuse_policy = existing_entry.get("reuse_policy") if isinstance(
+        existing_entry, dict
+    ) else None
+    existing_explicit = existing_entry.get("explicit_confirmation_required") if isinstance(
+        existing_entry, dict
+    ) else None
+    if isinstance(new_metadata, dict):
+        for key, value in new_metadata.items():
+            if key in _RESERVED_METADATA_KEYS:
+                continue
+            entry[key] = copy.deepcopy(value)
+    # Metadata updates are monotonic: an existing sensitivity classification or restricted
+    # policy cannot be weakened by caller-supplied metadata.
+    if existing_sensitivity in _SENSITIVITY_RANK:
+        if _SENSITIVITY_RANK.get(entry.get("sensitivity"), 0) < _SENSITIVITY_RANK[
+                existing_sensitivity
+        ]:
+            entry["sensitivity"] = existing_sensitivity
+    if existing_reuse_policy == _PER_APPLICATION \
+            and entry.get("reuse_policy") != _PER_APPLICATION:
+        entry["reuse_policy"] = _PER_APPLICATION
+    if existing_explicit is True and entry.get("explicit_confirmation_required") is not True:
+        entry["explicit_confirmation_required"] = True
+    if existing_restricted and not _metadata_requires_restriction(entry):
+        for field in ("sensitivity", "reuse_policy", "explicit_confirmation_required"):
+            if field in existing_entry:
+                entry[field] = copy.deepcopy(existing_entry[field])
+        if not _metadata_requires_restriction(entry):
+            entry["reuse_policy"] = _PER_APPLICATION
+            entry["explicit_confirmation_required"] = True
+    policy = _resolve_policy(question, entry)
+    matched = policy.get("catalog_question")
+    if policy.get("requires_restriction") and isinstance(matched, dict):
+        entry["question_id"] = matched.get("id", entry.get("question_id", ""))
+        entry["category"] = matched.get("category_id", entry.get("category", ""))
+        entry["answer_type"] = matched.get("answer_type", entry.get("answer_type", ""))
+        entry["sensitivity"] = matched.get("sensitivity", entry.get("sensitivity", ""))
+        entry["reuse_policy"] = matched.get("reuse_policy", entry.get("reuse_policy", ""))
+        entry["explicit_confirmation_required"] = bool(
+            matched.get("explicit_confirmation_required")
+        )
+    entry.setdefault("original_question", question)
+    entry.setdefault("source", SOURCE_MANUAL)
+    entry.setdefault("scope", SCOPE_GLOBAL)
+    return entry
+
+
+def _entry(question: str, answer, raw: dict) -> dict:
+    metadata = raw.get("metadata") or {}
+    meta = metadata.get(question) if isinstance(metadata, dict) else {}
+    meta = meta if isinstance(meta, dict) else {}
+    status = _effective_status(question, meta)
+    reuse_policy = meta.get("reuse_policy")
+    if reuse_policy not in question_catalog_service.SUPPORTED_REUSE_POLICIES:
+        reuse_policy = _PER_APPLICATION if status == STATUS_RESTRICTED else _REUSABLE
+    entry = {
+        "question": question,
+        "answer": answer,
+        "status": status,
+        "approved": status == STATUS_APPROVED,
+        "needs_confirmation": status != STATUS_APPROVED,
+        "restricted": status == STATUS_RESTRICTED,
+        "created_at": meta.get("created_at", ""),
+        "updated_at": meta.get("updated_at", ""),
+        "question_id": meta.get("question_id", ""),
+        "original_question": meta.get("original_question", question),
+        "category": meta.get("category", ""),
+        "answer_type": meta.get("answer_type", ""),
+        "sensitivity": meta.get("sensitivity", ""),
+        "reuse_policy": reuse_policy,
+        "source": meta.get("source", SOURCE_MANUAL),
+        "scope": meta.get("scope", SCOPE_GLOBAL),
+        "catalog_version": meta.get("catalog_version", ""),
+        "confirmed_at": meta.get("confirmed_at", ""),
+        "reviewed_at": meta.get("reviewed_at", ""),
+        "explicit_confirmation_required": meta.get(
+            "explicit_confirmation_required", status == STATUS_RESTRICTED
+        ),
+    }
+    policy = _resolve_policy(question, meta)
+    matched = policy.get("catalog_question")
+    if policy.get("requires_restriction") and isinstance(matched, dict):
+        reuse_policy = matched.get("reuse_policy", _PER_APPLICATION)
+        entry["sensitivity"] = matched.get("sensitivity", entry.get("sensitivity", ""))
+        entry["reuse_policy"] = reuse_policy
+        entry["explicit_confirmation_required"] = bool(
+            matched.get("explicit_confirmation_required")
+        )
+        if not entry.get("question_id"):
+            entry["question_id"] = matched.get("id", "")
+    if "structured_value" in meta:
+        entry["structured_value"] = copy.deepcopy(meta["structured_value"])
+    if "approval_dependency" in meta:
+        entry["approval_dependency"] = copy.deepcopy(meta["approval_dependency"])
+    if meta.get("approved_at"):
+        entry["approved_at"] = meta["approved_at"]
+    if status == STATUS_RESTRICTED:
+        entry["reason"] = privacy.sensitive_reason(question) or meta.get("reason") \
+            or _restricted_reason(question, meta)
+    return entry
+
+
+def _entries(raw: dict) -> dict[str, dict]:
+    answers = raw.get("answers") or {}
+    return {question: _entry(question, answer, raw) for question, answer in answers.items()}
+
+
+def _write_bank(path: Path, raw: dict) -> None:
+    payload = dict(raw)
+    payload["version"] = VERSION
+    payload["updated_at"] = storage.today()
+    payload["answers"] = dict(raw.get("answers") or {})
+    metadata = raw.get("metadata")
+    if isinstance(metadata, dict) and metadata:
+        payload["metadata"] = {k: v for k, v in metadata.items() if k in payload["answers"]}
+    else:
+        payload.pop("metadata", None)
+    storage.write_json(path, payload)
+
+
+def _notify_questionnaire_conditions(root=None) -> dict:
+    """Run conditional-approval invalidation without swallowing failures."""
+    from . import questionnaire_service
+    return questionnaire_service.invalidate_unavailable_conditional_answers(root=root)
+
+
+def _reconcile_conditional_approvals_locked(root, resolved: Path, raw: dict,
+                                            old_raw: dict):
+    """Atomically revoke stale conditional approvals before releasing the bank lock."""
+    metadata = raw.get("metadata") or {}
+    if not any(
+        isinstance(entry, dict) and entry.get("status") == STATUS_APPROVED
+        for entry in metadata.values()
+    ):
+        return True, None
+    effective_root = _effective_root(root, resolved)
+    try:
+        from . import questionnaire_service
+        revocations = questionnaire_service.conditional_approval_revocations(
+            root=effective_root
+        )
+    except Exception as error:
+        if old_raw is not None:
+            _write_bank(resolved, old_raw)
+        return False, {"ok": False, "code": "conditional_invalidation_failed",
+                       "error": str(error)}
+    if not isinstance(revocations, dict) or revocations.get("ok") is False:
+        if old_raw is not None:
+            _write_bank(resolved, old_raw)
+        return False, {
+            "ok": False,
+            "code": "conditional_invalidation_failed",
+            "error": str((revocations or {}).get("error")
+                         if isinstance(revocations, dict) else "invalid result"),
+        }
+    keys = revocations.get("keys") or []
+    if not keys:
+        return True, None
+    reasons = revocations.get("reasons") or {}
+    metadata_map = raw.setdefault("metadata", {})
+    for key in keys:
+        entry = metadata_map.get(key)
+        if not isinstance(entry, dict):
+            continue
+        status = (STATUS_RESTRICTED if _authoritative_restriction_reason(key, entry)
+                  else STATUS_NEEDS_REVIEW)
+        entry["status"] = status
+        entry["updated_at"] = storage.today()
+        entry["reviewed_at"] = storage.today()
+        entry.pop("approved_at", None)
+        entry.pop("approval_dependency", None)
+        if status == STATUS_RESTRICTED:
+            entry["reason"] = _restricted_reason(key, entry)
+        else:
+            entry["reason"] = str(
+                reasons.get(key)
+                or "conditional prerequisite or approval dependency changed; "
+                   "renewed approval required"
+            )
+    _write_bank(resolved, raw)
+    return True, None
+
+
+def initialize(path=None, root=None) -> dict:
+    """Create an empty Answer Bank only when none exists; never overwrite existing content."""
+    resolved = _resolve_path(path, root)
+    try:
+        with storage.file_lock(resolved):
+            if resolved.exists():
+                raw, error = _read_raw(resolved)
+                if error:
+                    return {"ok": False, "created": False, "path": str(resolved),
+                            "error": error}
+                return {
+                    "ok": True,
+                    "created": False,
+                    "valid": True,
+                    "path": str(resolved),
+                    "answer_count": len(raw["answers"]),
+                }
+            storage.write_json(resolved, empty_bank())
+            return {"ok": True, "created": True, "valid": True, "path": str(resolved),
+                    "answer_count": 0}
+    except storage.LockTimeoutError as error:
+        return {"ok": False, "created": False, "path": str(resolved),
+                "code": "lock_timeout", "error": str(error)}
+
+
+def load_bank(path=None, root=None) -> dict:
+    """Return a readable bank snapshot; a missing/corrupt bank reads as empty (never written)."""
+    resolved = _resolve_path(path, root)
+    raw, error = _read_raw(resolved)
+    if error:
+        raw = empty_bank()
+    return {
+        "version": raw.get("version", VERSION),
+        "updated_at": raw.get("updated_at", storage.today()),
+        "answers": dict(raw["answers"]),
+        "metadata": dict(raw.get("metadata") or {}),
+        "exists": resolved.is_file(),
+    }
+
+
+def count(path=None, root=None) -> int:
+    resolved = _resolve_path(path, root)
+    raw, error = _read_raw(resolved)
+    return 0 if error else len(raw["answers"])
+
+
+def has_approved_answers(path=None, root=None) -> bool:
+    """Quick check whether the bank stores any approved entry (raw metadata status)."""
+    resolved = _resolve_path(path, root)
+    raw, error = _read_raw(resolved)
+    if error:
+        return False
+    metadata = raw.get("metadata") or {}
+    return any(
+        isinstance(entry, dict) and entry.get("status") == STATUS_APPROVED
+        for entry in metadata.values()
+    )
+
+
+def add_question(question: str, answer: str, path=None, root=None,
+                 *, metadata=None) -> dict:
+    """Add or replace a question/answer. New/edited answers always need explicit approval."""
+    question = str(question or "").strip()
+    answer = str(answer or "").strip()
+    if not question or not answer:
+        return {"ok": False, "error": "question and answer must not be empty"}
+    validation = validate_answer_metadata(metadata, question=question)
+    if not validation["valid"]:
+        return {"ok": False, "error": "invalid answer metadata: " + "; ".join(validation["errors"])}
+    if isinstance(metadata, dict) and metadata.get("scope") == SCOPE_APPLICATION:
+        return {"ok": False,
+                "error": "application-specific answers must not be stored in the global "
+                         "Answer Bank automatically"}
+    resolved = _resolve_path(path, root)
+    try:
+        with storage.file_lock(resolved):
+            raw, error = _read_raw(resolved)
+            if error:
+                return {"ok": False, "error": error}
+            old_raw = copy.deepcopy(raw)
+            existing = question in raw["answers"]
+            metadata_map = raw.setdefault("metadata", {})
+            previous = metadata_map.get(question) if isinstance(
+                metadata_map.get(question), dict
+            ) else {}
+            entry = _apply_new_metadata(question, previous, metadata)
+            status = (STATUS_RESTRICTED
+                      if _authoritative_restriction_reason(question, entry)
+                      else STATUS_NEEDS_REVIEW)
+            entry["status"] = status
+            entry["created_at"] = previous.get("created_at") or storage.today()
+            entry["updated_at"] = storage.today()
+            entry.pop("approved_at", None)
+            entry.pop("approval_dependency", None)
+            if existing:
+                # Replacing an existing answer invalidates any prior review/confirmation date
+                # unless the new metadata supplies a fresh confirmation for this write.
+                if not (isinstance(metadata, dict) and metadata.get("confirmed_at")):
+                    entry.pop("confirmed_at", None)
+                entry.pop("reviewed_at", None)
+            if status == STATUS_RESTRICTED:
+                entry["reason"] = _restricted_reason(question, entry)
+            else:
+                entry.pop("reason", None)
+            raw["answers"][question] = answer
+            metadata_map[question] = entry
+            _write_bank(resolved, raw)
+            reconciled, reconcile_error = _reconcile_conditional_approvals_locked(
+                root, resolved, raw, old_raw
+            )
+            if not reconciled:
+                return reconcile_error
+            result = {
+                "ok": True,
+                "question": question,
+                "answer": answer,
+                "status": status,
+                "updated": existing,
+                "answer_count": len(raw["answers"]),
+                "metadata": copy.deepcopy(entry),
+            }
+    except storage.LockTimeoutError as error:
+        return {"ok": False, "code": "lock_timeout", "error": str(error)}
+    return result
+
+
+def update_answer(question: str, answer: str, path=None, root=None,
+                  *, metadata=None) -> dict:
+    """Update an existing answer; it reverts to needs_review/restricted until re-approved."""
+    question = str(question or "").strip()
+    answer = str(answer or "").strip()
+    if not question or not answer:
+        return {"ok": False, "error": "question and answer must not be empty"}
+    validation = validate_answer_metadata(metadata, question=question)
+    if not validation["valid"]:
+        return {"ok": False, "error": "invalid answer metadata: " + "; ".join(validation["errors"])}
+    resolved = _resolve_path(path, root)
+    try:
+        with storage.file_lock(resolved):
+            raw, error = _read_raw(resolved)
+            if error:
+                return {"ok": False, "error": error}
+            if question not in raw["answers"]:
+                return {"ok": False, "error": "question not found"}
+            old_raw = copy.deepcopy(raw)
+            metadata_map = raw.setdefault("metadata", {})
+            previous = metadata_map.get(question) if isinstance(
+                metadata_map.get(question), dict
+            ) else {}
+            if isinstance(metadata, dict) and metadata.get("scope") == SCOPE_APPLICATION:
+                return {"ok": False,
+                        "error": "application-specific answers must not be stored in the global "
+                                 "Answer Bank automatically"}
+            entry = _apply_new_metadata(question, previous, metadata)
+            status = (STATUS_RESTRICTED
+                      if _authoritative_restriction_reason(question, entry)
+                      else STATUS_NEEDS_REVIEW)
+            entry["status"] = status
+            entry["created_at"] = previous.get("created_at") or storage.today()
+            entry["updated_at"] = storage.today()
+            entry.pop("approved_at", None)
+            entry.pop("approval_dependency", None)
+            if not (isinstance(metadata, dict) and metadata.get("confirmed_at")):
+                entry.pop("confirmed_at", None)
+            entry.pop("reviewed_at", None)
+            if status == STATUS_RESTRICTED:
+                entry["reason"] = _restricted_reason(question, entry)
+            else:
+                entry.pop("reason", None)
+            raw["answers"][question] = answer
+            metadata_map[question] = entry
+            _write_bank(resolved, raw)
+            reconciled, reconcile_error = _reconcile_conditional_approvals_locked(
+                root, resolved, raw, old_raw
+            )
+            if not reconciled:
+                return reconcile_error
+            result = {"ok": True, "question": question, "answer": answer, "status": status,
+                      "answer_count": len(raw["answers"]), "metadata": copy.deepcopy(entry)}
+    except storage.LockTimeoutError as error:
+        return {"ok": False, "code": "lock_timeout", "error": str(error)}
+    return result
+
+
+def delete_answer(question: str, path=None, root=None) -> dict:
+    question = str(question or "").strip()
+    resolved = _resolve_path(path, root)
+    try:
+        with storage.file_lock(resolved):
+            raw, error = _read_raw(resolved)
+            if error:
+                return {"ok": False, "error": error}
+            if question not in raw["answers"]:
+                return {"ok": False, "error": "question not found"}
+            old_raw = copy.deepcopy(raw)
+            del raw["answers"][question]
+            metadata_map = raw.get("metadata")
+            if isinstance(metadata_map, dict):
+                metadata_map.pop(question, None)
+            _write_bank(resolved, raw)
+            reconciled, reconcile_error = _reconcile_conditional_approvals_locked(
+                root, resolved, raw, old_raw
+            )
+            if not reconciled:
+                return reconcile_error
+            result = {"ok": True, "deleted": question, "answer_count": len(raw["answers"])}
+    except storage.LockTimeoutError as error:
+        return {"ok": False, "code": "lock_timeout", "error": str(error)}
+    return result
+
+
+def approve_answer(question: str, path=None, root=None) -> dict:
+    """Explicitly approve one answer for reuse. Sensitive questions stay restricted."""
+    question = str(question or "").strip()
+    resolved = _resolve_path(path, root)
+    effective_root = _effective_root(root, resolved)
+
+    def approve_locked() -> dict:
+        with storage.file_lock(resolved):
+            raw, error = _read_raw(resolved)
+            if error:
+                return {"ok": False, "error": error}
+            if question not in raw["answers"]:
+                return {"ok": False, "error": "question not found"}
+            metadata_map = raw.setdefault("metadata", {})
+            previous = metadata_map.get(question) if isinstance(
+                metadata_map.get(question), dict
+            ) else {}
+            if _authoritative_restriction_reason(question, previous):
+                return {
+                    "ok": False,
+                    "question": question,
+                    "status": STATUS_RESTRICTED,
+                    "error": "sensitive/legal questions require explicit user confirmation per use "
+                             "and cannot be approved for automatic reuse",
+                }
+            policy = _resolve_policy(question, previous)
+            matched = policy.get("catalog_question")
+            dependency = None
+            if isinstance(matched, dict) and matched.get("conditional_on"):
+                try:
+                    from . import questionnaire_service
+                    dependency = questionnaire_service.approval_condition_dependency(
+                        matched.get("id", ""), root=effective_root
+                    )
+                except Exception:
+                    dependency = None
+                if not isinstance(dependency, dict) or not dependency.get("condition_satisfied"):
+                    return {
+                        "ok": False,
+                        "question": question,
+                        "status": STATUS_NEEDS_REVIEW,
+                        "code": "conditional_not_satisfied",
+                        "error": "conditional question is not currently available for approval",
+                    }
+            entry = copy.deepcopy(previous) if isinstance(previous, dict) else {}
+            entry.setdefault("original_question", question)
+            entry.setdefault("source", SOURCE_MANUAL)
+            entry.setdefault("scope", SCOPE_GLOBAL)
+            if isinstance(matched, dict):
+                entry.setdefault("question_id", matched.get("id", ""))
+                entry.setdefault("category", matched.get("category_id", ""))
+                entry.setdefault("answer_type", matched.get("answer_type", ""))
+                entry.setdefault("sensitivity", matched.get("sensitivity", ""))
+                entry.setdefault("reuse_policy", matched.get("reuse_policy", _REUSABLE))
+                entry.setdefault(
+                    "explicit_confirmation_required",
+                    bool(matched.get("explicit_confirmation_required")),
+                )
+                entry.setdefault("catalog_version", policy.get("catalog_version", ""))
+            entry["status"] = STATUS_APPROVED
+            entry["created_at"] = previous.get("created_at") or storage.today()
+            entry["updated_at"] = storage.today()
+            entry["approved_at"] = storage.today()
+            entry["reviewed_at"] = storage.today()
+            entry.pop("reason", None)
+            if dependency is not None:
+                entry["approval_dependency"] = copy.deepcopy(dependency)
+            else:
+                entry.pop("approval_dependency", None)
+            metadata_map[question] = entry
+            _write_bank(resolved, raw)
+            return {"ok": True, "question": question, "status": STATUS_APPROVED,
+                    "approved_at": entry["approved_at"]}
+
+    try:
+        # Lock order: profile.json -> Answer Bank. This serializes conditional approval against
+        # profile/preferences parent mutations, which hold profile.json -> bank during invalidation.
+        with storage.file_lock(profile_paths.profile_json(effective_root)):
+            return approve_locked()
+    except storage.LockTimeoutError as error:
+        return {"ok": False, "code": "lock_timeout", "error": str(error)}
+
+
+def revoke_approval(question: str, path=None, root=None) -> dict:
+    question = str(question or "").strip()
+    resolved = _resolve_path(path, root)
+    try:
+        with storage.file_lock(resolved):
+            raw, error = _read_raw(resolved)
+            if error:
+                return {"ok": False, "error": error}
+            if question not in raw["answers"]:
+                return {"ok": False, "error": "question not found"}
+            metadata_map = raw.setdefault("metadata", {})
+            previous = metadata_map.get(question) if isinstance(
+                metadata_map.get(question), dict
+            ) else {}
+            entry = copy.deepcopy(previous) if isinstance(previous, dict) else {}
+            entry.setdefault("original_question", question)
+            entry.setdefault("source", SOURCE_MANUAL)
+            entry.setdefault("scope", SCOPE_GLOBAL)
+            status = (STATUS_RESTRICTED
+                      if _authoritative_restriction_reason(question, entry)
+                      else STATUS_NEEDS_REVIEW)
+            entry["status"] = status
+            entry["created_at"] = previous.get("created_at") or storage.today()
+            entry["updated_at"] = storage.today()
+            entry["reviewed_at"] = storage.today()
+            entry.pop("approved_at", None)
+            entry.pop("approval_dependency", None)
+            if status == STATUS_RESTRICTED:
+                entry["reason"] = _restricted_reason(question, entry)
+            else:
+                entry.pop("reason", None)
+            metadata_map[question] = entry
+            _write_bank(resolved, raw)
+            return {"ok": True, "question": question, "status": status}
+    except storage.LockTimeoutError as error:
+        return {"ok": False, "code": "lock_timeout", "error": str(error)}
+
+
+def attach_answer_metadata(question: str, metadata=None, path=None, root=None) -> dict:
+    """Merge optional catalog/answer metadata into an existing answer without changing its value.
+
+    Approval status is preserved when still valid; if the merged metadata requires restricted
+    handling (sensitive classification/per-application policy), approval is revoked and status
+    becomes ``restricted``. Editing the answer value itself must use ``update_answer``.
+    """
+    question = str(question or "").strip()
+    validation = validate_answer_metadata(metadata, question=question)
+    if not validation["valid"]:
+        return {"ok": False, "error": "invalid answer metadata: " + "; ".join(validation["errors"])}
+    if isinstance(metadata, dict) and metadata.get("scope") == SCOPE_APPLICATION:
+        return {"ok": False,
+                "error": "application-specific answers must not be stored in the global "
+                         "Answer Bank automatically"}
+    resolved = _resolve_path(path, root)
+    try:
+        with storage.file_lock(resolved):
+            raw, error = _read_raw(resolved)
+            if error:
+                return {"ok": False, "error": error}
+            if question not in raw["answers"]:
+                return {"ok": False, "error": "question not found"}
+            metadata_map = raw.setdefault("metadata", {})
+            previous = metadata_map.get(question) if isinstance(
+                metadata_map.get(question), dict
+            ) else {}
+            entry = _apply_new_metadata(question, previous, metadata)
+            status = _effective_status(question, entry)
+            if status not in VALID_STATUSES:
+                status = STATUS_NEEDS_REVIEW
+            entry["status"] = status
+            entry["created_at"] = previous.get("created_at") or storage.today()
+            entry["updated_at"] = storage.today()
+            if status == STATUS_RESTRICTED:
+                entry["reason"] = _restricted_reason(question, entry)
+                entry.pop("approved_at", None)
+                entry.pop("approval_dependency", None)
+            else:
+                entry.pop("reason", None)
+                if status != STATUS_APPROVED:
+                    entry.pop("approved_at", None)
+                    entry.pop("approval_dependency", None)
+            metadata_map[question] = entry
+            _write_bank(resolved, raw)
+            return {"ok": True, "question": question, "status": status,
+                    "metadata": copy.deepcopy(entry)}
+    except storage.LockTimeoutError as error:
+        return {"ok": False, "code": "lock_timeout", "error": str(error)}
+
+
+def question_requires_restriction(question: str, metadata=None) -> bool:
+    """Public authoritative policy check shared by workflow/API consumers."""
+    return bool(_authoritative_restriction_reason(str(question or ""), metadata))
+
+
+def _apply_conditional_validity(entries: dict[str, dict], root=None) -> dict[str, dict]:
+    for question, entry in entries.items():
+        if entry.get("status") != STATUS_APPROVED:
+            continue
+        policy = _resolve_policy(question, entry)
+        matched = policy.get("catalog_question")
+        if not (isinstance(matched, dict) and matched.get("conditional_on")):
+            continue
+        try:
+            from . import questionnaire_service
+            status_info = questionnaire_service.conditional_approval_status(
+                matched["id"], entry, root=root
+            )
+            valid = bool(status_info.get("valid"))
+            invalid_reason = status_info.get("reason") or ""
+        except Exception:
+            valid = False
+            invalid_reason = "conditional approval validation failed"
+        if not valid:
+            entry["status"] = STATUS_NEEDS_REVIEW
+            entry["approved"] = False
+            entry["needs_confirmation"] = True
+            entry["reusable"] = False
+            entry["conditional_invalid"] = True
+            entry["approval_dependency_valid"] = False
+            entry["reason"] = (
+                f"{invalid_reason or 'conditional prerequisite not satisfied'}; stored answer "
+                "requires renewed approval"
+            )
+            entry.pop("approved_at", None)
+    return entries
+
+
+def list_answers(path=None, root=None, status: str | None = None,
+                 include_answers: bool = True, validate_conditions: bool = True) -> list[dict]:
+    resolved = _resolve_path(path, root)
+    raw, error = _read_raw(resolved)
+    if error:
+        return []
+    entries_map = _entries(raw)
+    if validate_conditions:
+        _apply_conditional_validity(entries_map, root=root)
+    entries = sorted(entries_map.values(), key=lambda item: item["question"].lower())
+    if status:
+        entries = [entry for entry in entries if entry["status"] == status]
+    if not include_answers:
+        for entry in entries:
+            entry.pop("answer", None)
+    return entries
+
+
+def _entry_reusable(question: str, entry: dict, root=None) -> bool:
+    """Independently verify reuse eligibility from authoritative policy and conditions."""
+    if not isinstance(entry, dict):
+        return False
+    if entry.get("status") != STATUS_APPROVED or not entry.get("approved"):
+        return False
+    if _authoritative_restriction_reason(question, entry):
+        return False
+    policy = _resolve_policy(question, entry)
+    matched = policy.get("catalog_question")
+    if isinstance(matched, dict) and matched.get("conditional_on"):
+        try:
+            from . import questionnaire_service
+            status_info = questionnaire_service.conditional_approval_status(
+                matched.get("id", ""), entry, root=root
+            )
+            if not status_info.get("valid"):
+                return False
+        except Exception:
+            return False
+    return True
+
+
+def find_similar(question: str, limit: int = 3, path=None, root=None,
+                 approved_only: bool = False) -> list[dict]:
+    """Top matching answers with the existing scoring behavior plus approval metadata."""
+    resolved = _resolve_path(path, root)
+    raw, error = _read_raw(resolved)
+    if error:
+        return []
+    entries = _entries(raw)
+    _apply_conditional_validity(entries, root=root)
+    ranked = sorted(
+        (
+            {"question": key, "answer": value["answer"], "score": round(score(question, key), 2),
+             **{k: v for k, v in value.items() if k not in ("question", "answer")}}
+            for key, value in entries.items()
+            if not approved_only or value["status"] == STATUS_APPROVED
+        ),
+        key=lambda item: (-item["score"], item["question"]),
+    )
+    return [item for item in ranked if item["score"] > 0][:limit]
+
+
+def retrieve_approved_answers(question: str, limit: int = 3, path=None, root=None) -> list[dict]:
+    """Answers explicitly approved for automatic reuse; never needs_review or restricted."""
+    resolved = _resolve_path(path, root)
+    raw, error = _read_raw(resolved)
+    if error:
+        return []
+    matches = []
+    for key, entry in _entries(raw).items():
+        if not _entry_reusable(key, entry, root=root):
+            continue
+        match_score = score(question, key)
+        if match_score <= 0:
+            continue
+        matches.append({
+            "question": key,
+            "answer": entry["answer"],
+            "score": round(match_score, 2),
+            **{k: v for k, v in entry.items() if k not in ("question", "answer")},
+        })
+    matches.sort(key=lambda item: (-item["score"], item["question"]))
+    return matches[:limit]
+
+
+def answer_for_application(question: str, limit: int = 3, path=None, root=None) -> dict:
+    """Application-fill lookup: return an approved answer or ask the user to confirm one."""
+    approved = retrieve_approved_answers(question, limit=limit, path=path, root=root)
+    if approved:
+        return {
+            "question": question,
+            "approved": True,
+            "requires_confirmation": False,
+            "answer": approved[0]["answer"],
+            "match": approved[0],
+            "approved_matches": approved,
+        }
+    candidates = find_similar(question, limit=limit, path=path, root=root)
+    return {
+        "question": question,
+        "approved": False,
+        "requires_confirmation": True,
+        "answer": None,
+        "approved_matches": [],
+        "pending_candidates": candidates,
+        "next_step": "ask the user for an answer, save it with add_question, and approve it "
+                     "with approve_answer before automatic reuse",
+    }
+
+
+def confirm_new_answer(question: str, answer: str, approve: bool = False,
+                       path=None, root=None, *, metadata=None) -> dict:
+    """Save a user-provided answer; approval requires explicit approve=True action."""
+    added = add_question(question, answer, path=path, root=root, metadata=metadata)
+    if not added.get("ok"):
+        return added
+    metadata_entry = metadata if isinstance(metadata, dict) else {}
+    if approve and not _authoritative_restriction_reason(question, metadata_entry):
+        approval = approve_answer(question, path=path, root=root)
+        if not approval.get("ok"):
+            return {**added, "approved": False, "approval_error": approval.get("error")}
+        return {**added, "status": STATUS_APPROVED, "approved": True,
+                "approved_at": approval.get("approved_at")}
+    return {**added, "approved": added.get("status") == STATUS_APPROVED}
+
+
+def needs_review_questions(path=None, root=None) -> list[dict]:
+    resolved = _resolve_path(path, root)
+    raw, error = _read_raw(resolved)
+    if error:
+        return []
+    out = []
+    entries = _entries(raw)
+    _apply_conditional_validity(entries, root=root)
+    for entry in sorted(entries.values(), key=lambda item: item["question"].lower()):
+        if entry["status"] != STATUS_APPROVED:
+            out.append({
+                "question": entry["question"],
+                "status": entry["status"],
+                "reason": entry.get("reason")
+                or ("needs explicit review" if entry["status"] == STATUS_NEEDS_REVIEW
+                    else "sensitive question"),
+            })
+    return out
+
+
+def summary(path=None, root=None, validate_conditions: bool = True) -> dict:
+    """Safe readiness summary: counts only, never question text or answer values."""
+    resolved = _resolve_path(path, root)
+    if not resolved.exists():
+        return {"status": "Missing", "path": str(resolved), "exists": False, "valid": False,
+                "answer_count": 0, "approved_count": 0, "needs_review_count": 0,
+                "restricted_count": 0, "message": setup_guidance(resolved)}
+    raw, error = _read_raw(resolved)
+    if error:
+        return {"status": "Invalid", "path": str(resolved), "exists": True, "valid": False,
+                "answer_count": 0, "approved_count": 0, "needs_review_count": 0,
+                "restricted_count": 0, "error": error}
+    entries = _entries(raw)
+    if validate_conditions:
+        _apply_conditional_validity(entries, root=root)
+    counts = {status: 0 for status in VALID_STATUSES}
+    for entry in entries.values():
+        counts[entry["status"]] += 1
+    return {
+        "status": "Ready",
+        "path": str(resolved),
+        "exists": True,
+        "valid": True,
+        "answer_count": len(entries),
+        "approved_count": counts[STATUS_APPROVED],
+        "needs_review_count": counts[STATUS_NEEDS_REVIEW],
+        "restricted_count": counts[STATUS_RESTRICTED],
+    }

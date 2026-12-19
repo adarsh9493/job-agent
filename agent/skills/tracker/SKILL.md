@@ -10,9 +10,11 @@ responses.
 
 ## File
 
-`data/tracker/applications.xlsx` — two sheets: `Applications` (the data) and `Legend` (the color
+`my_profile/applications/tracker/applications.xlsx` — two sheets: `Applications` (the data) and
+`Legend` (the color
 key). Initialize a fresh clone with `python scripts/runtime/tracker.py init`; it creates the exact
-schema if missing and leaves an existing workbook untouched.
+schema if missing and leaves an existing workbook untouched. If the workbook is missing, `summary`
+exits 3 with a message instead of raising or creating one.
 
 ## Columns (exactly these 12, in this order — do not add, remove, or reorder)
 
@@ -79,7 +81,7 @@ Keep a **list data-validation dropdown** on `J2:J1000` restricted to these value
 - Never add a separate response or follow-up column; fold responses into `Status`.
 - **Source of truth for "applied" is the job folder confirmation screenshot**
   (`confirmation_screenshot.png`), not the row count. Reconcile the sheet against
-  `data/applications/` at start and stop.
+  `my_profile/applications/history/` at start and stop.
 - Read and write the sheet through `python scripts/runtime/tracker.py`
   (`has-applied`, `add`, `update`, `summary`) — never load the whole workbook into the conversation.
 - **Follow-up due** = `Date Applied` + 7 days while `Status` = `Applied` (compute it, don't store it).

@@ -12,16 +12,32 @@ from __future__ import annotations
 
 import argparse
 from email.utils import parsedate_to_datetime
+import http.client
 import json
 import re
+import socket
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+_RUNTIME_DIR = Path(__file__).resolve().parents[1] / "runtime"
+if str(_RUNTIME_DIR) not in sys.path:
+    sys.path.append(str(_RUNTIME_DIR))
+import cli_privacy  # noqa: E402
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+HTTP_TIMEOUT = 15.0
+HTTP_RETRIES = 1
+HTTP_MAX_RETRIES = 3
+HTTP_RETRY_BACKOFF = 0.4
+HTTP_REQUEST_BUDGET = 120
+HTTP_SCAN_TIME_BUDGET = 120.0
+HTTP_MAX_RESPONSE_BYTES = 5_000_000
 
 # company key -> list of board specs. Multiple candidates = probe until one works.
 BOARDS: dict[str, list[dict]] = {
@@ -153,6 +169,12 @@ DEV_OUT = re.compile(
     r"student|co-?op|intern|contract)", re.I)
 
 MGR_OUT = re.compile(r"(\bmanager\b|director|head of|\bvp\b|chief |supervisor)", re.I)
+# Related titles that are not primary tester titles but may contain ADAS/AD validation work in the
+# full JD. They are only surfaced with --include-adjacent; the full-JD matcher decides relevance.
+ADJACENT_TITLE = re.compile(
+    r"\b(systems?|integration|automation|hil|sil|mil|simulation|sensor|perception|adas|"
+    r"autonomous|autonomy|functional safety|safety|reliability|embedded|software|controls?|"
+    r"calibration|diagnostic|platform|quality assurance|qa|verification)\b", re.I)
 JUNK_OUT = re.compile(
     r"(intern|co-?op|apprentice|sales|marketing|finance|accounting|\bhr\b|human resources|"
     r"legal|recruiter|talent|procurement|supply chain|buyer|driver|technician|"
@@ -177,23 +199,157 @@ US_OK = re.compile(
     r"madison|indianapolis|columbus|nashville|raleigh|charlotte|buffalo|rochester)", re.I)
 
 
-def http_json(url: str, payload: dict | None = None) -> dict | None:
+def _budget_exhausted(diag: dict) -> tuple[bool, str]:
+    budget = diag.get("request_budget")
+    if budget is not None:
+        try:
+            if int(diag.get("request_count") or 0) >= int(budget):
+                return True, "request budget exceeded for this board"
+        except (TypeError, ValueError):
+            pass
+    deadline = diag.get("deadline")
+    if deadline is not None:
+        try:
+            if time.monotonic() >= float(deadline):
+                return True, "time budget exceeded for this board"
+        except (TypeError, ValueError):
+            pass
+    return False, ""
+
+
+def _record_diag_error(diag: dict, issues: list, error: dict) -> None:
+    if len(issues) < 10:
+        issues.append(dict(error))
+    diag["last_error"] = dict(error)
+
+
+def _http_request(url: str, *, data=None, headers=None, expect_json=False,
+                  diagnostics=None, timeout=None, retries=None):
+    """Bounded HTTP fetch with one diagnostic record; returns parsed data/text or None."""
+    diag = diagnostics if isinstance(diagnostics, dict) else {}
+    timeout_s = HTTP_TIMEOUT if timeout is None else float(timeout)
+    retries_left = HTTP_RETRIES if retries is None else max(0, int(retries))
+    retries_left = min(retries_left, HTTP_MAX_RETRIES)
+    issues = diag.setdefault("issues", [])
+    diag.setdefault("last_error", None)
+    diag.setdefault("request_count", 0)
+    diag.setdefault("retry_count", 0)
+    last_error = None
+    attempt_index = 0
+    for attempt_index in range(retries_left + 1):
+        exhausted, reason = _budget_exhausted(diag)
+        if exhausted:
+            error = {"error_type": "budget_exceeded", "message": reason}
+            _record_diag_error(diag, issues, error)
+            return None
+        diag["request_count"] += 1
+        if attempt_index:
+            diag["retry_count"] += 1
+        try:
+            request = urllib.request.Request(url, data=data, headers=headers or {})
+            with urllib.request.urlopen(request, timeout=timeout_s) as response:
+                try:
+                    raw = response.read(HTTP_MAX_RESPONSE_BYTES + 1)
+                except TypeError:
+                    raw = response.read()
+            if isinstance(raw, str):
+                raw = raw.encode("utf-8", "replace")
+            if len(raw) > HTTP_MAX_RESPONSE_BYTES:
+                last_error = {
+                    "error_type": "response_too_large",
+                    "message": f"response exceeded {HTTP_MAX_RESPONSE_BYTES} bytes",
+                }
+                break
+            if expect_json:
+                try:
+                    parsed = json.loads(raw.decode("utf-8", "replace"))
+                    diag["last_error"] = None
+                    return parsed
+                except ValueError as error:
+                    last_error = {
+                        "error_type": "invalid_json",
+                        "message": f"invalid JSON response: {error}",
+                    }
+                    break
+            decoded = raw.decode("utf-8", "replace")
+            diag["last_error"] = None
+            return decoded
+        except urllib.error.HTTPError as error:
+            code = int(getattr(error, "code", 0) or 0)
+            reason = str(getattr(error, "reason", "") or "").strip()
+            last_error = {
+                "error_type": f"http_{code}" if code else "http_error",
+                "message": f"HTTP {code}{' ' + reason if reason else ''}".strip(),
+            }
+            if 500 <= code < 600 and attempt_index < retries_left:
+                if _budget_exhausted(diag)[0]:
+                    break
+                time.sleep(HTTP_RETRY_BACKOFF)
+                continue
+            break
+        except (TimeoutError, socket.timeout):
+            last_error = {"error_type": "timeout",
+                          "message": f"request timed out after {timeout_s:g}s"}
+            if attempt_index < retries_left:
+                if _budget_exhausted(diag)[0]:
+                    break
+                time.sleep(HTTP_RETRY_BACKOFF)
+                continue
+            break
+        except urllib.error.URLError as error:
+            reason = getattr(error, "reason", None)
+            if isinstance(reason, (TimeoutError, socket.timeout)) or \
+                    "timed out" in str(reason).lower():
+                last_error = {"error_type": "timeout",
+                              "message": f"request timed out after {timeout_s:g}s"}
+            else:
+                last_error = {"error_type": "connection_error",
+                              "message": f"connection error: {reason or error}"}
+            if attempt_index < retries_left:
+                if _budget_exhausted(diag)[0]:
+                    break
+                time.sleep(HTTP_RETRY_BACKOFF)
+                continue
+            break
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            last_error = {"error_type": "network_error",
+                          "message": str(error) or error.__class__.__name__}
+            if attempt_index < retries_left:
+                if _budget_exhausted(diag)[0]:
+                    break
+                time.sleep(HTTP_RETRY_BACKOFF)
+                continue
+            break
+    if last_error is None:
+        last_error = {"error_type": "unknown_error", "message": "request failed"}
+    last_error["url"] = url
+    last_error["attempts"] = attempt_index + 1
+    if len(issues) < 10:
+        issues.append(dict(last_error))
+    diag["last_error"] = dict(last_error)
+    return None
+
+
+def http_json(url: str, payload: dict | None = None, *, diagnostics=None,
+              timeout=None, retries=None) -> dict | None:
     data = json.dumps(payload).encode() if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers={**UA, "Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            return json.loads(resp.read().decode("utf-8", "replace"))
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, OSError):
-        return None
+    return _http_request(
+        url, data=data, headers={**UA, "Content-Type": "application/json"},
+        expect_json=True, diagnostics=diagnostics, timeout=timeout, retries=retries,
+    )
 
 
-def http_text(url: str) -> str | None:
-    req = urllib.request.Request(url, headers=UA)
-    try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            return resp.read().decode("utf-8", "replace")
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, OSError):
-        return None
+def http_text(url: str, *, diagnostics=None, timeout=None, retries=None) -> str | None:
+    return _http_request(
+        url, headers=UA, expect_json=False, diagnostics=diagnostics,
+        timeout=timeout, retries=retries,
+    )
+
+
+def _board_error(diagnostics: dict, error_type: str, message: str) -> None:
+    """Set a board-shape error only when no concrete HTTP/parse error was recorded."""
+    if diagnostics.get("last_error") is None:
+        diagnostics["last_error"] = {"error_type": error_type, "message": message}
 
 
 def parse_successfactors_rss(xml_text: str) -> list[dict]:
@@ -243,108 +399,287 @@ def _workday_posted(text: str) -> str:
     return ""  # '30+ Days Ago' etc. -> unparsable -> skipped by the freshness filter
 
 
-def fetch_board(spec: dict) -> list[dict] | None:
-    """Return normalized jobs [{title, location, posted: date, url}] or None if board unreachable."""
+def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
+                retries=None) -> list[dict] | None:
+    """Return normalized jobs [{title, location, posted, url, job_id}] or None if unreachable.
+
+    Optional ``diagnostics`` collects per-request issues, retry counts, warnings, and the
+    last error so callers can report accurate source failures without changing legacy callers.
+    Valid empty board responses return ``[]``; ``None`` means the source was not successfully
+    read (unreachable, malformed response, or parse error).
+    """
+    diag = diagnostics if isinstance(diagnostics, dict) else {}
+    diag.setdefault("issues", [])
+    diag.setdefault("warnings", [])
+    diag.setdefault("request_count", 0)
+    diag.setdefault("retry_count", 0)
+    diag.setdefault("request_budget", HTTP_REQUEST_BUDGET)
+    diag.setdefault("deadline", time.monotonic() + HTTP_SCAN_TIME_BUDGET)
+    diag["last_error"] = None
+    diag["partial"] = False
     t = spec["type"]
     if t == "greenhouse":
-        d = http_json(f"https://boards-api.greenhouse.io/v1/boards/{spec['token']}/jobs?content=false")
-        if d is None or "jobs" not in d:
+        d = http_json(f"https://boards-api.greenhouse.io/v1/boards/{spec['token']}/jobs?content=false",
+                      diagnostics=diag, timeout=timeout, retries=retries)
+        if d is None:
+            return None
+        if not isinstance(d, dict) or not isinstance(d.get("jobs"), list):
+            _board_error(diag, "invalid_response",
+                         "Greenhouse response did not include a jobs list")
             return None
         out = []
         for j in d["jobs"]:
-            posted = (j.get("first_published") or j.get("updated_at") or "")[:10]
-            out.append({"title": j.get("title", ""), "location": (j.get("location") or {}).get("name", ""),
-                        "posted": posted, "url": j.get("absolute_url", "")})
+            if not isinstance(j, dict):
+                continue
+            location = j.get("location")
+            location_name = location.get("name", "") if isinstance(location, dict) \
+                else str(location or "")
+            out.append({"title": j.get("title", ""), "location": location_name,
+                        "posted": str(j.get("first_published") or j.get("updated_at") or "")[:10],
+                        "url": j.get("absolute_url", ""),
+                        "job_id": str(j.get("id") or "")})
         return out
     if t == "lever":
-        d = http_json(f"https://api.lever.co/v0/postings/{spec['token']}?mode=json")
-        if not isinstance(d, list):
+        d = http_json(f"https://api.lever.co/v0/postings/{spec['token']}?mode=json",
+                      diagnostics=diag, timeout=timeout, retries=retries)
+        if d is None:
             return None
-        return [{"title": j.get("text", ""), "location": (j.get("categories") or {}).get("location", ""),
-                 "posted": datetime.utcfromtimestamp(j["createdAt"] / 1000).strftime("%Y-%m-%d"),
-                 "url": j.get("hostedUrl", "")} for j in d]
+        if not isinstance(d, list):
+            _board_error(diag, "invalid_response", "Lever response was not a list")
+            return None
+        out = []
+        for j in d:
+            if not isinstance(j, dict):
+                continue
+            created = j.get("createdAt")
+            posted = ""
+            if isinstance(created, (int, float)) and not isinstance(created, bool):
+                try:
+                    posted = datetime.utcfromtimestamp(created / 1000).strftime("%Y-%m-%d")
+                except (ValueError, OSError, OverflowError):
+                    posted = ""
+            categories = j.get("categories") if isinstance(j.get("categories"), dict) else {}
+            out.append({"title": j.get("text", ""),
+                        "location": categories.get("location", ""),
+                        "posted": posted, "url": j.get("hostedUrl", ""),
+                        "job_id": str(j.get("id") or "")})
+        return out
     if t == "ashby":
-        d = http_json(f"https://api.ashbyhq.com/posting-api/job-board/{spec['token']}")
-        if not d or not d.get("jobs"):
+        d = http_json(f"https://api.ashbyhq.com/posting-api/job-board/{spec['token']}",
+                      diagnostics=diag, timeout=timeout, retries=retries)
+        if d is None:
+            return None
+        if not isinstance(d, dict) or not isinstance(d.get("jobs"), list):
+            _board_error(diag, "invalid_response",
+                         "Ashby response did not include a jobs list")
             return None
         return [{"title": j.get("title", ""), "location": j.get("location", ""),
-                 "posted": (j.get("publishedAt") or "")[:10], "url": j.get("jobUrl", "")}
-                for j in d["jobs"]]
+                 "posted": str(j.get("publishedAt") or "")[:10], "url": j.get("jobUrl", ""),
+                 "job_id": str(j.get("id") or "")}
+                for j in d["jobs"] if isinstance(j, dict)]
     if t == "smartrecruiters":
-        d = http_json(f"https://api.smartrecruiters.com/v1/companies/{spec['token']}/postings?limit=250")
-        if not d or not d.get("content"):
+        d = http_json(f"https://api.smartrecruiters.com/v1/companies/{spec['token']}/postings?limit=250",
+                      diagnostics=diag, timeout=timeout, retries=retries)
+        if d is None:
+            return None
+        if not isinstance(d, dict) or not isinstance(d.get("content"), list):
+            _board_error(diag, "invalid_response",
+                         "SmartRecruiters response did not include a content list")
             return None
         out = []
         for j in d["content"]:
-            loc = j.get("location") or {}
+            if not isinstance(j, dict):
+                continue
+            loc = j.get("location") if isinstance(j.get("location"), dict) else {}
             out.append({"title": j.get("name", ""),
                         "location": f"{loc.get('city','')}, {loc.get('country','')}",
-                        "posted": (j.get("releasedDate") or "")[:10], "url": j.get("jobUrl", "")})
+                        "posted": str(j.get("releasedDate") or "")[:10],
+                        "url": j.get("jobUrl", ""),
+                        "job_id": str(j.get("id") or "")})
         return out
     if t == "workday":
         url = f"https://{spec['host']}/wday/cxs/{spec['tenant']}/{spec['site']}/jobs"
         d = None
         # some tenants reject large pages with HTTP 400 (NVIDIA caps at 20)
         for lim in (40, 20):
-            d = http_json(url, {"limit": lim, "offset": 0, "appliedFacets": {}, "searchText": ""})
+            d = http_json(url, {"limit": lim, "offset": 0, "appliedFacets": {},
+                                "searchText": ""},
+                          diagnostics=diag, timeout=timeout, retries=retries)
             if d is not None:
                 break
+        if d is None:
+            return None
+        if not isinstance(d, dict):
+            _board_error(diag, "invalid_response", "Workday response was not an object")
+            return None
+        if "jobsWithPostings" not in d and "jobPostings" not in d:
+            _board_error(diag, "invalid_response",
+                         "Workday response did not include a postings list")
+            return None
         # tenants differ: some return jobsWithPostings, others jobPostings (NVIDIA)
-        postings = (d or {}).get("jobsWithPostings") or (d or {}).get("jobPostings")
-        if not postings:
+        postings = d.get("jobsWithPostings")
+        if not isinstance(postings, list):
+            postings = d.get("jobPostings")
+        if not isinstance(postings, list):
+            _board_error(diag, "invalid_response",
+                         "Workday response postings field was not a list")
             return None
         out = []
         for j in postings:
+            if not isinstance(j, dict):
+                continue
             loc = j.get("locationsText", "")
             # NVIDIA collapses multi-site postings to '5 Locations' — the real
             # location is the first externalPath segment ('/job/US-CA-Remote/…_JR…')
-            if not loc or re.fullmatch(r"\d+\s+Locations?", loc, re.I):
-                seg = (j.get("externalPath") or "").split("/")
+            if not loc or re.fullmatch(r"\d+\s+Locations?", str(loc), re.I):
+                seg = str(j.get("externalPath") or "").split("/")
                 loc = seg[2].replace("-", " ") if len(seg) > 2 else ""
-            ep = j.get("externalPath", "")
+            ep = str(j.get("externalPath") or "")
+            if not ep.startswith("/job/"):
+                ep = "/job" + (ep if ep.startswith("/") else "/" + ep) if ep else ""
+            tail = str(j.get("id") or "")
+            if not tail and "_" in ep:
+                tail = ep.rsplit("_", 1)[-1]
             out.append({"title": j.get("title", ""), "location": loc,
                         "posted": _workday_posted(j.get("postedOn", "")),
-                        # externalPath already starts with '/job/' on most tenants
-                        "url": f"https://{spec['host']}{ep if ep.startswith('/job/') else '/job' + ep}"})
+                        "url": f"https://{spec['host']}{ep}" if ep else "",
+                        "job_id": tail})
         return out
     if t == "rivian_api":
         # careers.rivian.com custom API (cracked 2026-10-17); 10 jobs/page, caps at 600
         out = []
+        fetched = False
+        known_total = None
+        capped = True
         for page in range(1, 61):
             d = http_json(f"https://careers.rivian.com/api/jobs?page={page}"
-                          "&sortBy=relevance&descending=false&internal=false&tags2=Rivian%20Automotive")
-            if not d or not d.get("jobs"):
+                          "&sortBy=relevance&descending=false&internal=false"
+                          "&tags2=Rivian%20Automotive",
+                          diagnostics=diag, timeout=timeout, retries=retries)
+            if d is None or not isinstance(d, dict) or not isinstance(d.get("jobs"), list):
+                if d is not None and (not isinstance(d, dict)
+                                      or not isinstance(d.get("jobs"), list)):
+                    _board_error(diag, "invalid_response",
+                                 "Rivian response did not include a jobs list")
+                if not fetched:
+                    return None
+                diag["partial"] = True
+                if len(diag["warnings"]) < 10:
+                    diag["warnings"].append(
+                        f"page {page} failed; kept {len(out)} posting(s) from earlier pages"
+                    )
                 break
-            for j in d["jobs"]:
-                j = j.get("data") or j
-                out.append({"title": j.get("title", ""), "location": j.get("full_location", ""),
-                            "posted": (j.get("posted_date") or j.get("create_date") or "")[:10],
-                            "url": f"https://careers.rivian.com/jobs/{j.get('req_id','')}"})
-            if len(out) >= min(d.get("totalCount") or 10**9, 600):
+            fetched = True
+            raw_total = d.get("totalCount")
+            if raw_total not in (None, ""):
+                try:
+                    known_total = int(raw_total)
+                except (TypeError, ValueError):
+                    known_total = known_total
+            jobs = d["jobs"]
+            if not jobs:
+                expected = min(known_total, 600) if known_total is not None else None
+                if expected is not None and len(out) < expected:
+                    diag["partial"] = True
+                    if len(diag["warnings"]) < 10:
+                        diag["warnings"].append(
+                            f"page {page} returned no jobs before expected total {known_total}; "
+                            f"kept {len(out)} posting(s)"
+                        )
+                capped = False
                 break
-        return out or None
+            for j in jobs:
+                if not isinstance(j, dict):
+                    continue
+                job = j.get("data") if isinstance(j.get("data"), dict) else j
+                out.append({"title": job.get("title", ""),
+                            "location": job.get("full_location", ""),
+                            "posted": str(job.get("posted_date")
+                                          or job.get("create_date") or "")[:10],
+                            "url": f"https://careers.rivian.com/jobs/{job.get('req_id','')}",
+                            "job_id": str(job.get("req_id") or "")})
+            expected_total = min(known_total, 600) if known_total is not None else 600
+            if len(out) >= expected_total:
+                capped = False
+                break
+        if fetched and known_total is not None and len(out) < known_total \
+                and not diag["partial"]:
+            diag["partial"] = True
+            if len(diag["warnings"]) < 10:
+                at_cap = capped or len(out) >= 600
+                prefix = "stopped at page cap" if at_cap else "stopped before expected total"
+                diag["warnings"].append(
+                    f"{prefix} before expected total {known_total}; "
+                    f"kept {len(out)} posting(s)"
+                )
+        return out if fetched else None
     if t == "mcloud":
         # CWS/m-cloud talent-cloud API (Stellantis); GET, plain JSON, US-filtered
         out, off, total = [], 0, 10**9
+        fetched = False
+        total_known = False
         while off < min(total, 1000):
             q = urllib.parse.urlencode({
                 "pageSize": 100, "offset": off, "companyName": spec["org"],
                 "customAttributeFilter": 'primary_country="US"',
                 "orderBy": "posting_publish_time desc", "queryLanguageCode": "en-US",
                 "disableSpellCheck": "true", "enableBroadening": "true"})
-            d = http_json(f"https://{spec['host']}/api/job/search?{q}")
-            if not d or not d.get("searchResults"):
+            d = http_json(f"https://{spec['host']}/api/job/search?{q}",
+                          diagnostics=diag, timeout=timeout, retries=retries)
+            if d is None or not isinstance(d, dict) or not isinstance(
+                    d.get("searchResults"), list):
+                if d is not None and (not isinstance(d, dict)
+                                      or not isinstance(d.get("searchResults"), list)):
+                    _board_error(diag, "invalid_response",
+                                 "m-cloud response did not include a searchResults list")
+                if not fetched:
+                    return None
+                diag["partial"] = True
+                if len(diag["warnings"]) < 10:
+                    diag["warnings"].append(
+                        f"page offset {off} failed; kept {len(out)} posting(s) from earlier pages"
+                    )
                 break
-            total = d.get("totalHits") or total
-            for r in d["searchResults"]:
-                j = r.get("job") or r
+            fetched = True
+            results = d["searchResults"]
+            if d.get("totalHits") not in (None, ""):
+                try:
+                    total = int(d.get("totalHits"))
+                    total_known = True
+                except (TypeError, ValueError):
+                    pass
+            if not results:
+                if total_known and off < min(total, 1000):
+                    diag["partial"] = True
+                    if len(diag["warnings"]) < 10:
+                        diag["warnings"].append(
+                            f"page offset {off} returned no jobs before expected total {total}; "
+                            f"kept {len(out)} posting(s)"
+                        )
+                break
+            for r in results:
+                if not isinstance(r, dict):
+                    continue
+                j = r.get("job") if isinstance(r.get("job"), dict) else r
                 out.append({"title": j.get("title", ""),
-                            "location": (f"{j.get('primary_city','')}, {j.get('primary_state','')}, "
-                                         "United States"),
-                            "posted": (j.get("open_date") or "")[:10],
-                            "url": j.get("url") or f"{spec.get('base','')}/job/{j.get('id','')}/"})
-            off += len(d["searchResults"])
-        return out or None
+                            "location": (f"{j.get('primary_city','')}, "
+                                         f"{j.get('primary_state','')}, United States"),
+                            "posted": str(j.get("open_date") or "")[:10],
+                            "url": j.get("url") or f"{spec.get('base','')}/job/{j.get('id','')}/",
+                            "job_id": str(j.get("id") or "")})
+            next_off = off + len(results)
+            if next_off <= off:
+                break
+            off = next_off
+        if fetched and total_known and len(out) < total and not diag["partial"]:
+            diag["partial"] = True
+            if len(diag["warnings"]) < 10:
+                at_cap = len(out) >= 1000 or off >= 1000
+                prefix = "stopped at page cap" if at_cap else "stopped before expected total"
+                diag["warnings"].append(
+                    f"{prefix} before expected total {total}; kept {len(out)} posting(s)"
+                )
+        return out if fetched else None
     if t == "gm_html":
         # search-careers.gm.com (Umbraco, cracked 2026-10-17): server-rendered listing
         # pages (20/page, ?page=N, ?search=<kw> works); the umbraco JSON API is
@@ -352,10 +687,20 @@ def fetch_board(spec: dict) -> list[dict] | None:
         # page's JSON-LD (datePosted) — fetched only for tester-title matches.
         base = spec["base"]
         out, seen = [], set()
+        fetched = False
         for page in range(1, 51):
-            h = http_text(f"{base}/en/jobs/" + (f"?page={page}" if page > 1 else ""))
-            if not h:
+            h = http_text(f"{base}/en/jobs/" + (f"?page={page}" if page > 1 else ""),
+                          diagnostics=diag, timeout=timeout, retries=retries)
+            if h is None:
+                if page == 1:
+                    return None
+                diag["partial"] = True
+                if len(diag["warnings"]) < 10:
+                    diag["warnings"].append(
+                        f"page {page} failed; kept {len(out)} posting(s) from earlier pages"
+                    )
                 break
+            fetched = True
             n = 0
             for card in re.split(r'<div class="card card-job', h)[1:]:
                 m = re.search(
@@ -367,55 +712,154 @@ def fetch_board(spec: dict) -> list[dict] | None:
                 loc = re.search(r'sprite\.svg#map-marker"></use></svg>([^<]+)', card)
                 out.append({"title": m.group(3).strip(),
                             "location": (loc.group(1).strip() if loc else "") + ", United States",
-                            "posted": "", "url": base + m.group(1)})
+                            "posted": "", "url": base + m.group(1),
+                            "job_id": m.group(2)})
                 n += 1
             if n == 0:
                 break
+        if not fetched:
+            return None
+        date_failures = 0
         for j in out:
             if TESTER.search(j["title"]):
-                d = http_text(j["url"]) or ""
-                m = re.search(r'"datePosted":\s*"(\d{4}-\d{2}-\d{2})', d)
+                detail = http_text(j["url"], diagnostics=diag, timeout=timeout,
+                                   retries=retries)
+                if detail is None:
+                    date_failures += 1
+                    continue
+                m = re.search(r'"datePosted":\s*"(\d{4}-\d{2}-\d{2})', detail)
                 j["posted"] = m.group(1) if m else ""
-        return out or None
+        if date_failures:
+            diag["partial"] = True
+            if len(diag["warnings"]) < 10:
+                diag["warnings"].append(
+                    f"{date_failures} job detail page(s) failed; posting dates unavailable "
+                    "for those"
+                )
+        if not out:
+            diag["partial"] = True
+            if not diag["issues"] and len(diag["warnings"]) < 10:
+                diag["warnings"].append("listing pages contained no job cards")
+        return out
     if t == "aurora_api":
         # aurora.tech /api/jobs-index (Ashby-backed, cracked 2026-10-17); board caps at 100
-        d = http_json("https://aurora.tech/api/jobs-index")
-        if not d or not d.get("jobs"):
+        d = http_json("https://aurora.tech/api/jobs-index", diagnostics=diag,
+                      timeout=timeout, retries=retries)
+        if d is None:
             return None
-        return [{"title": j.get("title", ""), "location": "; ".join(j.get("locations") or []),
-                 "posted": j.get("publishedDate", ""), "url": j.get("applyLink", "")}
-                for j in d["jobs"]]
+        if not isinstance(d, dict) or not isinstance(d.get("jobs"), list):
+            _board_error(diag, "invalid_response",
+                         "Aurora response did not include a jobs list")
+            return None
+        return [{"title": j.get("title", ""),
+                 "location": "; ".join(j.get("locations") or [])
+                 if isinstance(j.get("locations"), list) else str(j.get("locations") or ""),
+                 "posted": str(j.get("publishedDate") or "")[:10],
+                 "url": j.get("applyLink", ""),
+                 "job_id": str(j.get("id") or "")}
+                for j in d["jobs"] if isinstance(j, dict)]
     if t == "hawksearch":
         # HawkSearch v2 POST API (Aptiv careers, cracked 2026-10-17); 16/page, ~40 pages
         out = []
+        fetched = False
+        expected_pages = None
         for page in range(1, 41):
-            payload = {"ClientData": {"UserAgent": UA["User-Agent"], "VisitId": "0", "VisitorId": "0",
-                                      "Custom": {"custom": None}},
-                       "Keyword": "", "FacetSelections": {}, "PageNo": page, "IndexName": "",
-                       "IgnoreSpellcheck": False, "ClientGuid": spec["guid"],
-                       "Is100CoverageTurnedOn": False}
-            d = http_json(f"https://{spec['host']}/api/v2/search/", payload)
-            if not d or not d.get("Results"):
+            payload = {"ClientData": {"UserAgent": UA["User-Agent"], "VisitId": "0",
+                                      "VisitorId": "0", "Custom": {"custom": None}},
+                       "Keyword": "", "FacetSelections": {}, "PageNo": page,
+                       "IndexName": "", "IgnoreSpellcheck": False,
+                       "ClientGuid": spec["guid"], "Is100CoverageTurnedOn": False}
+            d = http_json(f"https://{spec['host']}/api/v2/search/", payload,
+                          diagnostics=diag, timeout=timeout, retries=retries)
+            if d is None or not isinstance(d, dict) or not isinstance(d.get("Results"), list):
+                if d is not None and (not isinstance(d, dict)
+                                      or not isinstance(d.get("Results"), list)):
+                    _board_error(diag, "invalid_response",
+                                 "HawkSearch response did not include a Results list")
+                if not fetched:
+                    return None
+                diag["partial"] = True
+                if len(diag["warnings"]) < 10:
+                    diag["warnings"].append(
+                        f"page {page} failed; kept {len(out)} posting(s) from earlier pages"
+                    )
                 break
-            for j in d["Results"]:
-                doc = j.get("Document") or {}
-                out.append({"title": (doc.get("title") or [""])[0],
-                            "location": (doc.get("primarylocation") or [""])[0],
-                            "posted": ((doc.get("created_moment") or [""])[0])[:10],
-                            "url": (doc.get("link") or [""])[0]})
-            pag = d.get("Pagination") or {}
-            if page >= (pag.get("NofPages") or 1):
+            fetched = True
+            pag = d.get("Pagination") if isinstance(d.get("Pagination"), dict) else {}
+            try:
+                nof_pages = int(pag.get("NofPages") or 0) or None
+            except (TypeError, ValueError):
+                nof_pages = None
+            reduced_from = None
+            if nof_pages is not None:
+                if expected_pages is not None and nof_pages < expected_pages:
+                    diag["partial"] = True
+                    reduced_from = expected_pages
+                    expected_pages = nof_pages
+                else:
+                    expected_pages = nof_pages if expected_pages is None \
+                        else max(expected_pages, nof_pages)
+            results = d["Results"]
+            if not results:
+                if reduced_from is not None:
+                    diag["partial"] = True
+                    if len(diag["warnings"]) < 10:
+                        diag["warnings"].append(
+                            f"page {page} reduced expected page count (expected "
+                            f"{reduced_from} page(s), got {expected_pages}); "
+                            f"kept {len(out)} posting(s)"
+                        )
+                elif expected_pages is not None and expected_pages > 1 \
+                        and page <= expected_pages:
+                    diag["partial"] = True
+                    if len(diag["warnings"]) < 10:
+                        diag["warnings"].append(
+                            f"page {page} returned no jobs before expected {expected_pages} "
+                            f"page(s); kept {len(out)} posting(s)"
+                        )
                 break
-        return out or None
+            for j in results:
+                if not isinstance(j, dict):
+                    continue
+                doc = j.get("Document") if isinstance(j.get("Document"), dict) else {}
+                def _first(value):
+                    if isinstance(value, list):
+                        return value[0] if value else ""
+                    return value or ""
+                out.append({"title": _first(doc.get("title")),
+                            "location": _first(doc.get("primarylocation")),
+                            "posted": str(_first(doc.get("created_moment")) or "")[:10],
+                            "url": _first(doc.get("link")),
+                            "job_id": str(_first(doc.get("id")) or "")})
+            if reduced_from is not None:
+                if len(diag["warnings"]) < 10:
+                    diag["warnings"].append(
+                        f"page {page} reduced expected page count (expected "
+                        f"{reduced_from} page(s), got {expected_pages}); "
+                        f"kept {len(out)} posting(s)"
+                    )
+                break
+            if expected_pages is not None and page >= expected_pages:
+                break
+        if fetched and expected_pages is not None and not diag["partial"]:
+            if expected_pages > 40:
+                diag["partial"] = True
+                if len(diag["warnings"]) < 10:
+                    diag["warnings"].append(
+                        f"stopped at page cap before expected {expected_pages} page(s); "
+                        f"kept {len(out)} posting(s)"
+                    )
+        return out if fetched else None
     if t == "successfactors_rss":
         url = (f"{spec['base']}/services/rss/job/?locale=en_US"
                f"&keywords={urllib.parse.quote('')}")
-        xml_text = http_text(url)
+        xml_text = http_text(url, diagnostics=diag, timeout=timeout, retries=retries)
         if xml_text is None:
             return None
         try:
             return parse_successfactors_rss(xml_text)
-        except ET.ParseError:
+        except ET.ParseError as error:
+            _board_error(diag, "parse_error", f"invalid RSS/XML response: {error}")
             return None
     return None
 
@@ -435,12 +879,32 @@ def in_scope(title: str) -> str | None:
     return None
 
 
+def classify_title(title: str) -> dict:
+    """Policy prefilter plus an adjacent-title hint for full-JD review.
+
+    ``primary`` preserves the existing strict tester-title policy. ``adjacent`` is not an
+    eligibility decision; it only says the full JD deserves matching when --include-adjacent is
+    used. Manager/junk/non-related titles remain excluded.
+    """
+    reason = in_scope(title)
+    if reason is None:
+        return {"scope": "primary", "reason": None}
+    if reason in ("manager", "junk"):
+        return {"scope": "excluded", "reason": reason}
+    if ADJACENT_TITLE.search(title):
+        return {"scope": "adjacent", "reason": reason}
+    return {"scope": "excluded", "reason": reason}
+
+
+@cli_privacy.redact_io
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = cli_privacy.RedactingArgumentParser()
     ap.add_argument("--max-days", type=int, default=7)
     ap.add_argument("--company", choices=sorted(BOARDS), help="scan one approved company board")
     ap.add_argument("--probe", action="store_true", help="only report reachable boards")
     ap.add_argument("--verbose", action="store_true", help="show filtered-out fresh roles too")
+    ap.add_argument("--include-adjacent", action="store_true",
+                    help="surface related titles for full-JD matching; primary policy still applies")
     args = ap.parse_args()
 
     if not args.company and not args.probe:
@@ -479,11 +943,23 @@ def main() -> int:
             loc = j["location"] or ""
             if NON_US.search(loc):
                 reason = "non-US"
+                scope = "excluded"
             else:
-                reason = in_scope(j["title"])
-            if reason and not args.verbose:
+                scope_info = classify_title(j["title"])
+                scope = scope_info["scope"]
+                reason = scope_info["reason"]
+                if scope == "adjacent" and not args.include_adjacent:
+                    reason = reason or "adjacent"
+            if scope == "excluded" and not args.verbose:
                 continue
-            flag = "CANDIDATE" if reason is None else f"out({reason})"
+            if scope == "adjacent" and not args.include_adjacent and not args.verbose:
+                continue
+            if scope == "primary":
+                flag = "CANDIDATE"
+            elif scope == "adjacent":
+                flag = "ADJACENT"
+            else:
+                flag = f"out({reason})"
             hits.append((age, f"    {flag} [{age:>2}d] {j['title'][:78]} | {loc[:40]} | {j['url']}"))
         hits.sort()
         if not hits:
@@ -502,4 +978,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli_privacy.run_safely(main))

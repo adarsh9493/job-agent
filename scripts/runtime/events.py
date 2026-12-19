@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Append-only session event log (`data/state/events.jsonl`).
+"""Append-only session event log (`my_profile/runtime/events.jsonl`).
 
     python scripts/runtime/events.py append applied --key lucid:4009378007 \
         --data '{"company":"Lucid Motors","title":"ADAS Validation Engineer"}'
@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from _common import EVENTS_PATH, emit
+import cli_privacy  # noqa: E402
 
 RECENT_WINDOW = 200
 
@@ -111,8 +112,9 @@ def count(path=None) -> int:
         return 0
 
 
+@cli_privacy.redact_io
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = cli_privacy.RedactingArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
     adder = sub.add_parser("append", help="record one event (idempotent when --key repeats)")
@@ -146,4 +148,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_privacy.run_safely(main))
