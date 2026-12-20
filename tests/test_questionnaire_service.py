@@ -681,6 +681,65 @@ class QuestionnaireAnswerPersistenceTests(unittest.TestCase):
             self.assertFalse(invalid["ok"])
             self.assertEqual(profile_paths.profile_json(root).read_bytes(), before)
 
+    def test_catalog_employment_type_save_and_clear_preserve_custom_and_legacy_values(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir, preferences={
+                "target_titles": ["ADAS Validation Engineer"],
+                "employment_types": [
+                    "full-time", "full_time", "Custom Role", " either ", "Second Custom",
+                ],
+                "employment_type_preference": "contract",
+            })
+            saved = q.save_answer(
+                "preferences.preferred_employment_types",
+                ["full_time", "contract"], root=root,
+            )
+            self.assertTrue(saved["ok"], saved)
+            stored = prefs.load_preferences(root)
+            self.assertEqual(stored["employment_types"], [
+                "full-time", "Custom Role", " either ", "Second Custom", "contract",
+            ])
+            self.assertEqual(stored["employment_type_preference"], "contract")
+            self.assertEqual(stored["target_titles"], ["ADAS Validation Engineer"])
+            validation = prefs.validate_preferences(stored, root=root)
+            self.assertTrue(validation["valid"])
+            self.assertTrue(any(
+                "either" in warning.lower() and "review" in warning.lower()
+                for warning in validation["warnings"]
+            ))
+
+            cleared = q.clear_answer(
+                "preferences.preferred_employment_types", root=root
+            )
+            self.assertTrue(cleared["ok"], cleared)
+            self.assertTrue(cleared["cleared"])
+            stored = prefs.load_preferences(root)
+            self.assertEqual(stored["employment_types"], [
+                "Custom Role", " either ", "Second Custom",
+            ])
+            self.assertEqual(stored["employment_type_preference"], "contract")
+            state = q.get_question_state(
+                "preferences.preferred_employment_types", root=root
+            )
+            self.assertEqual(state["value"],
+                             ["Custom Role", "either", "Second Custom"])
+            validation = prefs.validate_preferences(stored, root=root)
+            self.assertTrue(any(
+                "either" in warning.lower() and "review" in warning.lower()
+                for warning in validation["warnings"]
+            ))
+
+            saved_again = q.save_answer(
+                "preferences.preferred_employment_types", ["part_time"], root=root
+            )
+            self.assertTrue(saved_again["ok"], saved_again)
+            stored = prefs.load_preferences(root)
+            self.assertEqual(stored["employment_types"], [
+                "Custom Role", " either ", "Second Custom", "part_time",
+            ])
+            self.assertEqual(stored["employment_type_preference"], "contract")
+            self.assertEqual(banks.count(root=root), 0)
+
     def test_employment_preference_normalization_preservation_and_review_warning(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = make_root(temp_dir, preferences={

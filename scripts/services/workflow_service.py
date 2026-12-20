@@ -2808,8 +2808,70 @@ def _upsert_question(entry: dict, question: str, update: dict) -> dict:
     return record
 
 
+def _record_has_application_answer(record) -> bool:
+    """True when a workflow question record contains an application-specific answer."""
+    if not isinstance(record, dict):
+        return False
+    saved = record.get("proposed_answer") or record.get("answer")
+    has_saved = isinstance(saved, str) and bool(saved.strip())
+    source = record.get("source")
+    source_type = str(source.get("type") or "") if isinstance(source, dict) else ""
+    if source_type in ("user", "per_use_confirmation"):
+        return has_saved
+    if record.get("confirmed_for_job") is True or record.get("status") == "confirmed_for_job":
+        return has_saved
+    if source_type in ("answer_bank", "user_input"):
+        return False
+    # Unknown/missing source metadata: preserve any saved answer rather than overwrite it.
+    return has_saved
+
+
+def _review_answer_bank_suggestion(matches: list, sensitive: bool,
+                                   min_relevance: float) -> dict | None:
+    """Build a read-only Answer Bank suggestion separate from application answers."""
+    if sensitive:
+        candidate = next((m for m in matches if m.get("status") == "restricted"), None)
+    else:
+        approved_relevant = [
+            m for m in matches
+            if m.get("status") == "approved" and m.get("score", 0) >= min_relevance
+        ]
+        candidate = approved_relevant[0] if approved_relevant else (matches[0] if matches else None)
+    if not candidate:
+        return None
+    answer = candidate.get("answer")
+    if not isinstance(answer, str) or not answer.strip():
+        return None
+    source = {
+        "type": "answer_bank",
+        "question": candidate.get("question", ""),
+        "status": candidate.get("status", ""),
+        "score": candidate.get("score"),
+    }
+    return {
+        "available": True,
+        "read_only": True,
+        "requires_explicit_user_action": True,
+        "auto_reusable": False,
+        "answer": answer,
+        "proposed_answer": answer,
+        "question": candidate.get("question", ""),
+        "status": candidate.get("status", ""),
+        "approved": candidate.get("status") == "approved",
+        "sensitive": bool(sensitive or candidate.get("status") == "restricted"),
+        "score": candidate.get("score"),
+        "source": source,
+        "reason": "read-only Answer Bank suggestion; applying it requires explicit "
+                  "application-specific save/confirmation",
+    }
+
+
 def review_question(root=None, key=None, question="", min_relevance=0.75) -> dict:
-    """Search the Answer Bank and return a proposal or need for user input (never auto-guesses)."""
+    """Search the Answer Bank and return a proposal or need for user input (never auto-guesses).
+
+    Existing application-specific answers are authoritative and are never overwritten by
+    Answer Bank suggestions. Suggestions remain available separately as read-only data.
+    """
     question = str(question or "").strip()
     if not question:
         return {"ok": False, "error": "question is required"}
@@ -2821,19 +2883,103 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
     if blocked:
         return blocked
     existing = _question_record(entry, question)
-    if existing and question_confirmation_valid(entry, existing):
-        return {"ok": True, "job_key": key, "question": question,
-                "status": existing.get("status", "confirmed_for_job"),
-                "proposed_answer": existing.get("proposed_answer") or existing.get("answer"),
-                "source": existing.get("source", {"type": "per_use_confirmation"}),
-                "requires_user_confirmation": False, "auto_reusable": False,
-                "confirmed_for_job": True, "record": copy.deepcopy(existing),
-                "message": "this question already has explicit per-job confirmation"}
-
     sensitive = banks.question_requires_restriction(question)
     matches = banks.find_similar(question, limit=5, root=root)
     approved_all = [m for m in matches if m.get("status") == "approved"]
     approved_relevant = [m for m in approved_all if m.get("score", 0) >= min_relevance]
+    suggestion = _review_answer_bank_suggestion(matches, sensitive, min_relevance)
+    suggestion_fields = {
+        "application_answer_present": False,
+        "existing_application_answer": False,
+        "suggestion": suggestion,
+        "answer_bank_suggestion": copy.deepcopy(suggestion) if suggestion else None,
+        "suggestion_requires_explicit_user_action": bool(suggestion),
+        "requires_explicit_user_action": bool(suggestion),
+    }
+
+    if existing and _record_has_application_answer(existing):
+        existing_answer = existing.get("proposed_answer") or existing.get("answer")
+        existing_source = existing.get("source") or {
+            "type": "user",
+            "status": existing.get("status", "needs_review"),
+            "question": question,
+        }
+        if question_confirmation_valid(entry, existing):
+            response = {
+                "ok": True,
+                "job_key": key,
+                "question": question,
+                "sensitive": sensitive,
+                "min_relevance": min_relevance,
+                "status": existing.get("status", "confirmed_for_job"),
+                "proposed_answer": existing_answer,
+                "source": existing_source,
+                "requires_user_confirmation": False,
+                "auto_reusable": False,
+                "confirmed_for_job": True,
+                "record": copy.deepcopy(existing),
+                "message": "this question already has explicit per-job confirmation; any "
+                           "Answer Bank suggestion is read-only and separate",
+            }
+            response.update(suggestion_fields)
+            response["application_answer_present"] = True
+            response["existing_application_answer"] = True
+            return response
+
+        # Clear a stale/invalid confirmation without overwriting the saved answer or silently
+        # promoting it; fresh explicit confirmation remains required.
+        needs_stale_clear = bool(
+            existing.get("confirmed_for_job") is True
+            or existing.get("status") in ("confirmed_for_job", "approved")
+            or existing.get("requires_user_confirmation") is False
+        )
+        primary = existing
+        if needs_stale_clear:
+            stale_sensitive = bool(sensitive or existing.get("sensitive"))
+            stale_status = "restricted" if stale_sensitive else "needs_review"
+            primary = _upsert_question(entry, question, {
+                "status": stale_status,
+                "proposed_answer": existing_answer,
+                "source": existing_source,
+                "requires_user_confirmation": True,
+                "auto_reusable": False,
+                "sensitive": stale_sensitive,
+                "confirmed_for_job": False,
+                "confirmed_at": "",
+                "reason": "existing application answer preserved; previous confirmation is "
+                          "stale or invalid for the current job description and requires "
+                          "fresh explicit confirmation",
+            })
+            state["opportunities"][key] = entry
+            save_workflow_state(state, root)
+
+        primary_answer = primary.get("proposed_answer") or primary.get("answer")
+        response = {
+            "ok": True,
+            "job_key": key,
+            "question": question,
+            "sensitive": sensitive,
+            "min_relevance": min_relevance,
+            "status": primary.get("status") or "needs_review",
+            "proposed_answer": primary_answer,
+            "source": primary.get("source") or existing_source,
+            "requires_user_confirmation": bool(
+                primary.get("requires_user_confirmation", True)
+            ),
+            "auto_reusable": bool(primary.get("auto_reusable", False)),
+            "confirmed_for_job": bool(primary.get("confirmed_for_job", False)),
+            "record": copy.deepcopy(primary),
+            "message": (
+                "existing application answer preserved for this application; "
+                + ("Answer Bank suggestion is separate, read-only, and not applied"
+                   if suggestion else "no Answer Bank suggestion available")
+            ),
+        }
+        response.update(suggestion_fields)
+        response["application_answer_present"] = True
+        response["existing_application_answer"] = True
+        return response
+
     existing_answer = None
     if existing:
         saved = existing.get("proposed_answer") or existing.get("answer")
@@ -2849,6 +2995,7 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
         "requires_user_confirmation": True,
         "auto_reusable": False,
     }
+    response.update(suggestion_fields)
     if sensitive:
         restricted = [m for m in matches if m.get("status") == "restricted"]
         proposed = restricted[0] if restricted else None

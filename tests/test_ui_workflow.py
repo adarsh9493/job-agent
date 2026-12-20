@@ -823,6 +823,76 @@ class QuestionsApiTests(unittest.TestCase):
         bank_questions = {item["question"] for item in banks.list_answers(root=self.root)}
         self.assertNotIn("What is your notice period?", bank_questions)
 
+    def test_review_api_preserves_existing_answer_and_returns_separate_suggestion(self):
+        bank_path = profile_paths.answers_path(self.root)
+        bank_before = bank_path.read_bytes()
+        bank_entries_before = copy.deepcopy(banks.list_answers(root=self.root))
+
+        saved = assert_ok(call(self.root, "POST", f"{self.base()}/questions/answer", {
+            "question": "Are you willing to relocate?", "answer": "No",
+        }))
+        self.assertEqual(saved["status"], "needs_review")
+        entry_before = copy.deepcopy(
+            wf.load_workflow_state(self.root)["opportunities"][self.key]
+        )
+        reviewed = assert_ok(call(self.root, "POST", f"{self.base()}/questions/review", {
+            "question": "Are you willing to relocate?",
+        }))
+        self.assertTrue(reviewed["application_answer_present"])
+        self.assertTrue(reviewed["existing_application_answer"])
+        self.assertEqual(reviewed["status"], "needs_review")
+        self.assertEqual(reviewed["proposed_answer"], "No")
+        self.assertEqual(reviewed["source"]["type"], "user")
+        self.assertFalse(reviewed["auto_reusable"])
+        self.assertTrue(reviewed["requires_user_confirmation"])
+        self.assertTrue(reviewed["suggestion"]["read_only"])
+        self.assertTrue(reviewed["suggestion"]["available"])
+        self.assertEqual(reviewed["suggestion"]["answer"], "Yes")
+        self.assertTrue(reviewed["suggestion"]["requires_explicit_user_action"])
+        self.assertFalse(reviewed["suggestion"]["auto_reusable"])
+        self.assertEqual(reviewed["answer_bank_suggestion"], reviewed["suggestion"])
+        self.assertEqual(
+            wf.load_workflow_state(self.root)["opportunities"][self.key],
+            entry_before,
+        )
+        self.assertEqual(bank_path.read_bytes(), bank_before)
+
+        confirmed = assert_ok(call(self.root, "POST", f"{self.base()}/questions/confirm", {
+            "question": "Are you willing to relocate?", "approve": True, "answer": "Yes",
+        }))
+        self.assertEqual(confirmed["status"], "confirmed_for_job")
+        self.assertEqual(confirmed["answer"], "Yes")
+        self.assertFalse(confirmed["auto_reusable"])
+        self.assertEqual(confirmed["record"]["source"]["type"], "per_use_confirmation")
+        self.assertEqual(bank_path.read_bytes(), bank_before)
+
+        saved_restricted = assert_ok(call(
+            self.root, "POST", f"{self.base()}/questions/answer", {
+                "question": "Do you require sponsorship?", "answer": "Yes",
+            }))
+        self.assertEqual(saved_restricted["status"], "restricted")
+        restricted_before = copy.deepcopy(
+            wf.load_workflow_state(self.root)["opportunities"][self.key]
+        )
+        reviewed_restricted = assert_ok(call(
+            self.root, "POST", f"{self.base()}/questions/review", {
+                "question": "Do you require sponsorship?",
+            }))
+        self.assertTrue(reviewed_restricted["application_answer_present"])
+        self.assertEqual(reviewed_restricted["status"], "restricted")
+        self.assertEqual(reviewed_restricted["proposed_answer"], "Yes")
+        self.assertEqual(reviewed_restricted["source"]["type"], "user")
+        self.assertFalse(reviewed_restricted["auto_reusable"])
+        self.assertEqual(reviewed_restricted["suggestion"]["answer"], "No")
+        self.assertEqual(reviewed_restricted["suggestion"]["status"], "restricted")
+        self.assertTrue(reviewed_restricted["suggestion"]["read_only"])
+        self.assertEqual(
+            wf.load_workflow_state(self.root)["opportunities"][self.key],
+            restricted_before,
+        )
+        self.assertEqual(bank_path.read_bytes(), bank_before)
+        self.assertEqual(banks.list_answers(root=self.root), bank_entries_before)
+
     def test_restricted_questions_require_per_use_confirmation_and_never_approve(self):
         review = assert_ok(call(self.root, "POST", f"{self.base()}/questions/review", {
             "question": "Do you require visa sponsorship?",

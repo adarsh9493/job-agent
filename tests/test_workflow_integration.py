@@ -626,6 +626,144 @@ class AnswerBankWorkflowTests(unittest.TestCase):
             self.assertEqual(record2["proposed_answer"], "Yes")
             self.assertFalse(record2["confirmed_for_job"])
 
+    def test_review_question_preserves_existing_answers_and_separates_suggestions(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+            key = discovered["opportunities"][0]["workflow_key"]
+            banks.add_question("Do you have a driver's license?", "Yes", root=root)
+            self.assertTrue(banks.approve_answer(
+                "Do you have a driver's license?", root=root
+            )["ok"])
+            banks.add_question("Do you require visa sponsorship?", "No", root=root)
+            bank_path = profile_paths.answers_path(root)
+            bank_before = bank_path.read_bytes()
+            bank_entries_before = copy.deepcopy(banks.list_answers(root=root))
+
+            # No existing application answer: existing approved-suggestion behavior remains.
+            fresh = wf.review_question(root, key, "Do you have a driver's license?")
+            self.assertEqual(fresh["status"], "approved")
+            self.assertTrue(fresh["auto_reusable"])
+            self.assertEqual(fresh["proposed_answer"], "Yes")
+            self.assertEqual(fresh["source"]["type"], "answer_bank")
+            self.assertFalse(fresh["application_answer_present"])
+            self.assertFalse(fresh["existing_application_answer"])
+            self.assertTrue(fresh["suggestion"]["available"])
+            self.assertEqual(fresh["suggestion"]["answer"], "Yes")
+            self.assertEqual(fresh["answer_bank_suggestion"]["answer"], "Yes")
+            self.assertTrue(fresh["suggestion"]["read_only"])
+            self.assertTrue(fresh["suggestion"]["requires_explicit_user_action"])
+            self.assertFalse(fresh["suggestion"]["auto_reusable"])
+
+            # Existing non-sensitive application answer differs from approved global answer.
+            saved = wf.save_question_answer(
+                root, key, "Do you have a driver's license?", "No"
+            )
+            self.assertTrue(saved["ok"])
+            state_path = profile_paths.workflow_path(root)
+            entry_before = copy.deepcopy(
+                wf.load_workflow_state(root)["opportunities"][key]
+            )
+            record_before = copy.deepcopy(next(
+                record for record in entry_before["questions"]
+                if record["question"] == "Do you have a driver's license?"
+            ))
+            workflow_before = state_path.read_bytes()
+            reviewed = wf.review_question(root, key, "Do you have a driver's license?")
+            self.assertTrue(reviewed["ok"])
+            self.assertTrue(reviewed["application_answer_present"])
+            self.assertTrue(reviewed["existing_application_answer"])
+            self.assertEqual(reviewed["status"], "needs_review")
+            self.assertEqual(reviewed["proposed_answer"], "No")
+            self.assertEqual(reviewed["source"]["type"], "user")
+            self.assertTrue(reviewed["requires_user_confirmation"])
+            self.assertFalse(reviewed["auto_reusable"])
+            self.assertFalse(reviewed["confirmed_for_job"])
+            self.assertEqual(reviewed["record"], record_before)
+            suggestion = reviewed["suggestion"]
+            self.assertEqual(suggestion["answer"], "Yes")
+            self.assertEqual(suggestion["status"], "approved")
+            self.assertTrue(suggestion["read_only"])
+            self.assertTrue(suggestion["requires_explicit_user_action"])
+            self.assertFalse(suggestion["auto_reusable"])
+            self.assertEqual(reviewed["answer_bank_suggestion"], suggestion)
+            self.assertEqual(
+                wf.load_workflow_state(root)["opportunities"][key],
+                entry_before,
+            )
+            self.assertEqual(state_path.read_bytes(), workflow_before)
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+
+            # Explicit user selection of the global suggestion uses normal save/confirm rules.
+            applied = wf.save_question_answer(
+                root, key, "Do you have a driver's license?", "Yes"
+            )
+            self.assertTrue(applied["ok"])
+            self.assertFalse(applied["auto_reusable"])
+            confirmed = wf.confirm_question_for_job(
+                root, key, "Do you have a driver's license?",
+                approve=True, answer="Yes",
+            )
+            self.assertTrue(confirmed["ok"])
+            self.assertEqual(confirmed["status"], "confirmed_for_job")
+            self.assertEqual(confirmed["answer"], "Yes")
+            self.assertFalse(confirmed["auto_reusable"])
+            self.assertEqual(confirmed["record"]["source"]["type"],
+                             "per_use_confirmation")
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+
+            # Existing restricted application answer differs from restricted global answer.
+            saved_restricted = wf.save_question_answer(
+                root, key, "Do you require visa sponsorship?", "Yes"
+            )
+            self.assertEqual(saved_restricted["status"], "restricted")
+            entry_before = copy.deepcopy(
+                wf.load_workflow_state(root)["opportunities"][key]
+            )
+            record_before = copy.deepcopy(next(
+                record for record in entry_before["questions"]
+                if record["question"] == "Do you require visa sponsorship?"
+            ))
+            workflow_before = state_path.read_bytes()
+            reviewed_restricted = wf.review_question(
+                root, key, "Do you require visa sponsorship?"
+            )
+            self.assertTrue(reviewed_restricted["application_answer_present"])
+            self.assertEqual(reviewed_restricted["status"], "restricted")
+            self.assertEqual(reviewed_restricted["proposed_answer"], "Yes")
+            self.assertEqual(reviewed_restricted["source"]["type"], "user")
+            self.assertTrue(reviewed_restricted["requires_user_confirmation"])
+            self.assertFalse(reviewed_restricted["auto_reusable"])
+            self.assertEqual(reviewed_restricted["record"], record_before)
+            restricted_suggestion = reviewed_restricted["suggestion"]
+            self.assertEqual(restricted_suggestion["answer"], "No")
+            self.assertEqual(restricted_suggestion["status"], "restricted")
+            self.assertTrue(restricted_suggestion["read_only"])
+            self.assertTrue(restricted_suggestion["requires_explicit_user_action"])
+            self.assertFalse(restricted_suggestion["auto_reusable"])
+            self.assertEqual(
+                wf.load_workflow_state(root)["opportunities"][key],
+                entry_before,
+            )
+            self.assertEqual(state_path.read_bytes(), workflow_before)
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+
+            # Applying the restricted suggestion explicitly follows per-use confirmation policy.
+            explicit_restricted = wf.save_question_answer(
+                root, key, "Do you require visa sponsorship?", "No"
+            )
+            self.assertEqual(explicit_restricted["status"], "restricted")
+            confirmed_restricted = wf.confirm_question_for_job(
+                root, key, "Do you require visa sponsorship?",
+                approve=True, answer="No",
+            )
+            self.assertTrue(confirmed_restricted["ok"])
+            self.assertEqual(confirmed_restricted["status"], "confirmed_for_job")
+            self.assertFalse(confirmed_restricted["auto_reusable"])
+            self.assertTrue(confirmed_restricted["record"]["sensitive"])
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+            self.assertEqual(banks.list_answers(root=root), bank_entries_before)
+
     def test_questions_reviewed_requires_explicit_confirmation_and_resolution(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = make_root(temp_dir)
@@ -805,6 +943,43 @@ class TerminalWorkflowTests(unittest.TestCase):
             record_refused = run_cli("workflow.py", "record-submission", key, env=env)
             self.assertEqual(record_refused.returncode, 1)
             self.assertEqual((ROOT / "my_profile").exists(), default_profile_existed)
+
+    def test_cli_review_question_separates_existing_answer_from_suggestion(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+            key = discovered["opportunities"][0]["workflow_key"]
+            banks.add_question("Willing to relocate?", "Yes", root=root)
+            self.assertTrue(banks.approve_answer("Willing to relocate?", root=root)["ok"])
+            saved = wf.save_question_answer(
+                root, key, "Are you willing to relocate?", "No"
+            )
+            self.assertTrue(saved["ok"])
+            entry_before = copy.deepcopy(
+                wf.load_workflow_state(root)["opportunities"][key]
+            )
+            bank_path = profile_paths.answers_path(root)
+            bank_before = bank_path.read_bytes()
+            env = {**os.environ, profile_paths.ENV_VAR: str(root),
+                   "PYTHONDONTWRITEBYTECODE": "1"}
+            reviewed = run_cli(
+                "workflow.py", "review-question", key, "Are you willing to relocate?",
+                env=env,
+            )
+            self.assertEqual(reviewed.returncode, 0, reviewed.stderr)
+            payload = json.loads(reviewed.stdout)
+            self.assertTrue(payload["application_answer_present"])
+            self.assertEqual(payload["proposed_answer"], "No")
+            self.assertEqual(payload["source"]["type"], "user")
+            self.assertEqual(payload["status"], "needs_review")
+            self.assertFalse(payload["auto_reusable"])
+            self.assertTrue(payload["suggestion"]["read_only"])
+            self.assertEqual(payload["suggestion"]["answer"], "Yes")
+            self.assertTrue(payload["suggestion"]["requires_explicit_user_action"])
+            self.assertEqual(
+                wf.load_workflow_state(root)["opportunities"][key], entry_before
+            )
+            self.assertEqual(bank_path.read_bytes(), bank_before)
 
     def test_cli_adapters_redact_local_paths(self):
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -509,6 +509,44 @@ class PreferencesProfileReadinessTests(unittest.TestCase):
             self.assertEqual(saved_single["preferences"]["employment_types"], ["contract"])
             self.assertEqual(saved_single["validation"]["warnings"], [])
 
+    def test_questionnaire_api_catalog_employment_type_save_clear_preserves_custom(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir, profile=PROFILE)
+            seeded = preferences_service.update_preferences({
+                "employment_types": ["full-time", "Custom Role", " either "],
+                "employment_type_preference": "contract",
+            }, root=root)
+            self.assertTrue(seeded["ok"], seeded)
+            status, saved = call(root, "POST", "/api/questionnaire/answers", {
+                "question_id": "preferences.preferred_employment_types",
+                "value": ["part_time", "contract"],
+            })
+            self.assertEqual(status, 200, saved)
+            self.assertTrue(saved["ok"], saved)
+            stored = preferences_service.load_preferences(root)
+            self.assertEqual(stored["employment_types"], [
+                "Custom Role", " either ", "part_time", "contract",
+            ])
+            self.assertEqual(stored["employment_type_preference"], "contract")
+
+            status, cleared = call(root, "DELETE", "/api/questionnaire/answers", {
+                "question_id": "preferences.preferred_employment_types",
+            })
+            self.assertEqual(status, 200, cleared)
+            self.assertTrue(cleared["ok"], cleared)
+            self.assertTrue(cleared["cleared"])
+            stored = preferences_service.load_preferences(root)
+            self.assertEqual(stored["employment_types"], ["Custom Role", " either "])
+            self.assertEqual(stored["employment_type_preference"], "contract")
+            status, loaded = call(root, "GET", "/api/preferences")
+            self.assertEqual(status, 200, loaded)
+            self.assertEqual(loaded["preferences"]["employment_types"],
+                             ["Custom Role", " either "])
+            self.assertTrue(any(
+                "either" in warning.lower() and "employment_types" in warning.lower()
+                for warning in loaded["validation"]["warnings"]
+            ))
+
     def test_profile_get_save_validation_and_safe_rejection(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = make_root(temp_dir, profile=PROFILE)

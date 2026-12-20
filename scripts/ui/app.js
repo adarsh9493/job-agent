@@ -20,6 +20,7 @@ const state = {
   questionnaireExpanded: {},
   toastTimer: null,
   opportunityKey: null,
+  reviewSuggestion: null,
 };
 
 let lastRouteHref = null;
@@ -6212,7 +6213,35 @@ function buildQuestionsSection(detail, base, reload) {
   if (!questions.length) {
     section.appendChild(el("p", { class: "small muted", text: locked ? "No application questions were tracked for this submitted application." : "No application questions are tracked yet. Add a question and check the Answer Bank." }));
   }
-  for (const record of questions) section.appendChild(renderQuestionRecord(record, detail, base, reload, messageMount, locked));
+  for (const record of questions) {
+    section.appendChild(renderQuestionRecord(record, detail, base, reload, messageMount, locked));
+  }
+  const reviewNotice = state.reviewSuggestion;
+  if (reviewNotice
+      && String(reviewNotice.workflowKey || "") === String(detail.workflow_key || "")) {
+    const notice = el("div", {
+      class: "sub-section answer-bank-review-notice",
+      dataset: { reviewNotice: "true" },
+    });
+    notice.appendChild(el("h3", { text: "Answer Bank review result" }));
+    notice.appendChild(el("p", {
+      class: "small",
+      text: `Existing application answer preserved for "${reviewNotice.question}": ${reviewNotice.existingAnswer || "(none)"} (${reviewNotice.existingStatus || "needs_review"}).`,
+    }));
+    if (reviewNotice.suggestion) {
+      const suggestion = reviewNotice.suggestion;
+      notice.appendChild(inlineAlert(
+        `Read-only Answer Bank suggestion (not applied): ${suggestion.answer || ""} (${suggestion.status || "unknown"}${suggestion.score !== undefined ? ", relevance " + suggestion.score : ""}). Applying it requires explicit save/confirmation for this application.`,
+        "info"
+      ));
+    } else {
+      notice.appendChild(el("p", {
+        class: "small muted",
+        text: "No Answer Bank suggestion is available for this question.",
+      }));
+    }
+    section.appendChild(notice);
+  }
   if (locked) return section;
   const questionInput = el("input", { type: "text", attrs: { placeholder: "e.g., Are you authorized to work in this country?", "aria-label": "New application question" } });
   const checkButton = button("Check Answer Bank", "button button-secondary", async () => {
@@ -6225,13 +6254,31 @@ function buildQuestionsSection(detail, base, reload) {
     checkButton.disabled = true;
     try {
       const result = await api("POST", `${base}/questions/review`, { question });
-      const notes = {
-        approved: "Approved relevant answer found — review it and confirm for this application.",
-        restricted: "Restricted/legal question: requires explicit per-application confirmation.",
-        needs_confirmation: "Answer Bank candidate is not approved or has low relevance; provide or confirm an answer.",
-        new_question: "No suitable Answer Bank answer; enter your answer.",
-      };
-      showToast(notes[result.status] || "Question saved for review.", "success");
+      const suggestion = result.suggestion || result.answer_bank_suggestion || null;
+      if (result.application_answer_present) {
+        state.reviewSuggestion = {
+          workflowKey: detail.workflow_key || "",
+          question: result.question || question,
+          existingAnswer: result.proposed_answer || "",
+          existingStatus: result.status || "",
+          suggestion: (suggestion && suggestion.available) ? suggestion : null,
+        };
+        showToast(
+          suggestion && suggestion.available
+            ? "Existing application answer preserved; read-only Answer Bank suggestion shown separately."
+            : "Existing application answer preserved; no Answer Bank suggestion available.",
+          "success"
+        );
+      } else {
+        state.reviewSuggestion = null;
+        const notes = {
+          approved: "Approved relevant answer found - review it and confirm for this application.",
+          restricted: "Restricted/legal question: requires explicit per-application confirmation.",
+          needs_confirmation: "Answer Bank candidate is not approved or has low relevance; provide or confirm an answer.",
+          new_question: "No suitable Answer Bank answer; enter your answer.",
+        };
+        showToast(notes[result.status] || "Question saved for review.", "success");
+      }
       reload();
     } catch (error) {
       messageMount.appendChild(inlineAlert(errorMessage(error), "error"));
@@ -6309,6 +6356,11 @@ function renderQuestionRecord(record, detail, base, reload, messageMount, locked
       clear(actionMount);
       try {
         await api("POST", `${base}/questions/${path}`, payload);
+        if (state.reviewSuggestion
+            && state.reviewSuggestion.question === question
+            && String(state.reviewSuggestion.workflowKey || "") === String(detail.workflow_key || "")) {
+          state.reviewSuggestion = null;
+        }
         showToast(successMessage, "success");
         reload();
       } catch (error) {

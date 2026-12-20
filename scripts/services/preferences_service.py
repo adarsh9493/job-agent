@@ -58,6 +58,40 @@ def normalize_employment_types(values) -> list[str]:
     return normalized
 
 
+def merge_catalog_employment_types(existing, selected, *, clearing: bool = False) -> list[str]:
+    """Apply catalog-supported employment type choices while preserving custom/legacy values.
+
+    Catalog values and recognized legacy spellings (for example ``full-time``/``full time``)
+    belong to the catalog-controlled selection. Unknown/custom values and legacy ``either``
+    stay in the stored list untouched and are never silently removed by catalog save or clear.
+    """
+    existing_list = existing if isinstance(existing, list) else []
+    selected_values: list[str] = []
+    if not clearing and isinstance(selected, list):
+        for item in selected:
+            mapped = normalize_employment_type(item) if isinstance(item, str) else ""
+            if mapped in _CANONICAL_EMPLOYMENT_TYPES and mapped not in selected_values:
+                selected_values.append(mapped)
+    selected_set = set(selected_values)
+    output: list = []
+    emitted: set[str] = set()
+    for item in existing_list:
+        if isinstance(item, str):
+            mapped = normalize_employment_type(item)
+            if mapped in _CANONICAL_EMPLOYMENT_TYPES:
+                if mapped in selected_set and mapped not in emitted:
+                    output.append(item)
+                    emitted.add(mapped)
+                continue
+        # Unknown/custom entries (including legacy 'either') are preserved verbatim.
+        output.append(item)
+    for mapped in selected_values:
+        if mapped not in emitted:
+            output.append(mapped)
+            emitted.add(mapped)
+    return output
+
+
 def normalize_employment_type_preference(value):
     """Return canonical employment_type_preference or None when unset/invalid."""
     if value is None or not isinstance(value, str) or not value.strip():

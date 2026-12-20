@@ -246,6 +246,88 @@ class BrowserSmokeTests(unittest.TestCase):
                 server.server_close()
                 thread.join(timeout=5)
 
+    def test_review_existing_application_answer_shows_separate_suggestion_in_browser(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, key = _seeded_profile(temp_dir)
+            self.assertTrue(banks.add_question(
+                "Are you willing to relocate?", "Yes", root=root
+            )["ok"])
+            self.assertTrue(banks.approve_answer(
+                "Are you willing to relocate?", root=root
+            )["ok"])
+            saved = wf.save_question_answer(
+                root, key, "Are you willing to relocate?", "No"
+            )
+            self.assertTrue(saved["ok"], saved)
+            entry_before = copy.deepcopy(
+                wf.load_workflow_state(root)["opportunities"][key]
+            )
+            bank_path = profile_paths.answers_path(root)
+            bank_before = bank_path.read_bytes()
+            server = ui_server.create_server(root=root, port=0)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    try:
+                        browser = playwright.chromium.launch(headless=True)
+                    except Exception:
+                        self.skipTest("Chromium is not available for browser smoke test")
+                    page = browser.new_page()
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.on("console", lambda message: errors.append(message.text)
+                            if message.type == "error" else None)
+                    page.set_default_timeout(20000)
+                    page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
+                    page.wait_for_selector("text=Discovered opportunities")
+                    page.get_by_role("button", name="Find Jobs", exact=True).click()
+                    page.wait_for_selector("text=Run job discovery")
+                    page.wait_for_selector("text=ADAS Validation Engineer")
+                    page.locator(
+                        ".opportunity-card", has_text="ADAS Validation Engineer"
+                    ).first.get_by_role("button", name="Open opportunity").click()
+                    page.wait_for_selector("text=Opportunity workspace")
+                    page.wait_for_selector("text=Application questions")
+                    card = page.locator(
+                        ".question-card", has_text="Are you willing to relocate?"
+                    ).first
+                    self.assertEqual(card.locator("textarea").input_value(), "No")
+                    page.locator(
+                        "input[aria-label='New application question']"
+                    ).fill("Are you willing to relocate?")
+                    page.get_by_role("button", name="Check Answer Bank").click()
+                    page.wait_for_selector(".answer-bank-review-notice", timeout=15000)
+                    notice = page.locator(".answer-bank-review-notice")
+                    notice_text = notice.inner_text()
+                    self.assertIn("Existing application answer preserved", notice_text)
+                    self.assertIn("No", notice_text)
+                    self.assertIn("Read-only Answer Bank suggestion (not applied)",
+                                  notice_text)
+                    self.assertIn("Yes", notice_text)
+                    self.assertIn("explicit save/confirmation", notice_text)
+                    self.assertEqual(notice.locator("button").count(), 0)
+                    card = page.locator(
+                        ".question-card", has_text="Are you willing to relocate?"
+                    ).first
+                    self.assertEqual(card.locator("textarea").input_value(), "No")
+                    self.assertEqual(
+                        wf.load_workflow_state(root)["opportunities"][key],
+                        entry_before,
+                    )
+                    self.assertEqual(bank_path.read_bytes(), bank_before)
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+
     def test_discovery_tailoring_questions_submission_tracker_flow_in_browser(self):
         try:
             from playwright.sync_api import sync_playwright

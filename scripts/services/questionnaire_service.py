@@ -1354,10 +1354,17 @@ def get_questionnaire(root=None, **kwargs) -> dict:
 
 # --------------------------------------------------------------------- answer writes
 def _authoritative_preference_value(question: dict, normalized: dict | None,
-                                    *, clearing: bool):
+                                    *, clearing: bool, ctx=None):
     source = question["profile_source"]
     key = source.split(".", 1)[1]
     if clearing:
+        if key == "employment_types" and ctx is not None:
+            existing = ctx.preferences.get("employment_types") if isinstance(
+                ctx.preferences, dict
+            ) else []
+            return preferences_service.merge_catalog_employment_types(
+                existing, [], clearing=True
+            )
         if key in LIST_PREFERENCE_KEYS:
             return []
         if key in BOOL_PREFERENCE_KEYS or key in SCALAR_PREFERENCE_KEYS \
@@ -1367,7 +1374,15 @@ def _authoritative_preference_value(question: dict, normalized: dict | None,
     answer_type = question.get("answer_type")
     if key in LIST_PREFERENCE_KEYS:
         if answer_type == "multi_choice":
-            return list(normalized["value"])
+            selected = list(normalized["value"])
+            if key == "employment_types" and ctx is not None:
+                existing = ctx.preferences.get("employment_types") if isinstance(
+                    ctx.preferences, dict
+                ) else []
+                return preferences_service.merge_catalog_employment_types(
+                    existing, selected
+                )
+            return selected
         if answer_type == "text":
             lines = [line.strip() for line in str(normalized["answer"]).splitlines()
                      if line.strip()]
@@ -1452,7 +1467,9 @@ def _write_authoritative_value(question: dict, normalized: dict | None, ctx: _Co
                 ),
             }
         if origin == "preferences":
-            value = _authoritative_preference_value(question, normalized, clearing=clearing)
+            value = _authoritative_preference_value(
+                question, normalized, clearing=clearing, ctx=ctx
+            )
             updated = preferences_service.update_preferences({source.split(".", 1)[1]: value},
                                                              root=ctx.root)
             if not updated.get("ok"):
