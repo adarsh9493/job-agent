@@ -263,6 +263,15 @@ class BrowserSmokeTests(unittest.TestCase):
                 root, key, "Are you willing to relocate?", "No"
             )
             self.assertTrue(saved["ok"], saved)
+            # Legacy/incomplete source metadata with a saved application answer must still
+            # be displayed and preserved as the application answer, not a pure suggestion.
+            state = wf.load_workflow_state(root)
+            legacy_record = next(
+                record for record in state["opportunities"][key]["questions"]
+                if record["question"] == "Are you willing to relocate?"
+            )
+            legacy_record["source"] = {"type": "user_input", "status": "legacy"}
+            wf.save_workflow_state(state, root)
             entry_before = copy.deepcopy(
                 wf.load_workflow_state(root)["opportunities"][key]
             )

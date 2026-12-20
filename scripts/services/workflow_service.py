@@ -2812,18 +2812,20 @@ def _record_has_application_answer(record) -> bool:
     """True when a workflow question record contains an application-specific answer."""
     if not isinstance(record, dict):
         return False
-    saved = record.get("proposed_answer") or record.get("answer")
-    has_saved = isinstance(saved, str) and bool(saved.strip())
+    has_saved = any(
+        isinstance(record.get(field), str) and bool(record.get(field).strip())
+        for field in ("proposed_answer", "answer")
+    )
+    if not has_saved:
+        return False
+    if record.get("confirmed_for_job") is True or record.get("status") == "confirmed_for_job":
+        return True
     source = record.get("source")
     source_type = str(source.get("type") or "") if isinstance(source, dict) else ""
-    if source_type in ("user", "per_use_confirmation"):
-        return has_saved
-    if record.get("confirmed_for_job") is True or record.get("status") == "confirmed_for_job":
-        return has_saved
-    if source_type in ("answer_bank", "user_input"):
-        return False
-    # Unknown/missing source metadata: preserve any saved answer rather than overwrite it.
-    return has_saved
+    # Pure Answer Bank suggestions are positively identified by their answer_bank source.
+    # Legacy/incomplete user_input and unknown/missing/malformed source metadata with a saved
+    # answer stay conservatively protected as application-specific answers.
+    return source_type != "answer_bank"
 
 
 def _review_answer_bank_suggestion(matches: list, sensitive: bool,

@@ -764,6 +764,248 @@ class AnswerBankWorkflowTests(unittest.TestCase):
             self.assertEqual(bank_path.read_bytes(), bank_before)
             self.assertEqual(banks.list_answers(root=root), bank_entries_before)
 
+    def test_review_question_preserves_legacy_user_input_and_ambiguous_answers(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+            key = discovered["opportunities"][0]["workflow_key"]
+            question = "Are you willing to relocate?"
+            banks.add_question(question, "Yes", root=root)
+            self.assertTrue(banks.approve_answer(question, root=root)["ok"])
+            restricted_question = "Do you require visa sponsorship?"
+            banks.add_question(restricted_question, "No", root=root)
+            bank_path = profile_paths.answers_path(root)
+            bank_before = bank_path.read_bytes()
+            bank_entries_before = copy.deepcopy(banks.list_answers(root=root))
+            state_path = profile_paths.workflow_path(root)
+
+            def persist_questions(records):
+                state = wf.load_workflow_state(root)
+                state["opportunities"][key]["questions"] = copy.deepcopy(records)
+                wf.save_workflow_state(state, root)
+                entry = copy.deepcopy(
+                    wf.load_workflow_state(root)["opportunities"][key]
+                )
+                self.assertEqual(entry["questions"], records)
+                return entry, state_path.read_bytes()
+
+            # Exact independent-audit failure: legacy user_input record with a saved answer
+            # must not be overwritten by an approved global Answer Bank answer.
+            legacy_record = {
+                "question": question,
+                "proposed_answer": "No",
+                "source": {"type": "user_input", "status": "legacy"},
+                "status": "needs_review",
+                "requires_user_confirmation": True,
+                "auto_reusable": False,
+                "confirmed_for_job": False,
+            }
+            entry_before, workflow_before = persist_questions([legacy_record])
+            record_before = copy.deepcopy(entry_before["questions"][0])
+            reviewed = wf.review_question(root, key, question)
+            self.assertTrue(reviewed["ok"])
+            self.assertTrue(reviewed["application_answer_present"])
+            self.assertTrue(reviewed["existing_application_answer"])
+            self.assertEqual(reviewed["proposed_answer"], "No")
+            self.assertEqual(reviewed["source"], legacy_record["source"])
+            self.assertEqual(reviewed["status"], "needs_review")
+            self.assertTrue(reviewed["requires_user_confirmation"])
+            self.assertFalse(reviewed["auto_reusable"])
+            self.assertFalse(reviewed["confirmed_for_job"])
+            self.assertEqual(reviewed["record"], record_before)
+            self.assertTrue(reviewed["suggestion"]["read_only"])
+            self.assertTrue(reviewed["suggestion"]["requires_explicit_user_action"])
+            self.assertFalse(reviewed["suggestion"]["auto_reusable"])
+            self.assertEqual(reviewed["suggestion"]["answer"], "Yes")
+            self.assertEqual(reviewed["answer_bank_suggestion"], reviewed["suggestion"])
+            self.assertEqual(
+                wf.load_workflow_state(root)["opportunities"][key], entry_before
+            )
+            self.assertEqual(state_path.read_bytes(), workflow_before)
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+            for _ in range(2):
+                repeated = wf.review_question(root, key, question)
+                self.assertEqual(repeated["proposed_answer"], "No")
+                self.assertEqual(repeated["source"], legacy_record["source"])
+                self.assertEqual(repeated["status"], "needs_review")
+                self.assertFalse(repeated["auto_reusable"])
+                self.assertEqual(repeated["record"], record_before)
+                self.assertEqual(repeated["suggestion"]["answer"], "Yes")
+                self.assertTrue(repeated["suggestion"]["read_only"])
+                self.assertEqual(
+                    wf.load_workflow_state(root)["opportunities"][key], entry_before
+                )
+                self.assertEqual(state_path.read_bytes(), workflow_before)
+                self.assertEqual(bank_path.read_bytes(), bank_before)
+
+            # Legacy `answer` field (no proposed_answer) is a recognized saved answer field.
+            legacy_answer_record = {
+                "question": question,
+                "answer": "Sometimes",
+                "source": {"type": "user_input", "status": "legacy"},
+                "status": "needs_review",
+                "requires_user_confirmation": True,
+                "auto_reusable": False,
+                "confirmed_for_job": False,
+            }
+            entry_before, workflow_before = persist_questions([legacy_answer_record])
+            reviewed = wf.review_question(root, key, question)
+            self.assertTrue(reviewed["application_answer_present"])
+            self.assertEqual(reviewed["proposed_answer"], "Sometimes")
+            self.assertEqual(reviewed["source"], legacy_answer_record["source"])
+            self.assertEqual(reviewed["record"], legacy_answer_record)
+            self.assertEqual(reviewed["suggestion"]["answer"], "Yes")
+            self.assertTrue(reviewed["suggestion"]["read_only"])
+            self.assertEqual(
+                wf.load_workflow_state(root)["opportunities"][key], entry_before
+            )
+            self.assertEqual(state_path.read_bytes(), workflow_before)
+
+            # Empty legacy answer is not an application answer; normal fresh suggestion
+            # behavior and pure Answer Bank suggestion records remain intact.
+            empty_record = {
+                "question": question,
+                "proposed_answer": "   ",
+                "answer": "",
+                "source": {"type": "user_input", "status": "required"},
+                "status": "new_question",
+                "requires_user_confirmation": True,
+                "auto_reusable": False,
+                "confirmed_for_job": False,
+            }
+            persist_questions([empty_record])
+            fresh = wf.review_question(root, key, question)
+            self.assertEqual(fresh["status"], "approved")
+            self.assertTrue(fresh["auto_reusable"])
+            self.assertEqual(fresh["proposed_answer"], "Yes")
+            self.assertEqual(fresh["source"]["type"], "answer_bank")
+            self.assertFalse(fresh["application_answer_present"])
+            pure_record = copy.deepcopy(
+                wf.load_workflow_state(root)["opportunities"][key]["questions"][0]
+            )
+            self.assertEqual(pure_record["source"]["type"], "answer_bank")
+            self.assertEqual(pure_record["status"], "approved")
+            self.assertTrue(pure_record["auto_reusable"])
+            self.assertFalse(wf._record_has_application_answer(pure_record))
+            pure_again = wf.review_question(root, key, question)
+            self.assertEqual(pure_again["status"], "approved")
+            self.assertTrue(pure_again["auto_reusable"])
+            self.assertEqual(pure_again["proposed_answer"], "Yes")
+
+            # Unknown/incomplete/missing source metadata with a saved answer is protected.
+            missing_source = object()
+            source_variants = [
+                ("unknown type", {"type": "legacy_contract"}),
+                ("incomplete empty", {}),
+                ("incomplete status only", {"status": "legacy"}),
+                ("unknown type None", {"type": None}),
+                ("null source", None),
+                ("missing source", missing_source),
+            ]
+            for label, source in source_variants:
+                with self.subTest(source=label):
+                    record = {
+                        "question": question,
+                        "proposed_answer": "No",
+                        "status": "needs_review",
+                        "requires_user_confirmation": True,
+                        "auto_reusable": False,
+                        "confirmed_for_job": False,
+                    }
+                    if source is not missing_source:
+                        record["source"] = source
+                    entry_before, workflow_before = persist_questions([record])
+                    reviewed = wf.review_question(root, key, question)
+                    self.assertTrue(reviewed["application_answer_present"])
+                    self.assertTrue(reviewed["existing_application_answer"])
+                    self.assertEqual(reviewed["proposed_answer"], "No")
+                    self.assertEqual(reviewed["status"], "needs_review")
+                    self.assertFalse(reviewed["auto_reusable"])
+                    self.assertEqual(reviewed["record"], record)
+                    self.assertEqual(reviewed["suggestion"]["answer"], "Yes")
+                    self.assertTrue(reviewed["suggestion"]["read_only"])
+                    self.assertEqual(
+                        wf.load_workflow_state(root)["opportunities"][key],
+                        entry_before,
+                    )
+                    self.assertEqual(state_path.read_bytes(), workflow_before)
+
+            # Restricted legacy saved answer remains restricted and is not replaced.
+            restricted_record = {
+                "question": restricted_question,
+                "proposed_answer": "Yes",
+                "source": {"type": "user_input", "status": "legacy"},
+                "status": "restricted",
+                "requires_user_confirmation": True,
+                "auto_reusable": False,
+                "sensitive": True,
+                "confirmed_for_job": False,
+            }
+            entry_before, workflow_before = persist_questions([restricted_record])
+            reviewed = wf.review_question(root, key, restricted_question)
+            self.assertTrue(reviewed["application_answer_present"])
+            self.assertEqual(reviewed["status"], "restricted")
+            self.assertEqual(reviewed["proposed_answer"], "Yes")
+            self.assertEqual(reviewed["source"], restricted_record["source"])
+            self.assertTrue(reviewed["requires_user_confirmation"])
+            self.assertFalse(reviewed["auto_reusable"])
+            self.assertEqual(reviewed["record"], restricted_record)
+            self.assertEqual(reviewed["suggestion"]["answer"], "No")
+            self.assertEqual(reviewed["suggestion"]["status"], "restricted")
+            self.assertTrue(reviewed["suggestion"]["read_only"])
+            self.assertEqual(
+                wf.load_workflow_state(root)["opportunities"][key], entry_before
+            )
+            self.assertEqual(state_path.read_bytes(), workflow_before)
+
+            # Stale legacy confirmation is demoted without replacing the saved answer.
+            stale_record = {
+                "question": question,
+                "proposed_answer": "No",
+                "source": {"type": "user_input", "status": "legacy"},
+                "status": "approved",
+                "requires_user_confirmation": False,
+                "auto_reusable": False,
+                "confirmed_for_job": True,
+                "confirmed_at": "2026-12-14T00:00:00",
+                "jd_fingerprint": "stale-fingerprint",
+            }
+            persist_questions([stale_record])
+            stale = wf.review_question(root, key, question)
+            self.assertEqual(stale["status"], "needs_review")
+            self.assertEqual(stale["proposed_answer"], "No")
+            self.assertEqual(stale["source"], stale_record["source"])
+            self.assertTrue(stale["requires_user_confirmation"])
+            self.assertFalse(stale["auto_reusable"])
+            self.assertFalse(stale["confirmed_for_job"])
+            self.assertEqual(stale["record"]["proposed_answer"], "No")
+            self.assertEqual(stale["record"]["source"], stale_record["source"])
+            self.assertEqual(stale["record"]["jd_fingerprint"], "")
+            self.assertFalse(stale["record"]["confirmed_for_job"])
+            self.assertEqual(stale["suggestion"]["answer"], "Yes")
+            self.assertTrue(stale["suggestion"]["read_only"])
+
+            # A submission-locked opportunity refuses review without rewriting legacy state.
+            entry_before, _ = persist_questions([legacy_record])
+            state = wf.load_workflow_state(root)
+            state["opportunities"][key]["state"] = wf.STAGE_SUBMITTED
+            state["opportunities"][key].setdefault("submission", {})["submitted"] = True
+            wf.save_workflow_state(state, root)
+            locked_entry = copy.deepcopy(
+                wf.load_workflow_state(root)["opportunities"][key]
+            )
+            locked_bytes = state_path.read_bytes()
+            locked = wf.review_question(root, key, question)
+            self.assertFalse(locked["ok"])
+            self.assertTrue(locked.get("locked"))
+            self.assertEqual(locked.get("code"), "submission_locked")
+            self.assertEqual(
+                wf.load_workflow_state(root)["opportunities"][key], locked_entry
+            )
+            self.assertEqual(state_path.read_bytes(), locked_bytes)
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+            self.assertEqual(banks.list_answers(root=root), bank_entries_before)
+
     def test_questions_reviewed_requires_explicit_confirmation_and_resolution(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = make_root(temp_dir)
@@ -979,6 +1221,60 @@ class TerminalWorkflowTests(unittest.TestCase):
             self.assertEqual(
                 wf.load_workflow_state(root)["opportunities"][key], entry_before
             )
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+
+    def test_cli_review_question_preserves_legacy_user_input_answer(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+            key = discovered["opportunities"][0]["workflow_key"]
+            question = "Are you willing to relocate?"
+            banks.add_question(question, "Yes", root=root)
+            self.assertTrue(banks.approve_answer(question, root=root)["ok"])
+            state = wf.load_workflow_state(root)
+            record = {
+                "question": question,
+                "proposed_answer": "No",
+                "source": {"type": "user_input", "status": "legacy"},
+                "status": "needs_review",
+                "requires_user_confirmation": True,
+                "auto_reusable": False,
+                "confirmed_for_job": False,
+            }
+            state["opportunities"][key]["questions"] = [copy.deepcopy(record)]
+            wf.save_workflow_state(state, root)
+            entry_before = copy.deepcopy(
+                wf.load_workflow_state(root)["opportunities"][key]
+            )
+            state_path = profile_paths.workflow_path(root)
+            workflow_before = state_path.read_bytes()
+            bank_path = profile_paths.answers_path(root)
+            bank_before = bank_path.read_bytes()
+            env = {**os.environ, profile_paths.ENV_VAR: str(root),
+                   "PYTHONDONTWRITEBYTECODE": "1"}
+            reviewed = run_cli(
+                "workflow.py", "review-question", key, question, env=env
+            )
+            self.assertEqual(reviewed.returncode, 0, reviewed.stderr)
+            payload = json.loads(reviewed.stdout)
+            self.assertTrue(payload["application_answer_present"])
+            self.assertTrue(payload["existing_application_answer"])
+            self.assertEqual(payload["proposed_answer"], "No")
+            self.assertEqual(payload["source"], record["source"])
+            self.assertEqual(payload["status"], "needs_review")
+            self.assertTrue(payload["requires_user_confirmation"])
+            self.assertFalse(payload["auto_reusable"])
+            self.assertFalse(payload["confirmed_for_job"])
+            self.assertEqual(payload["record"], record)
+            self.assertTrue(payload["suggestion"]["read_only"])
+            self.assertTrue(payload["suggestion"]["requires_explicit_user_action"])
+            self.assertFalse(payload["suggestion"]["auto_reusable"])
+            self.assertEqual(payload["suggestion"]["answer"], "Yes")
+            self.assertEqual(payload["answer_bank_suggestion"], payload["suggestion"])
+            self.assertEqual(
+                wf.load_workflow_state(root)["opportunities"][key], entry_before
+            )
+            self.assertEqual(state_path.read_bytes(), workflow_before)
             self.assertEqual(bank_path.read_bytes(), bank_before)
 
     def test_cli_adapters_redact_local_paths(self):
