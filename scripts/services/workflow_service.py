@@ -10,6 +10,7 @@ a browser or submits an application; submission can only be recorded after expli
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import json
 import os
@@ -18,6 +19,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
 
@@ -45,6 +48,61 @@ from . import (  # noqa: E402
 SCHEMA_VERSION = 1
 ROOT = profile_paths.ROOT
 BUILD_ALL = ROOT / "scripts" / "tailoring" / "build_all.py"
+APPLICATION_ANSWER_MARKER = "applied_to_application"
+_WORKFLOW_LOCKS = threading.local()
+
+
+@contextmanager
+def _workflow_mutation_lock(root=None):
+    """Serialize workflow read-modify-write mutations across threads and processes.
+
+    Lock order: the workflow state lock is the outermost workflow mutation lock. Any
+    nested workflow mutation called by the same thread for the same profile reuses it;
+    callers must not acquire another workflow lock for a different profile while
+    holding this one.
+    """
+    path = profile_paths.workflow_path(root)
+    try:
+        key = str(Path(path).resolve())
+    except OSError:
+        key = str(path)
+    held = getattr(_WORKFLOW_LOCKS, "paths", None)
+    if held is None:
+        held = {}
+        _WORKFLOW_LOCKS.paths = held
+    if held.get(key, 0) > 0:
+        held[key] += 1
+        try:
+            yield
+        finally:
+            held[key] -= 1
+            if held[key] <= 0:
+                held.pop(key, None)
+        return
+    with storage.file_lock(path):
+        held[key] = 1
+        try:
+            yield
+        finally:
+            held.pop(key, None)
+
+
+def _serialized_workflow_mutation(func):
+    """Run a workflow mutation under the cross-process workflow state lock."""
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        root = kwargs.get("root") if "root" in kwargs else (args[0] if args else None)
+        try:
+            with _workflow_mutation_lock(root):
+                return func(*args, **kwargs)
+        except storage.LockTimeoutError:
+            return {
+                "ok": False,
+                "code": "workflow_lock_timeout",
+                "error": "workflow state is busy with another operation; retry shortly",
+            }
+    return wrapper
+
 
 STAGE_DISCOVERED = "Discovered"
 STAGE_ANALYZED = "Analyzed"
@@ -149,7 +207,7 @@ def _valid_question_record(record) -> bool:
         if field in record and not isinstance(record.get(field), str):
             return False
     for field in ("confirmed_for_job", "requires_user_confirmation", "auto_reusable",
-                  "sensitive"):
+                  "sensitive", APPLICATION_ANSWER_MARKER):
         if field in record and not isinstance(record.get(field), bool):
             return False
     for field in ("proposed_answer", "answer"):
@@ -683,10 +741,11 @@ def load_workflow_state(root=None) -> dict:
 
 
 def save_workflow_state(state: dict, root=None) -> None:
-    state["schema_version"] = SCHEMA_VERSION
-    state["updated_at"] = storage.today()
-    _sanitize_workflow_diagnostics(state, root=root)
-    storage.write_json(profile_paths.workflow_path(root), state)
+    with _workflow_mutation_lock(root):
+        state["schema_version"] = SCHEMA_VERSION
+        state["updated_at"] = storage.today()
+        _sanitize_workflow_diagnostics(state, root=root)
+        storage.write_json(profile_paths.workflow_path(root), state)
 
 
 def _transition(entry: dict, stage: str, note: str = "") -> None:
@@ -1178,6 +1237,8 @@ def _invalidate_after_jd_change(entry: dict, note: str) -> bool:
         )
         if not relevant:
             continue
+        if _question_answer_text(record) is not None:
+            record[APPLICATION_ANSWER_MARKER] = _record_has_application_answer(record)
         record["confirmed_for_job"] = False
         record["confirmed_at"] = ""
         record["jd_fingerprint"] = ""
@@ -1291,6 +1352,7 @@ def _upsert_entry(state: dict, job: dict, jd_text: str, match_result: dict,
     return entry
 
 
+@_serialized_workflow_mutation
 def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=7,
                   today=None, require_fresh=True, jd_fetcher=None, scanner=None,
                   companies=None, profile=None, preferences=None,
@@ -1534,6 +1596,7 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
     }
 
 
+@_serialized_workflow_mutation
 def attach_job_description(root=None, key=None, *, jd_text=None, jd_path=None,
                            today=None, profile=None, preferences=None,
                            candidate_evidence=None, source="manual",
@@ -1891,6 +1954,7 @@ def _write_job_artifacts(entry: dict, folder: Path, root=None) -> dict:
     return written
 
 
+@_serialized_workflow_mutation
 def select_opportunity(root=None, key=None, today=None) -> dict:
     state = load_workflow_state(root)
     entry = state["opportunities"].get(key)
@@ -2179,6 +2243,7 @@ def _cleanup_new_documents(entry: dict, folder: Path, root, existing_paths: set[
             continue
 
 
+@_serialized_workflow_mutation
 def prepare_resume(root=None, key=None, *, builder=None, render=True,
                    today=None) -> dict:
     """Prepare the selected job workspace and generate reviewed resume artifacts."""
@@ -2380,6 +2445,7 @@ def prepare_resume(root=None, key=None, *, builder=None, render=True,
     }
 
 
+@_serialized_workflow_mutation
 def approve_resume(root=None, key=None, approve=False, note="") -> dict:
     if not approve:
         return {"ok": False, "error": "explicit approval required: review the generated resume, "
@@ -2465,6 +2531,7 @@ def _clean_tailoring_config(config) -> tuple[dict | None, str]:
     return cleaned, ""
 
 
+@_serialized_workflow_mutation
 def ensure_tailoring_brief(root=None, key=None, today=None) -> dict:
     """Write the job workspace + tailoring brief from verified evidence without needing config."""
     state = load_workflow_state(root)
@@ -2504,6 +2571,7 @@ def ensure_tailoring_brief(root=None, key=None, today=None) -> dict:
     }
 
 
+@_serialized_workflow_mutation
 def save_tailoring_config(root=None, key=None, config=None, today=None) -> dict:
     """Validate a reviewable tailoring config against verified evidence and store tailoring.json."""
     state = load_workflow_state(root)
@@ -2551,6 +2619,7 @@ def save_tailoring_config(root=None, key=None, config=None, today=None) -> dict:
     return {"ok": True, "workflow_key": key, "config": payload, "validation": validation}
 
 
+@_serialized_workflow_mutation
 def reject_resume(root=None, key=None, note="") -> dict:
     """Return a generated resume to editing without approving it; keeps artifacts/config intact."""
     state = load_workflow_state(root)
@@ -2808,24 +2877,68 @@ def _upsert_question(entry: dict, question: str, update: dict) -> dict:
     return record
 
 
+def _question_answer_text(record) -> str | None:
+    """Return the first non-empty stored answer without rewriting legacy records."""
+    if not isinstance(record, dict):
+        return None
+    for field in ("proposed_answer", "answer"):
+        value = record.get(field)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
+
+
+def _record_is_pure_answer_bank_suggestion(record) -> bool:
+    """True only for the narrow record shapes created for unapplied suggestions."""
+    if not isinstance(record, dict):
+        return False
+    if record.get(APPLICATION_ANSWER_MARKER) is True:
+        return False
+    if record.get("confirmed_for_job") is True or record.get("status") == "confirmed_for_job":
+        return False
+    source = record.get("source")
+    if not isinstance(source, dict) or str(source.get("type") or "") != "answer_bank":
+        return False
+    status = record.get("status")
+    requires = record.get("requires_user_confirmation")
+    auto = record.get("auto_reusable")
+    sensitive = record.get("sensitive")
+    if status == "approved":
+        return requires is False and auto is True and sensitive is not True
+    if status == "needs_confirmation":
+        return requires is True and auto is False and sensitive is not True
+    if status == "restricted":
+        return requires is True and auto is False and sensitive is True
+    return False
+
+
 def _record_has_application_answer(record) -> bool:
     """True when a workflow question record contains an application-specific answer."""
     if not isinstance(record, dict):
         return False
-    has_saved = any(
-        isinstance(record.get(field), str) and bool(record.get(field).strip())
-        for field in ("proposed_answer", "answer")
-    )
-    if not has_saved:
+    if _question_answer_text(record) is None:
         return False
+    marker = record.get(APPLICATION_ANSWER_MARKER)
+    if marker is True:
+        return True
     if record.get("confirmed_for_job") is True or record.get("status") == "confirmed_for_job":
+        return True
+    if marker is not None and not isinstance(marker, bool):
         return True
     source = record.get("source")
     source_type = str(source.get("type") or "") if isinstance(source, dict) else ""
-    # Pure Answer Bank suggestions are positively identified by their answer_bank source.
-    # Legacy/incomplete user_input and unknown/missing/malformed source metadata with a saved
-    # answer stay conservatively protected as application-specific answers.
-    return source_type != "answer_bank"
+    if marker is False:
+        # Respect an explicit unapplied-suggestion marker only while the record still has
+        # pure-suggestion shape; conflicting/corrupt metadata fails closed as an answer.
+        return not _record_is_pure_answer_bank_suggestion(record)
+    if source_type != "answer_bank":
+        return True
+    # Legacy unmarked Answer Bank-origin records with an invalidation history are ambiguous
+    # and must preserve the saved answer rather than being treated as fresh suggestions.
+    if record.get("invalidated_at") or record.get("invalidated_reason"):
+        return True
+    # Positive identification of legacy pure suggestions; all other shapes fail closed.
+    return not _record_is_pure_answer_bank_suggestion(record)
 
 
 def _review_answer_bank_suggestion(matches: list, sensitive: bool,
@@ -2868,6 +2981,7 @@ def _review_answer_bank_suggestion(matches: list, sensitive: bool,
     }
 
 
+@_serialized_workflow_mutation
 def review_question(root=None, key=None, question="", min_relevance=0.75) -> dict:
     """Search the Answer Bank and return a proposal or need for user input (never auto-guesses).
 
@@ -2900,7 +3014,7 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
     }
 
     if existing and _record_has_application_answer(existing):
-        existing_answer = existing.get("proposed_answer") or existing.get("answer")
+        existing_answer = _question_answer_text(existing)
         existing_source = existing.get("source") or {
             "type": "user",
             "status": existing.get("status", "needs_review"),
@@ -2948,6 +3062,7 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
                 "sensitive": stale_sensitive,
                 "confirmed_for_job": False,
                 "confirmed_at": "",
+                APPLICATION_ANSWER_MARKER: True,
                 "reason": "existing application answer preserved; previous confirmation is "
                           "stale or invalid for the current job description and requires "
                           "fresh explicit confirmation",
@@ -2955,7 +3070,7 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
             state["opportunities"][key] = entry
             save_workflow_state(state, root)
 
-        primary_answer = primary.get("proposed_answer") or primary.get("answer")
+        primary_answer = _question_answer_text(primary) or existing_answer
         response = {
             "ok": True,
             "job_key": key,
@@ -2984,8 +3099,8 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
 
     existing_answer = None
     if existing:
-        saved = existing.get("proposed_answer") or existing.get("answer")
-        if isinstance(saved, str) and saved.strip():
+        saved = _question_answer_text(existing)
+        if saved is not None:
             existing_answer = saved.strip()
     existing_source_type = ((existing or {}).get("source") or {}).get("type", "")
     response = {
@@ -3023,6 +3138,7 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
             "sensitive": True,
             "confirmed_for_job": False,
             "confirmed_at": "",
+            APPLICATION_ANSWER_MARKER: False,
             "reason": "legal/immigration/sensitive question requires explicit per-use confirmation",
         }
         message = ("restricted/legal question: ask the user and confirm explicitly for this job; "
@@ -3038,6 +3154,7 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
             "requires_user_confirmation": False,
             "auto_reusable": True,
             "sensitive": False,
+            APPLICATION_ANSWER_MARKER: False,
             "reason": "relevantly matching approved answer",
         }
         message = "approved answer found; show this answer and source to the user"
@@ -3054,6 +3171,7 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
             source = existing.get("source") or {
                 "type": "user", "status": "needs_review", "question": question
             }
+            answer_marker = True
         elif candidate and candidate.get("status") == "approved":
             status = "needs_confirmation"
             reason = f"approved answer score {candidate.get('score')} is below relevance " \
@@ -3061,17 +3179,20 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
             proposed_answer = candidate.get("answer")
             source = {"type": "answer_bank", "question": candidate.get("question"),
                       "status": candidate.get("status"), "score": candidate.get("score")}
+            answer_marker = False
         elif candidate:
             status = "needs_confirmation"
             reason = "candidate answer is not approved; ask the user before reuse"
             proposed_answer = candidate.get("answer")
             source = {"type": "answer_bank", "question": candidate.get("question"),
                       "status": candidate.get("status"), "score": candidate.get("score")}
+            answer_marker = False
         else:
             status = "new_question"
             reason = "no sufficiently relevant approved answer; ask the user for input"
             proposed_answer = None
             source = {"type": "user_input", "status": "required"}
+            answer_marker = False
         update = {
             "status": status,
             "proposed_answer": proposed_answer,
@@ -3079,6 +3200,7 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
             "requires_user_confirmation": True,
             "auto_reusable": False,
             "sensitive": False,
+            APPLICATION_ANSWER_MARKER: answer_marker,
             "reason": reason,
         }
         message = reason
@@ -3097,6 +3219,7 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
     return response
 
 
+@_serialized_workflow_mutation
 def save_question_answer(root=None, key=None, question="", answer="", approve=False) -> dict:
     """Save a per-opportunity application answer without touching the global Answer Bank."""
     question = str(question or "").strip()
@@ -3120,6 +3243,7 @@ def save_question_answer(root=None, key=None, question="", answer="", approve=Fa
         "auto_reusable": False,
         "sensitive": bool(sensitive),
         "confirmed_for_job": False,
+        APPLICATION_ANSWER_MARKER: True,
         "reason": (
             "legal/immigration/sensitive answer saved for this application only as "
             "restricted; explicit per-use confirmation still required and global "
@@ -3156,6 +3280,7 @@ def save_question_answer(root=None, key=None, question="", answer="", approve=Fa
     }
 
 
+@_serialized_workflow_mutation
 def confirm_question_for_job(root=None, key=None, question="", approve=False,
                              answer=None) -> dict:
     """Explicit per-use confirmation kept only in this opportunity's workflow record."""
@@ -3172,8 +3297,8 @@ def confirm_question_for_job(root=None, key=None, question="", approve=False,
     existing = _question_record(entry, question)
     answer_text = str(answer).strip() if isinstance(answer, str) and answer.strip() else None
     if answer_text is None and existing:
-        saved = existing.get("proposed_answer") or existing.get("answer")
-        if isinstance(saved, str) and saved.strip():
+        saved = _question_answer_text(existing)
+        if saved is not None:
             answer_text = saved.strip()
     if answer_text is None:
         # Candidate suggestions from the global bank are read-only proposals.
@@ -3198,6 +3323,7 @@ def confirm_question_for_job(root=None, key=None, question="", approve=False,
         "sensitive": bool(sensitive),
         "confirmed_for_job": True,
         "confirmed_at": _now(),
+        APPLICATION_ANSWER_MARKER: True,
         "reason": "explicit per-use confirmation recorded for this application only; "
                   "global Answer Bank was not changed",
     })
@@ -3211,6 +3337,7 @@ def confirm_question_for_job(root=None, key=None, question="", approve=False,
             "record": copy.deepcopy(record)}
 
 
+@_serialized_workflow_mutation
 def approve_question_answer(root=None, key=None, question="", approve=True) -> dict:
     """Approve/revoke a per-opportunity answer record without touching the global bank."""
     question = str(question or "").strip()
@@ -3237,8 +3364,8 @@ def approve_question_answer(root=None, key=None, question="", approve=True) -> d
         }
     existing_answer = None
     if existing:
-        saved = existing.get("proposed_answer") or existing.get("answer")
-        if isinstance(saved, str) and saved.strip():
+        saved = _question_answer_text(existing)
+        if saved is not None:
             existing_answer = saved.strip()
     if not existing or not existing_answer:
         return {"ok": False, "error": "no saved application answer exists for this question"}
@@ -3255,6 +3382,7 @@ def approve_question_answer(root=None, key=None, question="", approve=True) -> d
             "sensitive": True,
             "confirmed_for_job": False,
             "confirmed_at": "",
+            APPLICATION_ANSWER_MARKER: True,
             "reason": "restricted answer confirmation revoked for this application only",
         }
     elif approve:
@@ -3268,6 +3396,7 @@ def approve_question_answer(root=None, key=None, question="", approve=True) -> d
             "sensitive": False,
             "confirmed_for_job": True,
             "confirmed_at": _now(),
+            APPLICATION_ANSWER_MARKER: True,
             "reason": "answer approved for this application only; global Answer Bank "
                       "was not changed",
         }
@@ -3282,6 +3411,7 @@ def approve_question_answer(root=None, key=None, question="", approve=True) -> d
             "sensitive": False,
             "confirmed_for_job": False,
             "confirmed_at": "",
+            APPLICATION_ANSWER_MARKER: True,
             "reason": "approval revoked for this application only; global Answer Bank "
                       "was not changed",
         }
@@ -3302,6 +3432,7 @@ def approve_question_answer(root=None, key=None, question="", approve=True) -> d
     }
 
 
+@_serialized_workflow_mutation
 def edit_question_answer(root=None, key=None, question="", answer="") -> dict:
     """Edit a per-opportunity answer record without touching the global Answer Bank."""
     question = str(question or "").strip()
@@ -3332,6 +3463,7 @@ def edit_question_answer(root=None, key=None, question="", answer="") -> dict:
         "sensitive": bool(sensitive),
         "confirmed_for_job": False,
         "confirmed_at": "",
+        APPLICATION_ANSWER_MARKER: True,
         "reason": "edited application answer saved for this application only; explicit "
                   "confirmation required and global Answer Bank was not changed",
     })
@@ -3352,6 +3484,7 @@ def edit_question_answer(root=None, key=None, question="", answer="") -> dict:
     }
 
 
+@_serialized_workflow_mutation
 def mark_questions_reviewed(root=None, key=None, confirm=False) -> dict:
     if not confirm:
         return {"ok": False, "error": "explicit confirmation required to mark questions reviewed"}
@@ -3384,6 +3517,7 @@ def mark_questions_reviewed(root=None, key=None, confirm=False) -> dict:
             else ["review/approve the generated resume before submission review"]}
 
 
+@_serialized_workflow_mutation
 def confirm_legal_constraint(root=None, key=None, category="", approve=False, note="") -> dict:
     if not approve:
         return {"ok": False, "error": "explicit user confirmation required for legal/eligibility "
@@ -3458,6 +3592,7 @@ def _submission_blockers(entry: dict, root=None) -> list[str]:
     return blockers
 
 
+@_serialized_workflow_mutation
 def submission_review(root=None, key=None) -> dict:
     state = load_workflow_state(root)
     entry = state["opportunities"].get(key)
@@ -3506,6 +3641,7 @@ def submission_review(root=None, key=None) -> dict:
     }
 
 
+@_serialized_workflow_mutation
 def approve_submission(root=None, key=None, approve=False, note="") -> dict:
     if not approve:
         return {"ok": False, "error": "explicit human approval required before submission"}
@@ -3591,6 +3727,7 @@ def _sync_tracker_for_submission(entry: dict, root=None, note="") -> dict:
         return {"ok": False, "status": "error", "error": safe_error}
 
 
+@_serialized_workflow_mutation
 def record_submission(root=None, key=None, confirm=False, confirmation_file=None,
                       note="") -> dict:
     if not confirm:
@@ -3652,6 +3789,7 @@ def record_submission(root=None, key=None, confirm=False, confirmation_file=None
     )
 
 
+@_serialized_workflow_mutation
 def follow_up(root=None, key=None, note="") -> dict:
     state = load_workflow_state(root)
     entry = state["opportunities"].get(key)

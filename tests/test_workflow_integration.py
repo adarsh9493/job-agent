@@ -7,9 +7,12 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 for sub in ("scripts", "scripts/runtime", "scripts/scan", "scripts/tailoring"):
@@ -1032,6 +1035,468 @@ class AnswerBankWorkflowTests(unittest.TestCase):
             self.assertTrue(done["ok"])
             self.assertEqual(done["workflow_state"], "Application questions reviewed")
 
+    def test_applied_answer_identity_survives_lifecycle_and_jd_changes(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+            key = discovered["opportunities"][0]["workflow_key"]
+            question = "Are you willing to relocate?"
+            banks.add_question(question, "Yes", root=root)
+            self.assertTrue(banks.approve_answer(question, root=root)["ok"])
+            restricted_question = "Do you require visa sponsorship?"
+            banks.add_question(restricted_question, "No", root=root)
+            bank_path = profile_paths.answers_path(root)
+            bank_before = bank_path.read_bytes()
+            bank_entries_before = copy.deepcopy(banks.list_answers(root=root))
+            state_path = profile_paths.workflow_path(root)
+
+            def record_for(q):
+                return next(
+                    record for record in wf.load_workflow_state(root)
+                    ["opportunities"][key]["questions"]
+                    if record["question"] == q
+                )
+
+            # Fresh unapplied suggestion has an explicit suggestion marker.
+            fresh = wf.review_question(root, key, question)
+            self.assertEqual(fresh["status"], "approved")
+            self.assertFalse(fresh["application_answer_present"])
+            pure_record = copy.deepcopy(record_for(question))
+            self.assertIs(pure_record["applied_to_application"], False)
+            self.assertFalse(wf._record_has_application_answer(pure_record))
+            repeated_pure = wf.review_question(root, key, question)
+            self.assertEqual(repeated_pure["status"], "approved")
+            self.assertTrue(repeated_pure["auto_reusable"])
+
+            # Editing/applying the suggestion durably marks it as an application answer.
+            edited = wf.edit_question_answer(root, key, question, "No")
+            self.assertTrue(edited["ok"])
+            self.assertIs(edited["record"]["applied_to_application"], True)
+            entry_after_edit = copy.deepcopy(
+                wf.load_workflow_state(root)["opportunities"][key]
+            )
+            workflow_after_edit = state_path.read_bytes()
+            for _ in range(2):
+                reviewed = wf.review_question(root, key, question)
+                self.assertTrue(reviewed["application_answer_present"])
+                self.assertEqual(reviewed["proposed_answer"], "No")
+                self.assertEqual(reviewed["status"], "needs_review")
+                self.assertFalse(reviewed["auto_reusable"])
+                self.assertTrue(reviewed["record"]["applied_to_application"])
+                self.assertTrue(reviewed["suggestion"]["read_only"])
+                self.assertEqual(reviewed["suggestion"]["answer"], "Yes")
+                self.assertEqual(
+                    wf.load_workflow_state(root)["opportunities"][key],
+                    entry_after_edit,
+                )
+                self.assertEqual(state_path.read_bytes(), workflow_after_edit)
+
+            # Approval and revocation preserve marker and answer identity.
+            approved = wf.approve_question_answer(root, key, question, approve=True)
+            self.assertTrue(approved["ok"])
+            self.assertIs(approved["record"]["applied_to_application"], True)
+            approved_review = wf.review_question(root, key, question)
+            self.assertEqual(approved_review["proposed_answer"], "No")
+            self.assertTrue(approved_review["application_answer_present"])
+            self.assertFalse(approved_review["auto_reusable"])
+            revoked = wf.approve_question_answer(root, key, question, approve=False)
+            self.assertTrue(revoked["ok"])
+            self.assertIs(revoked["record"]["applied_to_application"], True)
+            revoked_review = wf.review_question(root, key, question)
+            self.assertEqual(revoked_review["proposed_answer"], "No")
+            self.assertTrue(revoked_review["application_answer_present"])
+            self.assertFalse(revoked_review["auto_reusable"])
+
+            # Confirmation followed by JD invalidation remains application-specific.
+            confirmed = wf.confirm_question_for_job(
+                root, key, question, approve=True, answer="No"
+            )
+            self.assertTrue(confirmed["ok"])
+            self.assertIs(confirmed["record"]["applied_to_application"], True)
+            changed = wf.attach_job_description(
+                root, key,
+                jd_text=STRONG_JD + "\nPreferred Qualifications:\n- C++ preferred\n",
+            )
+            self.assertTrue(changed["ok"])
+            self.assertTrue(changed["jd_changed"])
+            invalidated_record = copy.deepcopy(record_for(question))
+            self.assertIs(invalidated_record["applied_to_application"], True)
+            self.assertEqual(invalidated_record["proposed_answer"], "No")
+            self.assertFalse(invalidated_record["confirmed_for_job"])
+            self.assertFalse(invalidated_record["auto_reusable"])
+            invalidated_entry = copy.deepcopy(
+                wf.load_workflow_state(root)["opportunities"][key]
+            )
+            invalidated_bytes = state_path.read_bytes()
+            for _ in range(2):
+                reviewed = wf.review_question(root, key, question)
+                self.assertEqual(reviewed["proposed_answer"], "No")
+                self.assertTrue(reviewed["application_answer_present"])
+                self.assertFalse(reviewed["auto_reusable"])
+                self.assertEqual(reviewed["record"], invalidated_record)
+                self.assertTrue(reviewed["suggestion"]["read_only"])
+                self.assertEqual(
+                    wf.load_workflow_state(root)["opportunities"][key],
+                    invalidated_entry,
+                )
+                self.assertEqual(state_path.read_bytes(), invalidated_bytes)
+
+            # Restricted confirmation remains protected and non-reusable after JD change.
+            saved_restricted = wf.save_question_answer(
+                root, key, restricted_question, "Yes"
+            )
+            self.assertEqual(saved_restricted["status"], "restricted")
+            self.assertIs(saved_restricted["record"]["applied_to_application"], True)
+            confirmed_restricted = wf.confirm_question_for_job(
+                root, key, restricted_question, approve=True, answer="Yes"
+            )
+            self.assertTrue(confirmed_restricted["ok"])
+            self.assertIs(
+                confirmed_restricted["record"]["applied_to_application"], True
+            )
+            changed_again = wf.attach_job_description(
+                root, key,
+                jd_text=STRONG_JD +
+                       "\nPreferred Qualifications:\n- CANape preferred\n",
+            )
+            self.assertEqual(changed_again["workflow_key"], key)
+            self.assertTrue(changed_again["jd_changed"])
+            restricted_record = copy.deepcopy(record_for(restricted_question))
+            self.assertIs(restricted_record["applied_to_application"], True)
+            self.assertEqual(restricted_record["status"], "restricted")
+            self.assertEqual(restricted_record["proposed_answer"], "Yes")
+            self.assertFalse(restricted_record["auto_reusable"])
+            restricted_entry = copy.deepcopy(
+                wf.load_workflow_state(root)["opportunities"][key]
+            )
+            restricted_bytes = state_path.read_bytes()
+            for _ in range(2):
+                reviewed = wf.review_question(root, key, restricted_question)
+                self.assertEqual(reviewed["status"], "restricted")
+                self.assertEqual(reviewed["proposed_answer"], "Yes")
+                self.assertTrue(reviewed["application_answer_present"])
+                self.assertFalse(reviewed["auto_reusable"])
+                self.assertEqual(reviewed["record"], restricted_record)
+                self.assertEqual(reviewed["suggestion"]["answer"], "No")
+                self.assertEqual(reviewed["suggestion"]["status"], "restricted")
+                self.assertTrue(reviewed["suggestion"]["read_only"])
+                self.assertEqual(
+                    wf.load_workflow_state(root)["opportunities"][key],
+                    restricted_entry,
+                )
+                self.assertEqual(state_path.read_bytes(), restricted_bytes)
+
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+            self.assertEqual(banks.list_answers(root=root), bank_entries_before)
+
+    def test_legacy_answer_bank_records_fail_closed_after_stale_review(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+            key = discovered["opportunities"][0]["workflow_key"]
+            question = "Are you willing to relocate?"
+            banks.add_question(question, "Yes", root=root)
+            self.assertTrue(banks.approve_answer(question, root=root)["ok"])
+            restricted_question = "Do you require visa sponsorship?"
+            banks.add_question(restricted_question, "No", root=root)
+            bank_path = profile_paths.answers_path(root)
+            bank_before = bank_path.read_bytes()
+            state_path = profile_paths.workflow_path(root)
+            fingerprint = wf.inspect_opportunity(root, key)["jd_meta"]["fingerprint"]
+
+            def persist(record):
+                state = wf.load_workflow_state(root)
+                state["opportunities"][key]["questions"] = [copy.deepcopy(record)]
+                wf.save_workflow_state(state, root)
+
+            def record():
+                return copy.deepcopy(
+                    wf.load_workflow_state(root)["opportunities"][key]
+                    ["questions"][0]
+                )
+
+            cases = [
+                ("confirmed_stale", question, {
+                    "question": question,
+                    "proposed_answer": "No",
+                    "source": {"type": "answer_bank", "question": question,
+                               "status": "approved", "score": 1.0},
+                    "status": "approved",
+                    "requires_user_confirmation": False,
+                    "auto_reusable": False,
+                    "sensitive": False,
+                    "confirmed_for_job": True,
+                    "confirmed_at": "2026-12-19T00:00:00",
+                    "jd_fingerprint": "stale-fingerprint",
+                }, "No", True),
+                ("confirmed_status_flag_false", question, {
+                    "question": question,
+                    "proposed_answer": "No",
+                    "source": {"type": "answer_bank", "question": question,
+                               "status": "approved", "score": 1.0},
+                    "status": "confirmed_for_job",
+                    "requires_user_confirmation": False,
+                    "auto_reusable": False,
+                    "sensitive": False,
+                    "confirmed_for_job": False,
+                    "jd_fingerprint": fingerprint,
+                }, "No", True),
+                ("approved_without_auto_reuse", question, {
+                    "question": question,
+                    "proposed_answer": "No",
+                    "source": {"type": "answer_bank", "question": question,
+                               "status": "approved", "score": 1.0},
+                    "status": "approved",
+                    "requires_user_confirmation": False,
+                    "auto_reusable": False,
+                    "sensitive": False,
+                    "confirmed_for_job": False,
+                    "jd_fingerprint": fingerprint,
+                }, "No", True),
+                ("ambiguous_needs_review", question, {
+                    "question": question,
+                    "answer": "No",
+                    "source": {"type": "answer_bank", "question": question,
+                               "status": "approved", "score": 1.0},
+                    "status": "needs_review",
+                    "requires_user_confirmation": True,
+                    "auto_reusable": False,
+                    "sensitive": False,
+                    "confirmed_for_job": False,
+                }, "No", None),
+                ("restricted_confirmed_stale", restricted_question, {
+                    "question": restricted_question,
+                    "proposed_answer": "Yes",
+                    "source": {"type": "answer_bank", "question": restricted_question,
+                               "status": "restricted", "score": 1.0},
+                    "status": "confirmed_for_job",
+                    "requires_user_confirmation": False,
+                    "auto_reusable": False,
+                    "sensitive": True,
+                    "confirmed_for_job": True,
+                    "confirmed_at": "2026-12-19T00:00:00",
+                    "jd_fingerprint": "stale-fingerprint",
+                }, "Yes", True),
+            ]
+            for label, q, original, expected_answer, expected_marker in cases:
+                with self.subTest(case=label):
+                    persist(original)
+                    self.assertTrue(wf._record_has_application_answer(original))
+                    first = wf.review_question(root, key, q)
+                    self.assertEqual(first["proposed_answer"], expected_answer)
+                    self.assertTrue(first["application_answer_present"])
+                    self.assertFalse(first["auto_reusable"])
+                    self.assertTrue(first["suggestion"]["read_only"])
+                    first_record = record()
+                    self.assertEqual(first_record["proposed_answer"]
+                                     if first_record.get("proposed_answer") is not None
+                                     else first_record.get("answer"),
+                                     expected_answer)
+                    if expected_marker is not None:
+                        self.assertIs(
+                            first_record["applied_to_application"], expected_marker
+                        )
+                    else:
+                        self.assertNotIn("applied_to_application", first_record)
+                    after_first_bytes = state_path.read_bytes()
+                    second = wf.review_question(root, key, q)
+                    self.assertEqual(second["proposed_answer"], expected_answer)
+                    self.assertTrue(second["application_answer_present"])
+                    self.assertFalse(second["auto_reusable"])
+                    self.assertEqual(state_path.read_bytes(), after_first_bytes)
+                    self.assertEqual(record(), first_record)
+                    self.assertEqual(bank_path.read_bytes(), bank_before)
+
+            # Legacy confirmed Answer Bank-origin record followed by JD change preserves
+            # the applied answer and durable identity, not the global suggestion.
+            legacy = {
+                "question": question,
+                "proposed_answer": "No",
+                "source": {"type": "answer_bank", "question": question,
+                           "status": "approved", "score": 1.0},
+                "status": "approved",
+                "requires_user_confirmation": False,
+                "auto_reusable": False,
+                "sensitive": False,
+                "confirmed_for_job": True,
+                "confirmed_at": "2026-12-19T00:00:00",
+                "jd_fingerprint": fingerprint,
+            }
+            persist(legacy)
+            changed = wf.attach_job_description(
+                root, key,
+                jd_text=STRONG_JD + "\nPreferred Qualifications:\n- C++ preferred\n",
+            )
+            self.assertTrue(changed["jd_changed"])
+            invalidated = record()
+            self.assertIs(invalidated["applied_to_application"], True)
+            self.assertEqual(invalidated["proposed_answer"], "No")
+            self.assertFalse(invalidated["confirmed_for_job"])
+            bytes_after_jd = state_path.read_bytes()
+            for _ in range(2):
+                reviewed = wf.review_question(root, key, question)
+                self.assertEqual(reviewed["proposed_answer"], "No")
+                self.assertTrue(reviewed["application_answer_present"])
+                self.assertFalse(reviewed["auto_reusable"])
+                self.assertEqual(reviewed["record"], invalidated)
+                self.assertEqual(state_path.read_bytes(), bytes_after_jd)
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+
+    def test_legacy_unmarked_pure_suggestion_retains_refresh_behavior(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+            key = discovered["opportunities"][0]["workflow_key"]
+            question = "Are you willing to relocate?"
+            banks.add_question(question, "Yes", root=root)
+            self.assertTrue(banks.approve_answer(question, root=root)["ok"])
+            fingerprint = wf.inspect_opportunity(root, key)["jd_meta"]["fingerprint"]
+            legacy_pure = {
+                "question": question,
+                "proposed_answer": "Yes",
+                "source": {"type": "answer_bank", "question": question,
+                           "status": "approved", "score": 1.0},
+                "status": "approved",
+                "requires_user_confirmation": False,
+                "auto_reusable": True,
+                "sensitive": False,
+                "confirmed_for_job": False,
+                "jd_fingerprint": fingerprint,
+            }
+            state = wf.load_workflow_state(root)
+            state["opportunities"][key]["questions"] = [copy.deepcopy(legacy_pure)]
+            wf.save_workflow_state(state, root)
+            self.assertFalse(wf._record_has_application_answer(legacy_pure))
+            reviewed = wf.review_question(root, key, question)
+            self.assertEqual(reviewed["status"], "approved")
+            self.assertTrue(reviewed["auto_reusable"])
+            self.assertFalse(reviewed["application_answer_present"])
+            self.assertIs(
+                reviewed["record"]["applied_to_application"], False
+            )
+
+            # A pure suggestion stays a suggestion across JD invalidation and can refresh.
+            legacy_pure["proposed_answer"] = "Yes"
+            legacy_pure["status"] = "approved"
+            legacy_pure["requires_user_confirmation"] = False
+            legacy_pure["auto_reusable"] = True
+            legacy_pure["jd_fingerprint"] = (
+                wf.inspect_opportunity(root, key)["jd_meta"]["fingerprint"]
+            )
+            state = wf.load_workflow_state(root)
+            state["opportunities"][key]["questions"] = [copy.deepcopy(legacy_pure)]
+            wf.save_workflow_state(state, root)
+            changed = wf.attach_job_description(
+                root, key,
+                jd_text=STRONG_JD + "\nPreferred Qualifications:\n- C++ preferred\n",
+            )
+            self.assertTrue(changed["jd_changed"])
+            invalidated = wf.load_workflow_state(root)["opportunities"][key][
+                "questions"
+            ][0]
+            self.assertIs(invalidated["applied_to_application"], False)
+            self.assertEqual(invalidated["status"], "needs_confirmation")
+            self.assertFalse(invalidated["auto_reusable"])
+            refreshed = wf.review_question(root, key, question)
+            self.assertFalse(refreshed["application_answer_present"])
+            self.assertEqual(refreshed["status"], "approved")
+            self.assertTrue(refreshed["auto_reusable"])
+            self.assertEqual(refreshed["record"]["proposed_answer"], "Yes")
+
+    def test_review_normalizes_whitespace_proposed_answer_to_legacy_answer(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+            key = discovered["opportunities"][0]["workflow_key"]
+            question = "Are you willing to relocate?"
+            banks.add_question(question, "Yes", root=root)
+            self.assertTrue(banks.approve_answer(question, root=root)["ok"])
+            legacy = {
+                "question": question,
+                "proposed_answer": "   ",
+                "answer": "No",
+                "source": {"type": "user_input", "status": "legacy"},
+                "status": "needs_review",
+                "requires_user_confirmation": True,
+                "auto_reusable": False,
+                "confirmed_for_job": False,
+            }
+            state = wf.load_workflow_state(root)
+            state["opportunities"][key]["questions"] = [copy.deepcopy(legacy)]
+            wf.save_workflow_state(state, root)
+            entry_before = copy.deepcopy(
+                wf.load_workflow_state(root)["opportunities"][key]
+            )
+            state_path = profile_paths.workflow_path(root)
+            workflow_before = state_path.read_bytes()
+            bank_path = profile_paths.answers_path(root)
+            bank_before = bank_path.read_bytes()
+
+            reviewed = wf.review_question(root, key, question)
+            self.assertEqual(reviewed["proposed_answer"], "No")
+            self.assertTrue(reviewed["application_answer_present"])
+            self.assertTrue(reviewed["existing_application_answer"])
+            self.assertEqual(reviewed["record"], legacy)
+            self.assertEqual(reviewed["source"], legacy["source"])
+            self.assertFalse(reviewed["auto_reusable"])
+            self.assertEqual(reviewed["suggestion"]["answer"], "Yes")
+            self.assertTrue(reviewed["suggestion"]["read_only"])
+            repeated = wf.review_question(root, key, question)
+            self.assertEqual(repeated["proposed_answer"], "No")
+            self.assertEqual(repeated["record"], legacy)
+            self.assertEqual(
+                wf.load_workflow_state(root)["opportunities"][key], entry_before
+            )
+            self.assertEqual(state_path.read_bytes(), workflow_before)
+            self.assertEqual(bank_path.read_bytes(), bank_before)
+            confirmed = wf.confirm_question_for_job(
+                root, key, question, approve=True
+            )
+            self.assertTrue(confirmed["ok"])
+            self.assertEqual(confirmed["answer"], "No")
+            self.assertEqual(confirmed["record"]["proposed_answer"], "No")
+            self.assertIs(confirmed["record"]["applied_to_application"], True)
+
+    def test_review_preserves_different_answers_across_opportunities(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [
+                posting(),
+                posting(job_id="J2", url="https://example.com/job/2"),
+            ], today=TODAY)
+            keys = [item["workflow_key"] for item in discovered["opportunities"]]
+            self.assertEqual(len(keys), 2)
+            question = "Are you willing to relocate?"
+            banks.add_question(question, "Yes", root=root)
+            self.assertTrue(banks.approve_answer(question, root=root)["ok"])
+            self.assertTrue(wf.save_question_answer(
+                root, keys[0], question, "No"
+            )["ok"])
+            self.assertTrue(wf.save_question_answer(
+                root, keys[1], question, "Sometimes"
+            )["ok"])
+            entry2_before = copy.deepcopy(
+                wf.load_workflow_state(root)["opportunities"][keys[1]]
+            )
+            state_path = profile_paths.workflow_path(root)
+            workflow_before = state_path.read_bytes()
+            reviewed1 = wf.review_question(root, keys[0], question)
+            self.assertEqual(reviewed1["proposed_answer"], "No")
+            self.assertTrue(reviewed1["record"]["applied_to_application"])
+            self.assertEqual(
+                wf.load_workflow_state(root)["opportunities"][keys[1]],
+                entry2_before,
+            )
+            self.assertEqual(state_path.read_bytes(), workflow_before)
+            reviewed2 = wf.review_question(root, keys[1], question)
+            self.assertEqual(reviewed2["proposed_answer"], "Sometimes")
+            self.assertTrue(reviewed2["record"]["applied_to_application"])
+            self.assertEqual(
+                wf.load_workflow_state(root)["opportunities"][keys[0]]
+                ["questions"][0]["proposed_answer"],
+                "No",
+            )
+
 
 class SubmissionAndRecoveryTests(unittest.TestCase):
     def test_human_approval_is_required_and_tracker_is_idempotent(self):
@@ -1127,6 +1592,246 @@ class SubmissionAndRecoveryTests(unittest.TestCase):
             self.assertEqual(states["https://example.com/job/1"], "Ready for review")
             self.assertEqual(states["https://example.com/nojd"], "Discovered")
             self.assertTrue(result["ok"])
+
+
+class WorkflowConcurrencyTests(unittest.TestCase):
+    QUESTION = "Are you willing to relocate?"
+
+    def _seeded(self, temp_dir):
+        root = make_root(temp_dir)
+        discovered = wf.discover_jobs(root, [posting()], today=TODAY)
+        key = discovered["opportunities"][0]["workflow_key"]
+        banks.add_question(self.QUESTION, "Yes", root=root)
+        self.assertTrue(banks.approve_answer(self.QUESTION, root=root)["ok"])
+        return root, key
+
+    def _persist(self, root, key, record):
+        state = wf.load_workflow_state(root)
+        state["opportunities"][key]["questions"] = [copy.deepcopy(record)]
+        wf.save_workflow_state(state, root)
+
+    def _run_with_paused_workflow_write(self, root, paused_call, concurrent_call):
+        state_path = profile_paths.workflow_path(root)
+        original_write = wf.storage.write_json
+        paused_at_write = threading.Event()
+        release_write = threading.Event()
+        concurrent_done = threading.Event()
+        results = {}
+        errors = []
+
+        def wrapped_write(path, payload):
+            if (
+                Path(path) == state_path
+                and threading.current_thread().name == "paused-thread"
+                and not paused_at_write.is_set()
+            ):
+                paused_at_write.set()
+                release_write.wait(10)
+            return original_write(path, payload)
+
+        def paused_worker():
+            try:
+                results["paused"] = paused_call()
+            except Exception as error:  # pragma: no cover - failure diagnostic
+                errors.append(error)
+
+        def concurrent_worker():
+            try:
+                results["concurrent"] = concurrent_call()
+            except Exception as error:  # pragma: no cover - failure diagnostic
+                errors.append(error)
+            finally:
+                concurrent_done.set()
+
+        with mock.patch.object(wf.storage, "write_json", side_effect=wrapped_write):
+            paused = threading.Thread(target=paused_worker, name="paused-thread")
+            paused.start()
+            self.assertTrue(paused_at_write.wait(10))
+            concurrent = threading.Thread(
+                target=concurrent_worker, name="concurrent-thread"
+            )
+            concurrent.start()
+            try:
+                self.assertFalse(concurrent_done.wait(0.25))
+            finally:
+                release_write.set()
+            paused.join(10)
+            concurrent.join(10)
+            self.assertFalse(paused.is_alive())
+            self.assertFalse(concurrent.is_alive())
+        self.assertEqual(errors, [])
+        return results
+
+    def test_concurrent_save_and_review_serialize_without_lost_update(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, key = self._seeded(temp_dir)
+            self._persist(root, key, {
+                "question": self.QUESTION,
+                "proposed_answer": "Old",
+                "source": {"type": "user", "status": "approved",
+                           "question": self.QUESTION},
+                "status": "approved",
+                "requires_user_confirmation": False,
+                "auto_reusable": False,
+                "confirmed_for_job": True,
+                "confirmed_at": "2026-12-19T00:00:00",
+                "jd_fingerprint": "stale-fingerprint",
+            })
+            results = self._run_with_paused_workflow_write(
+                root,
+                lambda: wf.review_question(root, key, self.QUESTION),
+                lambda: wf.save_question_answer(root, key, self.QUESTION, "New"),
+            )
+            self.assertTrue(results["paused"]["ok"])
+            self.assertTrue(results["concurrent"]["ok"])
+            record = wf.load_workflow_state(root)["opportunities"][key]["questions"][0]
+            self.assertEqual(record["proposed_answer"], "New")
+            self.assertEqual(record["status"], "needs_review")
+            self.assertIs(record["applied_to_application"], True)
+
+    def test_concurrent_save_and_confirmation_serialize_without_lost_update(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, key = self._seeded(temp_dir)
+            results = self._run_with_paused_workflow_write(
+                root,
+                lambda: wf.save_question_answer(root, key, self.QUESTION, "New"),
+                lambda: wf.confirm_question_for_job(
+                    root, key, self.QUESTION, approve=True, answer="Confirmed"
+                ),
+            )
+            self.assertTrue(results["paused"]["ok"])
+            self.assertTrue(results["concurrent"]["ok"])
+            record = wf.load_workflow_state(root)["opportunities"][key]["questions"][0]
+            self.assertEqual(record["proposed_answer"], "Confirmed")
+            self.assertEqual(record["status"], "confirmed_for_job")
+            self.assertTrue(record["confirmed_for_job"])
+            self.assertIs(record["applied_to_application"], True)
+
+    def test_concurrent_review_and_jd_invalidation_serialize(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, key = self._seeded(temp_dir)
+            self._persist(root, key, {
+                "question": self.QUESTION,
+                "proposed_answer": "No",
+                "source": {"type": "user", "status": "approved",
+                           "question": self.QUESTION},
+                "status": "approved",
+                "requires_user_confirmation": False,
+                "auto_reusable": False,
+                "confirmed_for_job": True,
+                "confirmed_at": "2026-12-19T00:00:00",
+                "jd_fingerprint": "stale-fingerprint",
+            })
+            new_jd = STRONG_JD + "\nPreferred Qualifications:\n- C++ preferred\n"
+            results = self._run_with_paused_workflow_write(
+                root,
+                lambda: wf.review_question(root, key, self.QUESTION),
+                lambda: wf.attach_job_description(root, key, jd_text=new_jd),
+            )
+            self.assertTrue(results["paused"]["ok"])
+            self.assertTrue(results["concurrent"]["ok"])
+            self.assertTrue(results["concurrent"]["jd_changed"])
+            entry = wf.load_workflow_state(root)["opportunities"][key]
+            self.assertEqual(entry["jd_text"], new_jd)
+            record = entry["questions"][0]
+            self.assertEqual(record["proposed_answer"], "No")
+            self.assertIs(record["applied_to_application"], True)
+            self.assertFalse(record["confirmed_for_job"])
+
+    def test_concurrent_saves_to_separate_questions_and_opportunities(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, key = self._seeded(temp_dir)
+            results = self._run_with_paused_workflow_write(
+                root,
+                lambda: wf.save_question_answer(root, key, "Question one?", "Answer A"),
+                lambda: wf.save_question_answer(root, key, "Question two?", "Answer B"),
+            )
+            self.assertTrue(results["paused"]["ok"])
+            self.assertTrue(results["concurrent"]["ok"])
+            records = {
+                record["question"]: record["proposed_answer"]
+                for record in wf.load_workflow_state(root)["opportunities"][key]
+                ["questions"]
+            }
+            self.assertEqual(records, {
+                "Question one?": "Answer A",
+                "Question two?": "Answer B",
+            })
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = make_root(temp_dir)
+            discovered = wf.discover_jobs(root, [
+                posting(),
+                posting(job_id="J2", url="https://example.com/job/2"),
+            ], today=TODAY)
+            key1, key2 = [item["workflow_key"] for item in
+                          discovered["opportunities"]]
+            results = self._run_with_paused_workflow_write(
+                root,
+                lambda: wf.save_question_answer(
+                    root, key1, "Question one?", "Answer A"
+                ),
+                lambda: wf.save_question_answer(
+                    root, key2, "Question one?", "Answer B"
+                ),
+            )
+            self.assertTrue(results["paused"]["ok"])
+            self.assertTrue(results["concurrent"]["ok"])
+            state = wf.load_workflow_state(root)
+            self.assertEqual(
+                state["opportunities"][key1]["questions"][0]["proposed_answer"],
+                "Answer A",
+            )
+            self.assertEqual(
+                state["opportunities"][key2]["questions"][0]["proposed_answer"],
+                "Answer B",
+            )
+
+    def test_cross_process_workflow_mutation_waits_for_workflow_lock(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, key = self._seeded(temp_dir)
+            ready = Path(temp_dir) / "child-ready"
+            done = Path(temp_dir) / "child-done"
+            script = (
+                "import sys\n"
+                "from pathlib import Path\n"
+                "root, key, question, answer, ready, done, repo = sys.argv[1:8]\n"
+                "sys.path[:0] = [str(Path(repo) / 'scripts'), "
+                "str(Path(repo) / 'scripts' / 'runtime'), "
+                "str(Path(repo) / 'scripts' / 'services')]\n"
+                "from services import workflow_service as wf\n"
+                "Path(ready).write_text('ready', encoding='utf-8')\n"
+                "result = wf.save_question_answer(root, key, question, answer)\n"
+                "if not result.get('ok'):\n"
+                "    print(result)\n"
+                "    raise SystemExit(2)\n"
+                "Path(done).write_text('done', encoding='utf-8')\n"
+            )
+            env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+            with wf._workflow_mutation_lock(root):
+                child = subprocess.Popen(
+                    [sys.executable, "-B", "-c", script, str(root), key,
+                     "Cross process question?", "Cross process answer",
+                     str(ready), str(done), str(ROOT)],
+                    cwd=str(ROOT), env=env, stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE, text=True,
+                )
+                deadline = time.monotonic() + 10
+                while not ready.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue(ready.exists())
+                time.sleep(0.3)
+                self.assertIsNone(child.poll())
+                self.assertFalse(done.exists())
+            stdout, stderr = child.communicate(timeout=30)
+            self.assertEqual(child.returncode, 0, (stdout, stderr))
+            self.assertTrue(done.exists())
+            state = wf.load_workflow_state(root)
+            record = next(
+                item for item in state["opportunities"][key]["questions"]
+                if item["question"] == "Cross process question?"
+            )
+            self.assertEqual(record["proposed_answer"], "Cross process answer")
+            self.assertIs(record["applied_to_application"], True)
 
 
 class TerminalWorkflowTests(unittest.TestCase):
@@ -1234,7 +1939,8 @@ class TerminalWorkflowTests(unittest.TestCase):
             state = wf.load_workflow_state(root)
             record = {
                 "question": question,
-                "proposed_answer": "No",
+                "proposed_answer": "   ",
+                "answer": "No",
                 "source": {"type": "user_input", "status": "legacy"},
                 "status": "needs_review",
                 "requires_user_confirmation": True,

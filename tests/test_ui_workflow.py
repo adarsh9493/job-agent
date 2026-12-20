@@ -960,6 +960,99 @@ class QuestionsApiTests(unittest.TestCase):
         self.assertEqual(state_path.read_bytes(), workflow_before)
         self.assertEqual(bank_path.read_bytes(), bank_before)
 
+    def test_review_api_normalizes_whitespace_proposed_to_legacy_answer(self):
+        question = "Are you willing to relocate?"
+        legacy = {
+            "question": question,
+            "proposed_answer": "   ",
+            "answer": "No",
+            "source": {"type": "user_input", "status": "legacy"},
+            "status": "needs_review",
+            "requires_user_confirmation": True,
+            "auto_reusable": False,
+            "confirmed_for_job": False,
+        }
+        state = wf.load_workflow_state(self.root)
+        state["opportunities"][self.key]["questions"] = [copy.deepcopy(legacy)]
+        wf.save_workflow_state(state, self.root)
+        entry_before = copy.deepcopy(
+            wf.load_workflow_state(self.root)["opportunities"][self.key]
+        )
+        state_path = profile_paths.workflow_path(self.root)
+        workflow_before = state_path.read_bytes()
+        bank_path = profile_paths.answers_path(self.root)
+        bank_before = bank_path.read_bytes()
+        reviewed = assert_ok(call(
+            self.root, "POST", f"{self.base()}/questions/review", {
+                "question": question,
+            },
+        ))
+        self.assertEqual(reviewed["proposed_answer"], "No")
+        self.assertTrue(reviewed["application_answer_present"])
+        self.assertEqual(reviewed["record"], legacy)
+        self.assertTrue(reviewed["suggestion"]["read_only"])
+        self.assertEqual(reviewed["suggestion"]["answer"], "Yes")
+        self.assertEqual(
+            wf.load_workflow_state(self.root)["opportunities"][self.key],
+            entry_before,
+        )
+        self.assertEqual(state_path.read_bytes(), workflow_before)
+        self.assertEqual(bank_path.read_bytes(), bank_before)
+
+    def test_review_api_preserves_legacy_answer_bank_applied_answer(self):
+        question = "Are you willing to relocate?"
+        record = {
+            "question": question,
+            "proposed_answer": "No",
+            "source": {"type": "answer_bank", "question": question,
+                       "status": "approved", "score": 1.0},
+            "status": "approved",
+            "requires_user_confirmation": False,
+            "auto_reusable": False,
+            "sensitive": False,
+            "confirmed_for_job": True,
+            "confirmed_at": "2026-12-19T00:00:00",
+            "jd_fingerprint": "stale-fingerprint",
+        }
+        state = wf.load_workflow_state(self.root)
+        state["opportunities"][self.key]["questions"] = [copy.deepcopy(record)]
+        wf.save_workflow_state(state, self.root)
+        state_path = profile_paths.workflow_path(self.root)
+        bank_path = profile_paths.answers_path(self.root)
+        bank_before = bank_path.read_bytes()
+        bank_entries_before = copy.deepcopy(banks.list_answers(root=self.root))
+        first = assert_ok(call(
+            self.root, "POST", f"{self.base()}/questions/review", {
+                "question": question,
+            },
+        ))
+        self.assertTrue(first["application_answer_present"])
+        self.assertEqual(first["proposed_answer"], "No")
+        self.assertEqual(first["status"], "needs_review")
+        self.assertFalse(first["auto_reusable"])
+        self.assertIs(first["record"]["applied_to_application"], True)
+        self.assertTrue(first["suggestion"]["read_only"])
+        self.assertEqual(first["suggestion"]["answer"], "Yes")
+        workflow_after_first = state_path.read_bytes()
+        entry_after_first = copy.deepcopy(
+            wf.load_workflow_state(self.root)["opportunities"][self.key]
+        )
+        second = assert_ok(call(
+            self.root, "POST", f"{self.base()}/questions/review", {
+                "question": question,
+            },
+        ))
+        self.assertTrue(second["application_answer_present"])
+        self.assertEqual(second["proposed_answer"], "No")
+        self.assertFalse(second["auto_reusable"])
+        self.assertEqual(
+            wf.load_workflow_state(self.root)["opportunities"][self.key],
+            entry_after_first,
+        )
+        self.assertEqual(state_path.read_bytes(), workflow_after_first)
+        self.assertEqual(bank_path.read_bytes(), bank_before)
+        self.assertEqual(banks.list_answers(root=self.root), bank_entries_before)
+
     def test_restricted_questions_require_per_use_confirmation_and_never_approve(self):
         review = assert_ok(call(self.root, "POST", f"{self.base()}/questions/review", {
             "question": "Do you require visa sponsorship?",

@@ -271,6 +271,8 @@ class BrowserSmokeTests(unittest.TestCase):
                 if record["question"] == "Are you willing to relocate?"
             )
             legacy_record["source"] = {"type": "user_input", "status": "legacy"}
+            legacy_record["proposed_answer"] = "   "
+            legacy_record["answer"] = "No"
             wf.save_workflow_state(state, root)
             entry_before = copy.deepcopy(
                 wf.load_workflow_state(root)["opportunities"][key]

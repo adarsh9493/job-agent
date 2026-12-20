@@ -6317,7 +6317,9 @@ function renderQuestionRecord(record, detail, base, reload, messageMount, locked
   const matchesCurrentJd = Boolean(currentJdFingerprint && record.jd_fingerprint === currentJdFingerprint);
   const confirmed = Boolean(record.confirmed_for_job || record.status === "confirmed_for_job") && matchesCurrentJd;
   const staleConfirmation = Boolean((record.confirmed_for_job || record.status === "confirmed_for_job") && !confirmed);
-  const answerText = record.proposed_answer || record.answer || "";
+  const proposedAnswerText = typeof record.proposed_answer === "string" ? record.proposed_answer : "";
+  const legacyAnswerText = typeof record.answer === "string" ? record.answer : "";
+  const answerText = proposedAnswerText.trim() ? proposedAnswerText : legacyAnswerText;
   const card = el("article", { class: `answer-card question-card question-status-${record.status || "needs_review"}` });
   card.appendChild(el("div", { class: "row-between question-card-head" }, [
     el("div", { class: "answer-question", text: question }),
