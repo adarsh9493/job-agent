@@ -20,7 +20,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime
 from pathlib import Path
 
@@ -52,6 +52,24 @@ APPLICATION_ANSWER_MARKER = "applied_to_application"
 _WORKFLOW_LOCKS = threading.local()
 
 
+class WorkflowRecoveryError(RuntimeError):
+    """Raised when corrupt workflow state cannot be preserved before replacement."""
+
+
+def _workflow_lock_key(path) -> str:
+    """Canonical key shared by workflow lock ownership checks and acquisition."""
+    try:
+        return str(Path(path).resolve())
+    except OSError:
+        return str(path)
+
+
+def _workflow_lock_owned(path) -> bool:
+    """True only when the current thread holds the mutation lock for this exact path."""
+    held = getattr(_WORKFLOW_LOCKS, "paths", None)
+    return bool(isinstance(held, dict) and held.get(_workflow_lock_key(path), 0) > 0)
+
+
 @contextmanager
 def _workflow_mutation_lock(root=None):
     """Serialize workflow read-modify-write mutations across threads and processes.
@@ -62,10 +80,7 @@ def _workflow_mutation_lock(root=None):
     holding this one.
     """
     path = profile_paths.workflow_path(root)
-    try:
-        key = str(Path(path).resolve())
-    except OSError:
-        key = str(path)
+    key = _workflow_lock_key(path)
     held = getattr(_WORKFLOW_LOCKS, "paths", None)
     if held is None:
         held = {}
@@ -95,6 +110,13 @@ def _serialized_workflow_mutation(func):
         try:
             with _workflow_mutation_lock(root):
                 return func(*args, **kwargs)
+        except WorkflowRecoveryError:
+            return {
+                "ok": False,
+                "code": "workflow_recovery_failed",
+                "error": "corrupt workflow state could not be backed up safely; "
+                         "original file left untouched",
+            }
         except storage.LockTimeoutError:
             return {
                 "ok": False,
@@ -565,27 +587,39 @@ def _normalize_opportunity_entry(entry: dict, key: str) -> None:
 def _preserve_corrupt_workflow(path: Path) -> str:
     """Copy an unreadable/corrupt workflow state aside before a new state can replace it."""
     path = Path(path)
+    lock_context = (
+        nullcontext() if _workflow_lock_owned(path) else storage.file_lock(path)
+    )
     try:
-        with storage.file_lock(path):
+        with lock_context:
             if not path.is_file():
                 return ""
             raw = path.read_bytes()
             digest = hashlib.sha1(raw).hexdigest()[:8]
             backup = path.with_name(f"{path.stem}.corrupt-{digest}{path.suffix}")
-            if not backup.exists():
-                handle, temporary = tempfile.mkstemp(
-                    dir=str(path.parent), prefix=f".{path.stem}-", suffix=".corrupt.tmp"
-                )
-                try:
-                    with os.fdopen(handle, "wb") as stream:
-                        stream.write(raw)
-                    os.replace(temporary, backup)
-                finally:
-                    if os.path.exists(temporary):
-                        os.unlink(temporary)
+            if backup.exists():
+                if backup.read_bytes() != raw:
+                    raise WorkflowRecoveryError(
+                        "existing corrupt workflow backup does not match the current file"
+                    )
+                return str(backup)
+            handle, temporary = tempfile.mkstemp(
+                dir=str(path.parent), prefix=f".{path.stem}-", suffix=".corrupt.tmp"
+            )
+            try:
+                with os.fdopen(handle, "wb") as stream:
+                    stream.write(raw)
+                os.replace(temporary, backup)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
             return str(backup)
-    except OSError:
-        return ""
+    except WorkflowRecoveryError:
+        raise
+    except OSError as error:
+        raise WorkflowRecoveryError(
+            "corrupt workflow state could not be preserved; original file left untouched"
+        ) from error
 
 
 def _legacy_opportunity_key(job: dict) -> str:
