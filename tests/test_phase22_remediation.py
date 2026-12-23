@@ -635,7 +635,8 @@ class ConditionalApprovalDependencyTests(unittest.TestCase):
             approved = q.approve_answer("availability.travel_availability", root=root)
             self.assertTrue(approved["ok"], approved)
             self.assertTrue(banks.answer_for_application(
-                "How available are you for travel?", root=root
+                "What travel availability or restrictions should employers know about?",
+                root=root,
             )["approved"])
             # Directly mutate stored parent bank value to another value satisfying the
             # not_equals "no" condition; dependency fingerprint must mismatch.
@@ -652,7 +653,8 @@ class ConditionalApprovalDependencyTests(unittest.TestCase):
             self.assertFalse(state["approval_dependency_valid"])
             self.assertIn("conditional_approval_dependency_changed", state["stale_reasons"])
             self.assertFalse(banks.answer_for_application(
-                "How available are you for travel?", root=root
+                "What travel availability or restrictions should employers know about?",
+                root=root,
             )["approved"])
 
     def test_direct_profile_edit_trust_boundary_and_transient_limitation(self):

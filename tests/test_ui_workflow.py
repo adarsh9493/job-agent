@@ -767,7 +767,7 @@ class QuestionsApiTests(unittest.TestCase):
 
     def test_approved_unapproved_low_relevance_and_new_question_behavior(self):
         approved = assert_ok(call(self.root, "POST", f"{self.base()}/questions/review", {
-            "question": "Are you willing to relocate?",
+            "question": "Willing to relocate?",
         }))
         self.assertEqual(approved["status"], "approved")
         self.assertTrue(approved["auto_reusable"])

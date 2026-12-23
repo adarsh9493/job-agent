@@ -781,7 +781,7 @@ class AnswerBankAcceptanceTests(unittest.TestCase):
             self.assertEqual(added["answer"]["status"], "restricted")
 
             approved = assert_ok(call(root, "POST", f"{base}/questions/review", {
-                "question": "Are you willing to relocate?",
+                "question": "Willing to relocate?",
             }))
             self.assertEqual(approved["status"], "approved")
             self.assertTrue(approved["auto_reusable"])

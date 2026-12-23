@@ -599,11 +599,11 @@ class H3ConfirmationLifecycleTests(unittest.TestCase):
             key = discovered["opportunities"][0]["workflow_key"]
             banks.add_question("Willing to relocate?", "Yes", root=root)
             banks.approve_answer("Willing to relocate?", root=root)
-            reviewed = wf.review_question(root, key, "Are you willing to relocate?")
+            reviewed = wf.review_question(root, key, "Willing to relocate?")
             self.assertEqual(reviewed["status"], "approved")
             entry = wf.load_workflow_state(root)["opportunities"][key]
             record = next(item for item in entry["questions"]
-                          if item["question"] == "Are you willing to relocate?")
+                          if item["question"] == "Willing to relocate?")
             self.assertFalse(wf.question_record_unresolved(entry, record))
             stale = copy.deepcopy(record)
             stale["jd_fingerprint"] = "old-fingerprint"

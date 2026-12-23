@@ -1376,7 +1376,10 @@ def confirm_job_answer_action(payload, root, key: str) -> dict:
         root, key, question, approve=True, answer=answer
     )
     if not result.get("ok"):
-        _raise_service_error(result, "confirmation_failed", "could not confirm answer", root)
+        _raise_service_error(
+            result, result.get("code") or "confirmation_failed",
+            "could not confirm answer", root,
+        )
     return _sanitize(result, root=root)
 
 

@@ -22,6 +22,7 @@ if str(_RUNTIME) not in sys.path:
 import profile_paths  # noqa: E402
 from . import answer_approval_service as approval  # noqa: E402
 from . import answer_bank_service as banks  # noqa: E402
+from . import answer_match_service  # noqa: E402
 from . import question_catalog_service as catalog_service  # noqa: E402
 from . import storage  # noqa: E402
 
@@ -928,14 +929,6 @@ def revoke_answer(target=None, root=None, *, source_type=None, question=None,
     return {"ok": False, "code": "invalid_target", "error": "unable to identify answer source"}
 
 
-def _catalog_match_id(reference: str, catalog) -> str:
-    try:
-        matched = catalog_service.match_question_reference(str(reference or ""), catalog)
-    except Exception:
-        matched = None
-    return str((matched or {}).get("id") or "")
-
-
 def _profile_match_score(question_text: str, record: dict, catalog: dict) -> float:
     catalog_question = catalog_service.get_question(record.get("question_id", ""), catalog)
     if catalog_question is None:
@@ -949,9 +942,14 @@ def _profile_match_score(question_text: str, record: dict, catalog: dict) -> flo
     return max((banks.score(question_text, str(ref)) for ref in references), default=0.0)
 
 
-def _candidate_authorized(item: dict, score: float, min_relevance: float) -> tuple[bool, str]:
-    if score < min_relevance:
-        return False, f"relevance {score:.2f} is below conservative threshold {min_relevance:.2f}"
+def _candidate_authorized(item: dict, score: float, min_relevance: float,
+                          match_info: dict | None = None) -> tuple[bool, str]:
+    match_info = match_info if isinstance(match_info, dict) else {}
+    if match_info.get("exact") is not True:
+        return False, str(
+            match_info.get("reason")
+            or "exact question match required until Phase 2 semantic matching"
+        )
     if item.get("source_type") == SOURCE_APPLICATION:
         return False, str(
             item.get("reuse_denied_reason")
@@ -973,76 +971,84 @@ def retrieve_answers(question: str, root=None, *, limit: int = 5,
                      include_application: bool = False, application_key: str | None = None,
                      include_unapproved: bool = False,
                      min_relevance: float = AUTO_RELEVANCE_THRESHOLD) -> list[dict]:
-    """Conservative Phase 1 retrieval across unified Answer Bank sources.
+    """Conservative Phase 1.2 retrieval across unified Answer Bank sources.
 
-    Only exact/approved-by-valid-fingerprint candidates at or above the existing relevance
-    threshold are returned as authorized when include_unapproved is false. Phase 2 owns semantic
-    equivalence and richer question classification.
+    Only a validly approved exact trusted question match may be returned as authorized.
+    Lexical score is informational only and never sufficient for authorization. Phase 2 owns
+    verified semantic equivalence and richer context classification.
     """
     requested = str(question or "").strip()
     if not requested:
         return []
     catalog = catalog_service.load_catalog()
     candidates: list[dict] = []
+
+    def build_candidate(item: dict, score_value: float, match_info: dict,
+                        *, application: bool = False) -> dict:
+        authorized, denied = _candidate_authorized(
+            item, score_value, min_relevance, match_info
+        )
+        candidate = copy.deepcopy(item)
+        candidate["score"] = round(score_value, 2)
+        candidate["match_classification"] = match_info.get("classification", "new_unmatched")
+        candidate["match_type"] = match_info.get("match_type", "none")
+        candidate["exact_match"] = bool(match_info.get("exact"))
+        candidate["match_reason"] = str(match_info.get("reason") or "")
+        candidate["reuse_authorized"] = authorized
+        candidate["auto_reusable"] = bool(authorized)
+        candidate["reuse_denied_reason"] = denied
+        if application:
+            candidate["scope_reuse_authorized"] = bool(
+                match_info.get("exact") is True
+                and item.get("scope_reuse_authorized") is True
+            )
+        return candidate
+
     if include_global:
         global_records = list_global_answers(root=root)["answers"]
         for item in global_records:
-            matched_id = str(item.get("question_id") or "")
-            requested_id = _catalog_match_id(requested, catalog)
-            if requested_id and matched_id and requested_id != matched_id:
-                continue
+            match_info = answer_match_service.exact_question_match(
+                requested, item.get("question", ""),
+                candidate_question_id=item.get("question_id", ""), catalog=catalog,
+            )
             score_value = banks.score(requested, item["question"])
-            if score_value <= 0:
+            if score_value <= 0 and not match_info.get("exact"):
                 continue
-            authorized, denied = _candidate_authorized(item, score_value, min_relevance)
-            candidate = copy.deepcopy(item)
-            candidate["score"] = round(score_value, 2)
-            candidate["reuse_authorized"] = authorized
-            candidate["auto_reusable"] = bool(authorized)
-            candidate["reuse_denied_reason"] = denied
-            if authorized or include_unapproved:
+            candidate = build_candidate(item, score_value, match_info)
+            if candidate["reuse_authorized"] or include_unapproved:
                 candidates.append(candidate)
     if include_profile:
         profile_records = list_profile_facts(root=root, include_missing=False)["answers"]
         for item in profile_records:
-            matched_id = str(item.get("question_id") or "")
-            requested_id = _catalog_match_id(requested, catalog)
-            if requested_id and matched_id and requested_id != matched_id:
-                continue
+            match_info = answer_match_service.exact_question_match(
+                requested, item.get("question", ""),
+                candidate_question_id=item.get("question_id", ""), catalog=catalog,
+            )
             score_value = _profile_match_score(requested, item, catalog)
-            if score_value <= 0:
+            if score_value <= 0 and not match_info.get("exact"):
                 continue
-            authorized, denied = _candidate_authorized(item, score_value, min_relevance)
-            candidate = copy.deepcopy(item)
-            candidate["score"] = round(score_value, 2)
-            candidate["reuse_authorized"] = authorized
-            candidate["auto_reusable"] = bool(authorized)
-            candidate["reuse_denied_reason"] = denied
-            if authorized or include_unapproved:
+            candidate = build_candidate(item, score_value, match_info)
+            if candidate["reuse_authorized"] or include_unapproved:
                 candidates.append(candidate)
     if include_application:
         app_records = _application_records(root=root).get("answers", [])
         for item in app_records:
             if application_key is not None and item.get("application_key") != application_key:
                 continue
-            score_value = banks.score(requested, item["question"])
-            if score_value <= 0:
-                continue
-            authorized, denied = _candidate_authorized(item, score_value, min_relevance)
-            candidate = copy.deepcopy(item)
-            candidate["score"] = round(score_value, 2)
-            candidate["reuse_authorized"] = authorized
-            candidate["auto_reusable"] = bool(authorized)
-            candidate["reuse_denied_reason"] = denied
-            candidate["scope_reuse_authorized"] = bool(
-                item.get("scope_reuse_authorized") is True and score_value >= min_relevance
+            match_info = answer_match_service.exact_question_match(
+                requested, item.get("question", ""),
+                candidate_question_id=item.get("question_id", ""), catalog=catalog,
             )
-            if authorized or include_unapproved:
+            score_value = banks.score(requested, item["question"])
+            if score_value <= 0 and not match_info.get("exact"):
+                continue
+            candidate = build_candidate(item, score_value, match_info, application=True)
+            if candidate["reuse_authorized"] or include_unapproved:
                 candidates.append(candidate)
     candidates.sort(
         key=lambda item: (
-            -float(item.get("score") or 0),
             0 if item.get("reuse_authorized") else 1,
+            -float(item.get("score") or 0),
             item.get("source_type", ""),
             item.get("question", "").lower(),
         )

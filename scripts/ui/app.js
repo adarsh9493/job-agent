@@ -3269,6 +3269,8 @@ function renderCanonicalQuestionnaire(container, options = {}) {
       });
       if (!accepted) {
         delete localBusy[qid];
+        // A background refresh may have rendered the card while the confirmation was open.
+        renderAll();
         return;
       }
       if (editEpoch !== epochAtOpen) {
@@ -6387,7 +6389,8 @@ function renderQuestionRecord(record, detail, base, reload, messageMount, locked
   const source = record.source || {};
   let sourceText = "No Answer Bank match";
   if (source.type === "answer_bank") {
-    sourceText = `Answer Bank: "${source.question || ""}" (${source.status || "unknown"}${source.score !== undefined ? ", relevance " + source.score : ""})`;
+    const sourceLabel = source.source_type === "profile_backed" ? "Profile-backed fact" : "Answer Bank";
+    sourceText = `${sourceLabel}: "${source.question || ""}" (${source.status || "unknown"}${source.score !== undefined ? ", relevance " + source.score : ""})`;
   } else if (source.type === "user") {
     sourceText = "Your answer (this application only)";
   } else if (source.type === "per_use_confirmation") {

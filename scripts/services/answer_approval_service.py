@@ -1,5 +1,11 @@
 """Deterministic, content-bound approval records and validation.
 
+SECURITY MODEL: the deterministic SHA-256 fingerprints in this module provide content-integrity
+checking against accidental edits, stale metadata, and mismatched bindings. They are NOT proof
+of user authorization or protection against an attacker who can modify both stored answers/facts
+and the stored approval/fingerprint records: there is no secret key, HMAC, or signature.
+Approval validity is always re-evaluated against current data at the read/use point.
+
 This module is pure: it performs no file I/O and has no persistence side effects. It is shared
 by the global Answer Bank, profile-backed fact approvals, and the unified Answer Bank facade so
 all approval paths use the same fingerprint and validity rules.

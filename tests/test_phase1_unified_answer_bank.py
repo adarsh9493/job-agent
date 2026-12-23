@@ -640,7 +640,7 @@ class ProfileBackedFactPhase1Tests(unittest.TestCase):
             )
             self.assertTrue(approved["ok"], approved)
             self.assertEqual(len(unified.retrieve_answers(
-                "Are you willing to relocate?", root=root
+                "Are you willing to relocate for this role?", root=root
             )), 1)
             changed_prefs = prefs.update_preferences({"relocation": False}, root=root)
             self.assertTrue(changed_prefs["ok"], changed_prefs)
@@ -650,7 +650,7 @@ class ProfileBackedFactPhase1Tests(unittest.TestCase):
             self.assertFalse(relocation["approved"])
             self.assertEqual(relocation["approval_status"], "invalidated")
             self.assertEqual(unified.retrieve_answers(
-                "Are you willing to relocate?", root=root
+                "Are you willing to relocate for this role?", root=root
             ), [])
 
             self.assertTrue(unified.approve_profile_fact("personal.phone", root=root)["ok"])

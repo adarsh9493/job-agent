@@ -32,6 +32,7 @@ if str(_RUNTIME) not in sys.path:
 
 import profile_paths  # noqa: E402
 from . import answer_approval_service as approval  # noqa: E402
+from . import answer_match_service  # noqa: E402
 from . import privacy, question_catalog_service, storage  # noqa: E402
 
 VERSION = 1
@@ -1164,46 +1165,92 @@ def _entry_reusable(question: str, entry: dict, root=None) -> bool:
 
 def find_similar(question: str, limit: int = 3, path=None, root=None,
                  approved_only: bool = False) -> list[dict]:
-    """Top matching answers with the existing scoring behavior plus approval metadata."""
+    """Top matching candidates with explicit exact-match/authorization metadata.
+
+    Phase 1.2 retains lexical candidates for traversal/informational compatibility, but only
+    exact trusted matches with valid content-bound approval are marked reuse-authorized.
+    """
     resolved = _resolve_path(path, root)
     raw, error = _read_raw(resolved)
     if error:
         return []
     entries = _entries(raw)
     _apply_conditional_validity(entries, root=root)
-    ranked = sorted(
-        (
-            {"question": key, "answer": value["answer"], "score": round(score(question, key), 2),
-             **{k: v for k, v in value.items() if k not in ("question", "answer")}}
-            for key, value in entries.items()
-            if not approved_only or _entry_reusable(key, value, root=root)
-        ),
-        key=lambda item: (-item["score"], item["question"]),
-    )
-    return [item for item in ranked if item["score"] > 0][:limit]
+    catalog = question_catalog_service.load_catalog()
+    ranked = []
+    for key, value in entries.items():
+        match_info = answer_match_service.exact_question_match(
+            question, key, candidate_question_id=value.get("question_id", ""),
+            catalog=catalog,
+        )
+        match_score = round(score(question, key), 2)
+        if match_score <= 0 and not match_info.get("exact"):
+            continue
+        reusable = _entry_reusable(key, value, root=root)
+        authorized = bool(match_info.get("exact") is True and reusable)
+        if approved_only and not authorized:
+            continue
+        authorization_reason = ""
+        if not authorized:
+            authorization_reason = (
+                str(match_info.get("reason") or "exact trusted question match required")
+                if match_info.get("exact") is not True
+                else "valid content-bound approval is required"
+            )
+        ranked.append({
+            "question": key,
+            "answer": value["answer"],
+            "score": match_score,
+            **{k: v for k, v in value.items() if k not in ("question", "answer")},
+            "match_classification": match_info.get("classification", "new_unmatched"),
+            "match_type": match_info.get("match_type", "none"),
+            "exact_match": bool(match_info.get("exact")),
+            "match_reason": str(match_info.get("reason") or ""),
+            "reuse_authorized": authorized,
+            "auto_reusable": authorized,
+            "authorization_reason": authorization_reason,
+            "reuse_denied_reason": authorization_reason,
+        })
+    ranked.sort(key=lambda item: (
+        0 if item.get("reuse_authorized") else 1,
+        -item["score"],
+        item["question"],
+    ))
+    return ranked[:limit]
 
 
 def retrieve_approved_answers(question: str, limit: int = 3, path=None, root=None) -> list[dict]:
-    """Answers explicitly approved for automatic reuse; fail closed on invalid approvals.
+    """Return only exact trusted answers with valid content-bound approval for reuse.
 
-    Phase 1 preserves the existing lexical relevance behavior for compatibility; the unified
-    facade adds conservative thresholding. Phase 2 owns safe matching and semantic guards.
+    Lexical score is informational and never authorizes reuse by itself. Phase 2 owns
+    semantic equivalence and context guards.
     """
     resolved = _resolve_path(path, root)
     raw, error = _read_raw(resolved)
     if error:
         return []
+    catalog = question_catalog_service.load_catalog()
     matches = []
     for key, entry in _entries(raw).items():
         if not _entry_reusable(key, entry, root=root):
             continue
-        match_score = score(question, key)
-        if match_score <= 0:
+        match_info = answer_match_service.exact_question_match(
+            question, key, candidate_question_id=entry.get("question_id", ""),
+            catalog=catalog,
+        )
+        if match_info.get("exact") is not True:
             continue
+        match_score = score(question, key)
         matches.append({
             "question": key,
             "answer": entry["answer"],
             "score": round(match_score, 2),
+            "match_classification": match_info.get("classification", "exact"),
+            "match_type": match_info.get("match_type", "exact_question_text"),
+            "exact_match": True,
+            "reuse_authorized": True,
+            "auto_reusable": True,
+            "reuse_denied_reason": "",
             **{k: v for k, v in entry.items() if k not in ("question", "answer")},
         })
     matches.sort(key=lambda item: (-item["score"], item["question"]))
@@ -1211,7 +1258,7 @@ def retrieve_approved_answers(question: str, limit: int = 3, path=None, root=Non
 
 
 def answer_for_application(question: str, limit: int = 3, path=None, root=None) -> dict:
-    """Application-fill lookup: return an approved answer or ask the user to confirm one."""
+    """Application-fill lookup: exact approved answer only; otherwise unresolved candidates."""
     approved = retrieve_approved_answers(question, limit=limit, path=path, root=root)
     if approved:
         return {
@@ -1230,8 +1277,9 @@ def answer_for_application(question: str, limit: int = 3, path=None, root=None) 
         "answer": None,
         "approved_matches": [],
         "pending_candidates": candidates,
-        "next_step": "ask the user for an answer, save it with add_question, and approve it "
-                     "with approve_answer before automatic reuse",
+        "next_step": "ask the user for an explicit answer, save it with add_question and "
+                     "approve the exact answer/content before automatic reuse; only exact "
+                     "trusted matches with valid explicit approval are reusable automatically",
     }
 
 

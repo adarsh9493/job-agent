@@ -144,6 +144,11 @@ source-of-truth behavior, and `/api/questionnaire...` endpoint documentation.
 - Direct out-of-band filesystem edits bypass service invalidation notifications: mismatched current
   states fail closed at reuse, but a transient external false→true edit restoring the exact old
   value is not detectable without a durable journal/watcher (documented limitation).
+- Approval integrity uses deterministic SHA-256 fingerprints in `answer_approval_service.py`. They
+  provide content-integrity checking, stale-metadata detection, and binding verification, not
+  cryptographic tamper-proofing: there is no secret key, HMAC, or signature, so an attacker able to
+  modify both stored data and the stored approval/fingerprint records can forge a matching record.
+  Approval validity is re-evaluated against current data at every read/use point.
 - Persistent skip state lives at `career/answers/questionnaire-progress.json`; catalog definitions
   stay read-only in `question_catalog.json`.
 
@@ -188,11 +193,15 @@ Functions:
 - `add_question(question, answer, ..., *, metadata=None)` — add/replace; starts `needs_review` or
   `restricted`; optional catalog metadata is preserved.
 - `update_answer`, `delete_answer`, `list_answers`, `count`.
-- `find_similar(question, limit=3, approved_only=False, ...)` — ranked matches with `status`,
-  `approved`, `needs_confirmation`, `restricted`, timestamps, and optional catalog metadata.
-- `retrieve_approved_answers(question, ...)` — approved-only results.
-- `answer_for_application(question, ...)` — returns an approved answer or
-  `requires_confirmation: true` with pending candidates and a next step.
+- `find_similar(question, limit=3, approved_only=False, ...)` — ranked informational candidates
+  with exact-match/authorization metadata (`exact_match`, `match_classification`,
+  `reuse_authorized`, `auto_reusable`, `authorization_reason`). Only exact trusted matches with
+  valid content-bound approval set `reuse_authorized=True`; `approved_only=True` filters to those
+  authorized exact matches only.
+- `retrieve_approved_answers(question, ...)` — exact trusted matches with valid content-bound
+  approval only; lexical similarity alone never authorizes reuse.
+- `answer_for_application(question, ...)` — returns an exact approved answer or
+  `requires_confirmation: true` with unauthorized pending candidates and a next step.
 - `confirm_new_answer(question, answer, approve=False, ..., *, metadata=None)` — save a user
   answer; only explicit `approve=True` approves it (sensitive questions/metadata stay restricted).
 - `attach_answer_metadata(question, metadata, ...)` — merge validated optional metadata into an
@@ -475,12 +484,15 @@ Main functions:
   associations in PDF text plus rendered HTML/DOM when supplied by `build_all.py`.
 - `review_question`, `save_question_answer`, `confirm_question_for_job`,
   `approve_question_answer`, `edit_question_answer`, `mark_questions_reviewed` — Answer Bank
-  integration: approved-only relevant proposals with source, low-relevance/unapproved keyword
-  matches require user confirmation, new answers start `needs_review`, restricted/legal questions
-  require explicit per-use confirmation and are never auto-answered. Per-job confirmations require
-  the current JD fingerprint and `requires_user_confirmation: false`; restricted confirmations stay
-  `confirmed_for_job` with `auto_reusable: false`; proposals/stale confirmations clear confirmation
-  flags and fingerprints; unresolved checks reject stale `confirmed_for_job` records.
+  integration through `unified_answer_service`: only exact trusted matches with valid content-bound
+  approval are authorized; lexical candidates are informational and require user confirmation, new
+  answers start `needs_review`, and restricted/legal questions require explicit per-use
+  confirmation and are never auto-answered. Per-job confirmations require an explicit answer (or a
+  real existing application-scoped answer) plus the current JD fingerprint and
+  `requires_user_confirmation: false`; restricted confirmations stay `confirmed_for_job` with
+  `auto_reusable: false`; proposals/stale confirmations clear confirmation flags and fingerprints;
+  unresolved checks reject stale `confirmed_for_job` records and legacy confirmations without
+  valid content-bound approval.
 - `confirm_legal_constraint(...)` — explicit confirmation of a legal/eligibility constraint tied to
   the current JD fingerprint; never inferred or auto-approved; stale fingerprints block submission.
 - `submission_review` / `approve_submission(approve=True)` / `record_submission(confirm=True)` —

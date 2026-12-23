@@ -440,7 +440,7 @@ class AnswerBankWorkflowTests(unittest.TestCase):
             # Approved relevant answer is proposed with its source.
             banks.add_question("Willing to relocate?", "Yes", root=root)
             banks.approve_answer("Willing to relocate?", root=root)
-            reviewed = wf.review_question(root, key, "Are you willing to relocate?")
+            reviewed = wf.review_question(root, key, "Willing to relocate?")
             self.assertEqual(reviewed["status"], "approved")
             self.assertTrue(reviewed["auto_reusable"])
             self.assertFalse(reviewed["requires_user_confirmation"])
@@ -548,7 +548,7 @@ class AnswerBankWorkflowTests(unittest.TestCase):
             bank_before = bank_path.read_bytes()
             bank_entries_before = copy.deepcopy(banks.list_answers(root=root))
 
-            reviewed = wf.review_question(root, key1, "Are you willing to relocate?")
+            reviewed = wf.review_question(root, key1, "Willing to relocate?")
             self.assertEqual(reviewed["status"], "approved")
             self.assertEqual(reviewed["proposed_answer"], "Yes")
             self.assertEqual(reviewed["source"]["type"], "answer_bank")

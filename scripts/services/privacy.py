@@ -25,6 +25,7 @@ prefers consuming adjacent prose over guessing a boundary that could leak path f
 """
 from __future__ import annotations
 
+import os
 import re
 from functools import lru_cache
 
@@ -313,13 +314,62 @@ def _root_candidates(root) -> list[str]:
 
 
 @lru_cache(maxsize=128)
-def _compile_root_pattern(root):
-    candidates = _root_candidates(root)
+def _compile_root_pattern_resolved(root_key: str, raw_relative: str = ""):
+    candidates = set(_root_candidates(root_key))
+    if raw_relative:
+        relative = raw_relative.strip().rstrip("\\/")
+        if relative and len(relative) > 1 and not re.fullmatch(r"[A-Za-z]:", relative):
+            candidates.update({
+                relative,
+                relative.replace("\\", "/"),
+                relative.replace("/", "\\"),
+            })
     if not candidates:
         return None
-    pattern = r"(?<![\w])(?:" + "|".join(re.escape(item) for item in candidates) + \
+    ordered = sorted(candidates, key=len, reverse=True)
+    pattern = r"(?<![\w])(?:" + "|".join(re.escape(item) for item in ordered) + \
               r")(?![A-Za-z0-9_.-])"
     return re.compile(pattern, re.IGNORECASE)
+
+
+@lru_cache(maxsize=256)
+def _resolve_root_cache_key(raw: str, cwd: str) -> str:
+    try:
+        from pathlib import Path
+
+        path = Path(raw).expanduser()
+        if not path.is_absolute() and cwd:
+            path = Path(cwd) / path
+        return str(path.resolve())
+    except (OSError, ValueError):
+        return raw
+
+
+def _root_cache_key(root) -> str:
+    """Cache equivalent roots under their resolved absolute path, not relative input text."""
+    if root is None:
+        return ""
+    raw = str(root).strip()
+    if not raw:
+        return ""
+    return _resolve_root_cache_key(raw, os.getcwd())
+
+
+def _compile_root_pattern(root):
+    raw = str(root).strip() if root is not None else ""
+    if not raw:
+        return None
+    raw_relative = ""
+    try:
+        from pathlib import Path
+
+        if not Path(raw).expanduser().is_absolute():
+            raw_relative = raw
+    except (OSError, ValueError):
+        raw_relative = raw if not str(root).startswith(("/", "\\")) and not re.match(
+            r"^[A-Za-z]:", raw
+        ) else ""
+    return _compile_root_pattern_resolved(_root_cache_key(root), raw_relative)
 
 
 def _path_start_specs(root=None):

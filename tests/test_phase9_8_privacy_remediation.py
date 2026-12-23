@@ -649,6 +649,7 @@ class RegressionTests(unittest.TestCase):
     def test_h3_fingerprint_and_invalidation(self):
         fingerprint = wf._jd_fingerprint("JD text")
         entry = {
+            "key": "fixture-key",
             "jd_text": "JD text",
             "jd_meta": {"fingerprint": fingerprint},
             "resume": {"prepared": True, "reviewed": True},
@@ -659,8 +660,10 @@ class RegressionTests(unittest.TestCase):
             "submission": {"approved": True, "approved_at": wf._now()},
             "questions": [{
                 "question": "Do you require visa sponsorship?",
+                "proposed_answer": "No",
                 "status": "confirmed_for_job", "confirmed_for_job": True,
                 "requires_user_confirmation": False, "auto_reusable": False,
+                "sensitive": True,
                 "jd_fingerprint": fingerprint,
             }],
         }
@@ -669,6 +672,11 @@ class RegressionTests(unittest.TestCase):
         stale = dict(legal, jd_fingerprint="stale")
         self.assertFalse(wf._legal_confirmation_valid(entry, stale))
         record = entry["questions"][0]
+        # Legacy confirmations without content-bound approval fail closed.
+        self.assertFalse(wf.question_confirmation_valid(entry, record))
+        record["approval"] = wf._application_approval_record(
+            entry, "fixture-key", record["question"], "No"
+        )
         self.assertTrue(wf.question_confirmation_valid(entry, record))
         self.assertFalse(wf.question_confirmation_valid(
             entry, dict(record, jd_fingerprint="stale")))

@@ -45,6 +45,7 @@ from . import (  # noqa: E402
     question_catalog_service as catalog_service,
     storage,
     tracker_service,
+    unified_answer_service,
 )
 
 SCHEMA_VERSION = 1
@@ -1225,10 +1226,12 @@ def question_confirmation_valid(entry: dict, record: dict) -> bool:
         return False
     if not _confirmation_matches_current_jd(entry, record):
         return False
-    if isinstance(record.get("approval"), dict):
-        approval_valid, _details = _application_approval_valid(entry, record)
-        if not approval_valid:
-            return False
+    raw_approval = record.get("approval")
+    if not isinstance(raw_approval, dict):
+        return False
+    approval_valid, _details = _application_approval_valid(entry, record)
+    if not approval_valid:
+        return False
     if record.get("sensitive") or record.get("status") == "restricted":
         return (record.get("status") in ("confirmed_for_job", "approved")
                 and record.get("auto_reusable") is False)
@@ -3079,28 +3082,46 @@ def _application_approval_valid(entry: dict, record: dict) -> tuple[bool, dict]:
     return bool(result.get("valid") is True), result
 
 
-def _review_answer_bank_suggestion(matches: list, sensitive: bool,
-                                   min_relevance: float) -> dict | None:
-    """Build a read-only Answer Bank suggestion separate from application answers."""
+def _unified_candidate_source(candidate: dict) -> dict:
+    candidate = candidate if isinstance(candidate, dict) else {}
+    return {
+        "type": "answer_bank",
+        "source_type": candidate.get("source_type", ""),
+        "answer_id": candidate.get("answer_id", ""),
+        "question": candidate.get("question", ""),
+        "status": candidate.get("status", ""),
+        "score": candidate.get("score"),
+        "reuse_authorized": bool(candidate.get("reuse_authorized")),
+        "exact_match": bool(candidate.get("exact_match")),
+        "match_classification": candidate.get("match_classification", ""),
+        "approval_fingerprint": candidate.get("approval_fingerprint", ""),
+        "approval_id": candidate.get("approval_id", ""),
+        "scope": candidate.get("scope", ""),
+    }
+
+
+def _review_answer_bank_suggestion(candidates: list, sensitive: bool) -> dict | None:
+    """Build a read-only unified Answer Bank candidate suggestion separate from app answers."""
+    candidates = candidates if isinstance(candidates, list) else []
     if sensitive:
-        candidate = next((m for m in matches if m.get("status") == "restricted"), None)
+        candidate = next(
+            (item for item in candidates if item.get("status") == "restricted"), None
+        )
+        if candidate is None:
+            candidate = candidates[0] if candidates else None
     else:
-        approved_relevant = [
-            m for m in matches
-            if m.get("status") == "approved" and m.get("score", 0) >= min_relevance
-        ]
-        candidate = approved_relevant[0] if approved_relevant else (matches[0] if matches else None)
+        candidate = next(
+            (item for item in candidates if item.get("reuse_authorized") is True), None
+        )
+        if candidate is None:
+            candidate = candidates[0] if candidates else None
     if not candidate:
         return None
     answer = candidate.get("answer")
     if not isinstance(answer, str) or not answer.strip():
         return None
-    source = {
-        "type": "answer_bank",
-        "question": candidate.get("question", ""),
-        "status": candidate.get("status", ""),
-        "score": candidate.get("score"),
-    }
+    authorized = bool(candidate.get("reuse_authorized"))
+    source = _unified_candidate_source(candidate)
     return {
         "available": True,
         "read_only": True,
@@ -3110,21 +3131,28 @@ def _review_answer_bank_suggestion(matches: list, sensitive: bool,
         "proposed_answer": answer,
         "question": candidate.get("question", ""),
         "status": candidate.get("status", ""),
-        "approved": candidate.get("status") == "approved",
-        "sensitive": bool(sensitive or candidate.get("status") == "restricted"),
+        "approved": authorized,
+        "reuse_authorized": authorized,
+        "exact_match": bool(candidate.get("exact_match")),
+        "match_classification": candidate.get("match_classification", ""),
+        "sensitive": bool(
+            sensitive or candidate.get("status") == "restricted"
+            or candidate.get("sensitive")
+        ),
         "score": candidate.get("score"),
         "source": source,
-        "reason": "read-only Answer Bank suggestion; applying it requires explicit "
+        "reason": "read-only Answer Bank candidate; applying it requires explicit "
                   "application-specific save/confirmation",
     }
 
 
 @_serialized_workflow_mutation
 def review_question(root=None, key=None, question="", min_relevance=0.75) -> dict:
-    """Search the Answer Bank and return a proposal or need for user input (never auto-guesses).
+    """Search the unified Answer Bank and return a proposal or need for user input.
 
     Existing application-specific answers are authoritative and are never overwritten by
-    Answer Bank suggestions. Suggestions remain available separately as read-only data.
+    Answer Bank suggestions. Only exact trusted matches with valid approval are authorized
+    for automatic reuse; lexical scores never authorize reuse.
     """
     question = str(question or "").strip()
     if not question:
@@ -3138,10 +3166,18 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
         return blocked
     existing = _question_record(entry, question)
     sensitive = banks.question_requires_restriction(question)
-    matches = banks.find_similar(question, limit=5, root=root)
-    approved_all = [m for m in matches if m.get("status") == "approved"]
-    approved_relevant = [m for m in approved_all if m.get("score", 0) >= min_relevance]
-    suggestion = _review_answer_bank_suggestion(matches, sensitive, min_relevance)
+    candidates = unified_answer_service.retrieve_answers(
+        question, root=root, limit=5,
+        include_global=True, include_profile=True, include_application=False,
+        include_unapproved=True,
+    )
+    authorized_relevant = [
+        candidate for candidate in candidates
+        if candidate.get("reuse_authorized") is True
+        and candidate.get("exact_match") is True
+        and candidate.get("approval_valid") is True
+    ]
+    suggestion = _review_answer_bank_suggestion(candidates, sensitive)
     suggestion_fields = {
         "application_answer_present": False,
         "existing_application_answer": False,
@@ -3252,13 +3288,14 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
     }
     response.update(suggestion_fields)
     if sensitive:
-        restricted = [m for m in matches if m.get("status") == "restricted"]
-        proposed = restricted[0] if restricted else None
+        restricted = [c for c in candidates if c.get("status") == "restricted"]
+        proposed = restricted[0] if restricted else (
+            authorized_relevant[0] if authorized_relevant else None
+        )
         status = "restricted"
         if proposed:
             proposed_answer = proposed.get("answer")
-            source = {"type": "answer_bank", "question": proposed.get("question"),
-                      "status": "restricted", "score": proposed.get("score")}
+            source = _unified_candidate_source(proposed)
         elif existing_answer:
             proposed_answer = existing_answer
             source = existing.get("source") or {
@@ -3281,23 +3318,22 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
         }
         message = ("restricted/legal question: ask the user and confirm explicitly for this job; "
                    "never auto-answer or infer eligibility")
-    elif approved_relevant:
-        match = approved_relevant[0]
+    elif authorized_relevant:
+        match = authorized_relevant[0]
         status = "approved"
         update = {
             "status": status,
             "proposed_answer": match.get("answer"),
-            "source": {"type": "answer_bank", "question": match.get("question"),
-                       "status": "approved", "score": match.get("score")},
+            "source": _unified_candidate_source(match),
             "requires_user_confirmation": False,
             "auto_reusable": True,
             "sensitive": False,
             APPLICATION_ANSWER_MARKER: False,
-            "reason": "relevantly matching approved answer",
+            "reason": "exact matching explicitly approved answer",
         }
-        message = "approved answer found; show this answer and source to the user"
+        message = "exact approved answer found; show this answer and source to the user"
     else:
-        candidate = matches[0] if matches else None
+        candidate = candidates[0] if candidates else None
         preserve_existing = bool(
             existing_answer and existing_source_type not in ("answer_bank", "")
         )
@@ -3310,24 +3346,21 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
                 "type": "user", "status": "needs_review", "question": question
             }
             answer_marker = True
-        elif candidate and candidate.get("status") == "approved":
-            status = "needs_confirmation"
-            reason = f"approved answer score {candidate.get('score')} is below relevance " \
-                     f"threshold {min_relevance}; ask before reuse"
-            proposed_answer = candidate.get("answer")
-            source = {"type": "answer_bank", "question": candidate.get("question"),
-                      "status": candidate.get("status"), "score": candidate.get("score")}
-            answer_marker = False
         elif candidate:
             status = "needs_confirmation"
-            reason = "candidate answer is not approved; ask the user before reuse"
+            if candidate.get("exact_match") is not True:
+                reason = ("no exact trusted question match; candidate is informational "
+                          "only and requires user confirmation")
+            elif candidate.get("approval_valid") is not True or not candidate.get("approved"):
+                reason = "candidate answer is not approved; ask the user before reuse"
+            else:
+                reason = "candidate is not authorized for automatic reuse; ask the user"
             proposed_answer = candidate.get("answer")
-            source = {"type": "answer_bank", "question": candidate.get("question"),
-                      "status": candidate.get("status"), "score": candidate.get("score")}
+            source = _unified_candidate_source(candidate)
             answer_marker = False
         else:
             status = "new_question"
-            reason = "no sufficiently relevant approved answer; ask the user for input"
+            reason = "no exact trusted approved answer; ask the user for input"
             proposed_answer = None
             source = {"type": "user_input", "status": "required"}
             answer_marker = False
@@ -3434,19 +3467,23 @@ def confirm_question_for_job(root=None, key=None, question="", approve=False,
         return blocked
     existing = _question_record(entry, question)
     answer_text = str(answer).strip() if isinstance(answer, str) and answer.strip() else None
-    if answer_text is None and existing:
+    if answer_text is None and existing and _record_has_application_answer(existing):
         saved = _question_answer_text(existing)
         if saved is not None:
             answer_text = saved.strip()
-    if answer_text is None:
-        # Candidate suggestions from the global bank are read-only proposals.
-        matches = banks.find_similar(question, limit=5, root=root)
-        exact = next((m for m in matches if m.get("question") == question), None)
-        candidate = exact or (matches[0] if matches else None)
-        if candidate and isinstance(candidate.get("answer"), str) and candidate["answer"].strip():
-            answer_text = candidate["answer"].strip()
     if not answer_text:
-        return {"ok": False, "error": "an answer is required before confirming this question"}
+        return {
+            "ok": False,
+            "code": "answer_required",
+            "status": "restricted" if banks.question_requires_restriction(question)
+            else "needs_review",
+            "job_key": key,
+            "question": question,
+            "requires_user_confirmation": True,
+            "auto_reusable": False,
+            "error": "an explicit answer is required before confirming this question; "
+                     "Answer Bank candidates are never auto-confirmed",
+        }
     sensitive = (
         banks.question_requires_restriction(question)
         or bool(existing and existing.get("sensitive"))

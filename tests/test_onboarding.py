@@ -384,7 +384,7 @@ class AnswerBankTests(TempProfileCase):
         self.assertTrue(approved["ok"])
         self.assertEqual(approved["status"], "approved")
         approved_matches = banks.retrieve_approved_answers(
-            "Are you willing to relocate?", root=self.root
+            "Willing to relocate?", root=self.root
         )
         self.assertEqual(approved_matches[0]["answer"], "Yes")
         self.assertTrue(approved_matches[0]["approved"])
@@ -486,7 +486,7 @@ class AnswerBankTests(TempProfileCase):
                                              root=self.root)
         self.assertEqual(confirmed["status"], "approved")
         self.assertTrue(confirmed["approved"])
-        lookup = banks.answer_for_application("Are you willing to relocate?", root=self.root)
+        lookup = banks.answer_for_application("Willing to relocate?", root=self.root)
         self.assertTrue(lookup["approved"])
         self.assertFalse(lookup["requires_confirmation"])
         self.assertEqual(lookup["answer"], "Yes")
@@ -542,7 +542,7 @@ class AnswerBankTests(TempProfileCase):
         self.assertEqual(json.loads(approved_only.stdout)["matches"], [])
         approve = run_cli("answers.py", "approve", "Willing to relocate?", env=self.env)
         self.assertEqual(approve.returncode, 0, approve.stderr)
-        approved_only = run_cli("answers.py", "find", "relocate", "--approved-only", env=self.env)
+        approved_only = run_cli("answers.py", "find", "Willing to relocate?", "--approved-only", env=self.env)
         self.assertEqual(json.loads(approved_only.stdout)["matches"][0]["answer"], "Yes")
         sensitive = run_cli("answers.py", "add", "Do you require visa sponsorship?", "No",
                            env=self.env)
