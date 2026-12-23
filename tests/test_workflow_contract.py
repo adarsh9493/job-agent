@@ -58,6 +58,7 @@ ALLOWED_ROOT_DIRS = {
     ".vscode",
     "agent",
     "data",
+    "docs",
     "my_profile",
     "scripts",
     "templates",
@@ -116,7 +117,8 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(stray, [])
         self.assertEqual(list((ROOT / "agent").rglob("*.py")), [])
         self.assertEqual(list(ROOT.glob("skills")), [])
-        self.assertEqual(list(ROOT.glob("docs")), [])
+        docs_dir = ROOT / "docs"
+        self.assertEqual(list(docs_dir.rglob("SKILL.md")), [])
 
 
 class AdapterTests(unittest.TestCase):

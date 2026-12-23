@@ -413,13 +413,15 @@ class AnswerBankUITests(unittest.TestCase):
             self.assertEqual(restricted[0], 200, restricted[1])
             self.assertEqual(restricted[1]["answer"]["status"], "restricted")
             self.assertTrue(restricted[1]["answer"]["reason"])
-            denied = call(root, "POST", "/api/answers/approve",
-                          {"question": "Do you require visa sponsorship?"})
-            self.assertEqual(denied[0], 400)
-            self.assertEqual(denied[1]["details"]["status"], "restricted")
-            self.assertEqual(len(banks.list_answers(root=root, status="restricted")), 1)
-            filtered = call(root, "GET", "/api/answers?status=restricted")
-            self.assertEqual(len(filtered[1]["answers"]), 1)
+            approved_sensitive = call(root, "POST", "/api/answers/approve",
+                                      {"question": "Do you require visa sponsorship?"})
+            self.assertEqual(approved_sensitive[0], 200, approved_sensitive[1])
+            self.assertEqual(approved_sensitive[1]["answer"]["status"], "approved")
+            self.assertTrue(approved_sensitive[1]["answer"]["approval_fingerprint"])
+            self.assertEqual(len(banks.list_answers(root=root, status="restricted")), 0)
+            filtered = call(root, "GET", "/api/answers?status=approved")
+            self.assertTrue(any(item["question"] == "Do you require visa sponsorship?"
+                                for item in filtered[1]["answers"]))
             invalid = call(root, "POST", "/api/answers", {"question": "", "answer": "x"})
             self.assertEqual(invalid[0], 400)
 

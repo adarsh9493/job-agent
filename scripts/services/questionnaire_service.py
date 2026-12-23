@@ -956,6 +956,13 @@ def _state_for_question(question: dict, ctx: _Context) -> dict:
         ),
         "conditional_invalid": False,
         "reusable": False,
+        "approval_status": "",
+        "approval_valid": False,
+        "approval_fingerprint": "",
+        "approval_version": None,
+        "approval_id": "",
+        "approval": None,
+        "approval_invalid_reason": "",
         "explicitly_confirmed": False,
         "approval_dependency_valid": True,
         "existing_value": None,
@@ -982,9 +989,36 @@ def _state_for_question(question: dict, ctx: _Context) -> dict:
             "from_source_of_truth": True,
             "authoritative_source": source["authoritative_source"],
         })
+        from . import unified_answer_service
+        profile_state = {
+            "origin": source["origin"],
+            "source": source["origin"],
+            "display_value": source["display_value"],
+            "answer": source["display_value"],
+            "value": copy.deepcopy(source["value"]),
+            "structured_value": copy.deepcopy(source["value"]),
+            "from_source_of_truth": True,
+            "answered": True,
+            "source_mapping_supported": True,
+            "available": available,
+        }
+        profile_record = unified_answer_service.profile_approval_state(
+            question, profile_state, root=ctx.root, catalog=ctx.catalog
+        )
+        state.update({
+            "approval_status": profile_record.get("approval_status", ""),
+            "approval_valid": bool(profile_record.get("approval_valid")),
+            "approval_fingerprint": profile_record.get("approval_fingerprint", ""),
+            "approval_version": profile_record.get("approval_version"),
+            "approval_id": profile_record.get("approval_id", ""),
+            "approval": copy.deepcopy(profile_record.get("approval")),
+            "approval_invalid_reason": profile_record.get("approval_invalid_reason", ""),
+            "approved": bool(profile_record.get("approved")),
+            "reusable": bool(profile_record.get("reusable")),
+        })
     elif entry is not None and entry.get("answer") is not None:
         bank_status = entry.get("status", banks.STATUS_NEEDS_REVIEW)
-        if policy_requires_confirmation or bank_status == banks.STATUS_RESTRICTED:
+        if bank_status == banks.STATUS_RESTRICTED:
             state.update({
                 "status": STATE_REQUIRES_CONFIRMATION,
                 "state": STATE_REQUIRES_CONFIRMATION,
@@ -1003,9 +1037,6 @@ def _state_for_question(question: dict, ctx: _Context) -> dict:
                 "state": STATE_NEEDS_REVIEW,
                 "requires_review": True,
             })
-        if policy_requires_confirmation and bank_status == banks.STATUS_APPROVED:
-            stale_reasons = list(stale_reasons)
-            stale_reasons.append("catalog_policy_requires_confirmation")
         stored_value = entry.get("structured_value") if "structured_value" in entry \
             else entry.get("answer")
         state.update({
@@ -1021,10 +1052,17 @@ def _state_for_question(question: dict, ctx: _Context) -> dict:
             "answer_bank_question": entry.get("question", ""),
             "catalog_version": entry.get("catalog_version") or ctx.catalog_version,
             "explicitly_confirmed": bool(entry.get("confirmed_at")),
+            "approval_status": entry.get("approval_status", ""),
+            "approval_valid": bool(entry.get("approval_valid")),
+            "approval_fingerprint": entry.get("approval_fingerprint", ""),
+            "approval_version": entry.get("approval_version"),
+            "approval_id": entry.get("approval_id", ""),
+            "approval": copy.deepcopy(entry.get("approval")),
+            "approval_invalid_reason": entry.get("approval_invalid_reason", ""),
             "reason": entry.get("reason", ""),
         })
         if state["status"] == STATE_APPROVED:
-            state["reusable"] = True
+            state["reusable"] = bool(entry.get("reusable", True))
             if question.get("conditional_on") and available:
                 if not _conditional_entry_approval_valid(question, entry, ctx):
                     state.update({
@@ -1042,6 +1080,14 @@ def _state_for_question(question: dict, ctx: _Context) -> dict:
                     })
                     stale_reasons = list(stale_reasons)
                     stale_reasons.append("conditional_approval_dependency_changed")
+        elif question.get("conditional_on") and state["answered"] \
+                and entry.get("approval_status") == "invalidated":
+            state.update({
+                "conditional_invalid": True,
+                "approval_dependency_valid": False,
+            })
+            stale_reasons = list(stale_reasons)
+            stale_reasons.append("conditional_approval_dependency_changed")
     elif qid in ctx.skipped:
         info = ctx.skipped.get(qid) or {}
         state.update({
@@ -1222,7 +1268,8 @@ def _stale_entries(ctx: _Context) -> list[dict]:
             if question.get("conditional_on"):
                 if not condition_satisfied(question, ctx):
                     reasons.append("conditional_prerequisite_not_satisfied")
-                if entry.get("status") == banks.STATUS_APPROVED \
+                if (entry.get("status") == banks.STATUS_APPROVED
+                        or entry.get("approval_status") == "invalidated") \
                         and not _conditional_entry_approval_valid(question, entry, ctx):
                     reasons.append("conditional_approval_dependency_changed")
         if reasons:
@@ -1445,6 +1492,11 @@ def _write_authoritative_value(question: dict, normalized: dict | None, ctx: _Co
                 return {"ok": False, "code": saved.get("code") or "profile_save_failed",
                         "error": saved.get("error", "could not update profile"),
                         "errors": list(saved.get("errors") or [])}
+            try:
+                from . import unified_answer_service
+                unified_answer_service.invalidate_profile_fact_approvals(root=ctx.root)
+            except Exception:
+                pass
             return {
                 "ok": True,
                 "origin": "profile",
@@ -1476,6 +1528,11 @@ def _write_authoritative_value(question: dict, normalized: dict | None, ctx: _Co
                 return {"ok": False, "code": "preferences_save_failed",
                         "error": updated.get("error", "could not update preferences"),
                         "errors": list(updated.get("errors") or [])}
+            try:
+                from . import unified_answer_service
+                unified_answer_service.invalidate_profile_fact_approvals(root=ctx.root)
+            except Exception:
+                pass
             return {
                 "ok": True,
                 "origin": "preferences",
@@ -2096,7 +2153,7 @@ def find_stale_answers(root=None, catalog=None) -> dict:
 
 
 def approve_answer(question_id: str, root=None, catalog=None) -> dict:
-    """Approve one Answer Bank catalog answer for reusable status when permitted."""
+    """Approve one catalog-linked answer/fact for reuse via the unified lifecycle."""
     if not isinstance(question_id, str) or not question_id.strip():
         return {"ok": False, "code": "invalid_question_id", "error": "question_id is required"}
     question_id = question_id.strip()
@@ -2105,13 +2162,6 @@ def approve_answer(question_id: str, root=None, catalog=None) -> dict:
     if question is None:
         return {"ok": False, "code": "unknown_question",
                 "error": f"unknown question_id {question_id!r}"}
-    if question.get("profile_source"):
-        return {
-            "ok": False,
-            "code": "source_of_truth_read_only",
-            "error": "answers sourced from profile/preferences are authoritative and cannot be "
-                     "approved as Answer Bank entries",
-        }
     if question.get("conditional_on") and not condition_satisfied(question, ctx):
         return {
             "ok": False,
@@ -2119,15 +2169,29 @@ def approve_answer(question_id: str, root=None, catalog=None) -> dict:
             "status": banks.STATUS_NEEDS_REVIEW,
             "error": "conditional question is not currently available for approval",
         }
-    if question.get("sensitivity") in catalog_service.SENSITIVE_SENSITIVITIES \
-            or question.get("reuse_policy") == catalog_service.REUSE_PER_APPLICATION_CONFIRMATION \
-            or question.get("explicit_confirmation_required") is True:
+    if question.get("profile_source"):
+        from . import unified_answer_service
+        approved = unified_answer_service.approve_profile_fact(question_id, root=root)
+        if not approved.get("ok"):
+            return {
+                "ok": False,
+                "code": approved.get("code", "approval_failed"),
+                "error": approved.get("error", "could not approve profile-backed fact"),
+            }
+        ctx2 = _Context(root, catalog)
+        state = _state_for_question(question, ctx2)
         return {
-            "ok": False,
-            "code": "restricted_cannot_approve",
-            "status": banks.STATUS_RESTRICTED,
-            "error": "restricted/sensitive questions require explicit confirmation per application "
-                     "and cannot be approved for automatic reuse",
+            "ok": True,
+            "question_id": question_id,
+            "question": question["question"],
+            "status": banks.STATUS_APPROVED,
+            "approved_at": approved.get("approved_at", ""),
+            "approval": copy.deepcopy(approved.get("approval")),
+            "approval_fingerprint": approved.get("approval_fingerprint", ""),
+            "approval_version": approved.get("approval_version"),
+            "approval_id": approved.get("approval_id", ""),
+            "state": state,
+            "entry": copy.deepcopy(approved.get("entry")),
         }
     if not ctx.bank_valid:
         return {"ok": False, "code": "answer_bank_invalid",
@@ -2159,13 +2223,17 @@ def approve_answer(question_id: str, root=None, catalog=None) -> dict:
         "question": question["question"],
         "status": approved.get("status"),
         "approved_at": approved.get("approved_at", ""),
+        "approval": copy.deepcopy(approved.get("approval")),
+        "approval_fingerprint": approved.get("approval_fingerprint", ""),
+        "approval_version": approved.get("approval_version"),
+        "approval_id": approved.get("approval_id", ""),
         "state": state,
         "entry": _entry_for_key(ctx2, key),
     }
 
 
 def revoke_approval(question_id: str, root=None, catalog=None) -> dict:
-    """Revoke approval for a catalog-linked Answer Bank answer."""
+    """Revoke approval for a catalog-linked Answer Bank answer or profile-backed fact."""
     if not isinstance(question_id, str) or not question_id.strip():
         return {"ok": False, "code": "invalid_question_id", "error": "question_id is required"}
     question_id = question_id.strip()
@@ -2175,8 +2243,22 @@ def revoke_approval(question_id: str, root=None, catalog=None) -> dict:
         return {"ok": False, "code": "unknown_question",
                 "error": f"unknown question_id {question_id!r}"}
     if question.get("profile_source"):
-        return {"ok": False, "code": "source_of_truth_read_only",
-                "error": "profile/preferences-sourced answers are not Answer Bank approvals"}
+        from . import unified_answer_service
+        revoked = unified_answer_service.revoke_profile_fact(question_id, root=root)
+        if not revoked.get("ok"):
+            return {"ok": False, "code": revoked.get("code", "revocation_failed"),
+                    "error": revoked.get("error", "could not revoke profile-backed approval")}
+        ctx2 = _Context(root, catalog)
+        state = _state_for_question(question, ctx2)
+        return {
+            "ok": True,
+            "question_id": question_id,
+            "question": question["question"],
+            "status": revoked.get("status"),
+            "revoked": bool(revoked.get("revoked")),
+            "state": state,
+            "entry": copy.deepcopy(revoked.get("entry")),
+        }
     if not ctx.bank_valid:
         return {"ok": False, "code": "answer_bank_invalid",
                 "error": "answer bank is invalid; existing file was left untouched"}

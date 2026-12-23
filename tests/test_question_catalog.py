@@ -496,11 +496,14 @@ class AnswerBankDataModelTests(unittest.TestCase):
             self.assertFalse(entry["approved"])
             self.assertTrue(entry["explicit_confirmation_required"])
             self.assertEqual(entry["reuse_policy"], "per_application_confirmation")
-            denied = banks.approve_answer("How would you describe yourself?", root=root)
-            self.assertFalse(denied["ok"])
-            self.assertEqual(denied["status"], "restricted")
-            self.assertEqual(banks.retrieve_approved_answers(
-                "How would you describe yourself?", root=root), [])
+            approved = banks.approve_answer("How would you describe yourself?", root=root)
+            self.assertTrue(approved["ok"])
+            self.assertEqual(approved["status"], "approved")
+            self.assertTrue(approved.get("approval_fingerprint"))
+            approved_entries = banks.retrieve_approved_answers(
+                "How would you describe yourself?", root=root)
+            self.assertEqual(len(approved_entries), 1)
+            self.assertTrue(approved_entries[0]["approved"])
             updated = banks.update_answer(
                 "How would you describe yourself?", "Self-described", root=root
             )
@@ -509,12 +512,13 @@ class AnswerBankDataModelTests(unittest.TestCase):
             self.assertEqual(stored_entry["question_id"],
                              "demographics.other_self_identification")
             self.assertEqual(stored_entry["source"], "onboarding")
+            self.assertFalse(stored_entry["approved"])
             confirmed = banks.confirm_new_answer(
                 "How would you describe yourself?", "Self-described",
                 approve=True, root=root, metadata=metadata,
             )
-            self.assertEqual(confirmed["status"], "restricted")
-            self.assertFalse(confirmed["approved"])
+            self.assertEqual(confirmed["status"], "approved")
+            self.assertTrue(confirmed["approved"])
 
     def test_metadata_preserved_and_confirmation_cleared_on_edit(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -657,7 +661,13 @@ class AnswerBankDataModelTests(unittest.TestCase):
             entries = {item["question"]: item for item in banks.list_answers(root=root)}
             self.assertEqual(entries["Are you willing to relocate?"]["status"], "needs_review")
             self.assertEqual(entries["Do you require visa sponsorship?"]["status"], "restricted")
-            self.assertEqual(entries["Do you know Python?"]["status"], "approved")
+            # Legacy approved metadata lacking content/fingerprint binding fails closed.
+            self.assertEqual(entries["Do you know Python?"]["status"], "needs_review")
+            self.assertFalse(entries["Do you know Python?"]["approved"])
+            self.assertEqual(entries["Do you know Python?"]["approval_code"],
+                             "legacy_approval_unbound")
+            self.assertEqual(banks.retrieve_approved_answers(
+                "Do you know Python?", root=root), [])
             self.assertEqual(bank_path.read_bytes(), before)
             # Reading old schema must not add new metadata keys or silently approve legacy answers.
             stored = json.loads(bank_path.read_text(encoding="utf-8"))

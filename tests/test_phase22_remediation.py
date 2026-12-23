@@ -306,19 +306,19 @@ class MetadataSensitivityRemediationTests(unittest.TestCase):
             self.assertEqual(full["metadata"]["reuse_policy"],
                              "per_application_confirmation")
             self.assertTrue(full["metadata"]["explicit_confirmation_required"])
-            self.assertFalse(banks.approve_answer(
+            approved = banks.approve_answer(
                 "Fixture custom policy question?", root=root
-            )["ok"])
-            self.assertFalse(banks.answer_for_application(
-                "Fixture custom policy question?", root=root
-            )["approved"])
+            )
+            self.assertTrue(approved["ok"], approved)
+            self.assertEqual(approved["status"], "approved")
+            self.assertEqual(banks.list_answers(root=root)[0]["sensitivity"], "legal")
             attached = banks.attach_answer_metadata(
                 "Fixture custom policy question?",
                 {"sensitivity": "none", "reuse_policy": "reusable_after_approval",
                  "explicit_confirmation_required": False},
                 root=root,
             )
-            self.assertEqual(attached["status"], "restricted")
+            self.assertEqual(attached["metadata"]["sensitivity"], "legal")
             self.assertEqual(attached["metadata"]["sensitivity"], "legal")
 
     def test_nonrestricted_sensitivity_label_not_downgraded_to_none(self):
@@ -367,7 +367,11 @@ class MetadataSensitivityRemediationTests(unittest.TestCase):
             self.assertEqual(updated["metadata"]["sensitivity"], "compensation")
             self.assertEqual(updated["metadata"]["reuse_policy"],
                              "per_application_confirmation")
-            self.assertFalse(banks.approve_answer(key, root=root)["ok"])
+            approved = banks.approve_answer(key, root=root)
+            self.assertTrue(approved["ok"], approved)
+            self.assertEqual(approved["status"], "approved")
+            self.assertEqual(banks.list_answers(root=root)[0]["sensitivity"],
+                             "compensation")
 
 
 class ConditionalApprovalDependencyTests(unittest.TestCase):
@@ -757,11 +761,12 @@ class ConditionalApprovalDependencyTests(unittest.TestCase):
             )
             self.assertTrue(saved["ok"], saved)
             self.assertEqual(saved["status"], "restricted")
-            self.assertFalse(banks.approve_answer(
+            approved = banks.approve_answer(
                 "What is your gender identity?", root=root
-            )["ok"])
-            # Legacy manual API still stores restricted answers without confirmation but they
-            # remain permanently non-reusable.
+            )
+            self.assertTrue(approved["ok"], approved)
+            self.assertEqual(approved["status"], "approved")
+            # Legacy manual API edits the value and invalidates the prior approval.
             status, _body = ui.dispatch(
                 "POST", "/api/answers",
                 {"question": "What is your gender identity?", "answer": "Woman"},

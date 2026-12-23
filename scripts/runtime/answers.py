@@ -14,8 +14,11 @@
     python scripts/runtime/answers.py count
 
 New or edited answers start as `needs_review`; legal/immigration/sensitive questions are
-`restricted` and can never be approved for automatic reuse. Only `approved` answers are returned
-by `find --approved-only` / `retrieve_approved_answers`.
+`restricted` until the user explicitly approves that exact answer. Approval is content-bound and
+is invalidated by edits, source/question/policy changes, or revocation. Only answers with a valid
+explicit approval are returned by `find --approved-only` / `retrieve_approved_answers`.
+Use `review --unified`, `profile-list`, `profile-approve`, and `profile-revoke` to manage the
+unified Answer Bank including explicitly approved profile-backed facts.
 """
 from __future__ import annotations
 
@@ -29,6 +32,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 from _common import ANSWERS_PATH, emit, norm, read_json, today, words, write_json  # noqa: E402
 from services import answer_bank_service as bank  # noqa: E402
+from services import unified_answer_service  # noqa: E402
 import cli_privacy  # noqa: E402
 
 EMPTY = {"version": 1, "updated_at": today(), "answers": {}}
@@ -80,6 +84,19 @@ def main(argv: list[str] | None = None) -> int:
 
     reviewer = sub.add_parser("review", help="list answers with approval status")
     reviewer.add_argument("--status", choices=bank.VALID_STATUSES)
+    reviewer.add_argument("--unified", action="store_true",
+                          help="include global answers and profile-backed facts")
+
+    profile_list = sub.add_parser("profile-list",
+                                  help="list profile-backed facts eligible for approval")
+    profile_list.add_argument("--all", action="store_true",
+                              help="include profile-backed questions without a current value")
+    profile_approve = sub.add_parser("profile-approve",
+                                     help="explicitly approve an exact profile-backed fact")
+    profile_approve.add_argument("question_id")
+    profile_revoke = sub.add_parser("profile-revoke",
+                                    help="revoke approval for a profile-backed fact")
+    profile_revoke.add_argument("question_id")
 
     approver = sub.add_parser("approve", help="explicitly approve an answer for reuse")
     approver.add_argument("question")
@@ -115,12 +132,38 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "review":
+        if args.unified:
+            result = unified_answer_service.list_answers(
+                root=None, status=args.status,
+                include_global=True, include_profile=True,
+            )
+            emit({"ok": result.get("ok"), "answers": result.get("answers", []),
+                  "summary": result.get("summary", {}),
+                  "warnings": result.get("warnings", [])})
+            return 0
         entries = bank.list_answers(path=path, status=args.status)
         payload = {"answers": entries}
         if not path.is_file():
             payload["setup"] = missing_guidance()
         emit(payload)
         return 0
+
+    if args.command == "profile-list":
+        result = unified_answer_service.list_profile_facts(
+            root=None, include_missing=bool(args.all)
+        )
+        emit(result)
+        return 0 if result.get("ok") else 1
+
+    if args.command == "profile-approve":
+        result = unified_answer_service.approve_profile_fact(args.question_id, root=None)
+        emit(result)
+        return 0 if result.get("ok") else 1
+
+    if args.command == "profile-revoke":
+        result = unified_answer_service.revoke_profile_fact(args.question_id, root=None)
+        emit(result)
+        return 0 if result.get("ok") else 1
 
     if args.command == "needs-review":
         payload = {"questions": bank.needs_review_questions(path=path)}

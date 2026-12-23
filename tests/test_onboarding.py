@@ -447,13 +447,18 @@ class AnswerBankTests(TempProfileCase):
         self.assertEqual(banks.retrieve_approved_answers("Willing to relocate?", root=self.root), [])
         self.assertEqual(path.read_bytes(), before)
 
-        denied = banks.approve_answer(
+        approved_sensitive = banks.approve_answer(
             "Do you now or will you in the future require visa sponsorship?", root=self.root
         )
-        self.assertFalse(denied["ok"])
-        self.assertEqual(denied["status"], "restricted")
-        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["answers"],
-                         legacy["answers"])
+        self.assertTrue(approved_sensitive["ok"])
+        self.assertEqual(approved_sensitive["status"], "approved")
+        self.assertTrue(approved_sensitive["approval_fingerprint"])
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(stored["answers"], legacy["answers"])
+        self.assertEqual(stored["version"], 1)
+        self.assertEqual(stored["metadata"]
+                         ["Do you now or will you in the future require visa sponsorship?"]
+                         ["status"], "approved")
         approved = banks.approve_answer("Willing to relocate?", root=self.root)
         self.assertTrue(approved["ok"])
         stored = json.loads(path.read_text(encoding="utf-8"))
@@ -488,12 +493,15 @@ class AnswerBankTests(TempProfileCase):
 
         sensitive = banks.confirm_new_answer("Do you require visa sponsorship?", "No",
                                              approve=True, root=self.root)
-        self.assertEqual(sensitive["status"], "restricted")
-        self.assertFalse(sensitive["approved"])
-        self.assertTrue(banks.answer_for_application("Do you require visa sponsorship?",
-                                                     root=self.root)["requires_confirmation"])
+        self.assertEqual(sensitive["status"], "approved")
+        self.assertTrue(sensitive["approved"])
+        self.assertTrue(sensitive["approval_fingerprint"])
+        sensitive_lookup = banks.answer_for_application("Do you require visa sponsorship?",
+                                                        root=self.root)
+        self.assertTrue(sensitive_lookup["approved"])
+        self.assertEqual(sensitive_lookup["answer"], "No")
 
-    def test_sensitive_questions_are_restricted_and_never_auto_reused(self):
+    def test_sensitive_questions_require_explicit_approval_then_can_be_reused(self):
         banks.initialize(root=self.root)
         sensitive = [
             ("Are you authorized to work in the United States?", "Yes"),
@@ -505,15 +513,18 @@ class AnswerBankTests(TempProfileCase):
         for question, answer in sensitive:
             added = banks.add_question(question, answer, root=self.root)
             self.assertEqual(added["status"], "restricted", question)
-            denied = banks.approve_answer(question, root=self.root)
-            self.assertFalse(denied["ok"], question)
-            self.assertEqual(banks.retrieve_approved_answers(question, root=self.root), [])
+            self.assertFalse(banks.answer_for_application(question, root=self.root)["approved"])
+            approved = banks.approve_answer(question, root=self.root)
+            self.assertTrue(approved["ok"], question)
+            self.assertEqual(approved["status"], "approved", question)
+            retrieved = banks.retrieve_approved_answers(question, root=self.root)
+            self.assertEqual(len(retrieved), 1, question)
+            self.assertEqual(retrieved[0]["answer"], answer)
         pending = banks.needs_review_questions(root=self.root)
-        self.assertEqual(len(pending), len(sensitive))
-        self.assertTrue(all(item["status"] == "restricted" for item in pending))
+        self.assertEqual(len(pending), 0)
         summary = banks.summary(root=self.root)
-        self.assertEqual(summary["restricted_count"], len(sensitive))
-        self.assertEqual(summary["approved_count"], 0)
+        self.assertEqual(summary["restricted_count"], 0)
+        self.assertEqual(summary["approved_count"], len(sensitive))
 
     def test_answer_bank_cli_commands_and_missing_guidance(self):
         missing = run_cli("answers.py", "count", env=self.env)
@@ -536,9 +547,10 @@ class AnswerBankTests(TempProfileCase):
         sensitive = run_cli("answers.py", "add", "Do you require visa sponsorship?", "No",
                            env=self.env)
         self.assertEqual(json.loads(sensitive.stdout)["status"], "restricted")
-        denied = run_cli("answers.py", "approve", "Do you require visa sponsorship?",
-                         env=self.env)
-        self.assertEqual(denied.returncode, 1)
+        approved_sensitive = run_cli("answers.py", "approve", "Do you require visa sponsorship?",
+                                     env=self.env)
+        self.assertEqual(approved_sensitive.returncode, 0, approved_sensitive.stderr)
+        self.assertEqual(json.loads(approved_sensitive.stdout)["status"], "approved")
         review = run_cli("answers.py", "review", env=self.env)
         self.assertEqual(len(json.loads(review.stdout)["answers"]), 2)
 

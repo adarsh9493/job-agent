@@ -352,14 +352,15 @@ class OnboardingAcceptanceTests(unittest.TestCase):
             self.assertEqual(ready_ops["profile"]["status"], "Ready")
             self.assertEqual(ready_ops["resume_tailoring"]["status"], "Ready")
             self.assertEqual(ready_ops["answer_bank_reuse"]["status"], "Ready")
-            restricted = assert_ok(call(root, "POST", "/api/answers", {
+            stored_restricted = assert_ok(call(root, "POST", "/api/answers", {
                 "question": "Do you require visa sponsorship?", "answer": "No",
             }))
-            self.assertEqual(restricted["answer"]["status"], "restricted")
-            refused = call(root, "POST", "/api/answers/approve", {
+            self.assertEqual(stored_restricted["answer"]["status"], "restricted")
+            approved_restricted = assert_ok(call(root, "POST", "/api/answers/approve", {
                 "question": "Do you require visa sponsorship?",
-            })
-            self.assertEqual(refused[0], 400)
+            }))
+            self.assertEqual(approved_restricted["answer"]["status"], "approved")
+            self.assertTrue(approved_restricted["answer"]["approval_fingerprint"])
 
             saved_prefs = assert_ok(call(root, "PUT", "/api/preferences", {
                 "target_titles": ["ADAS Validation Engineer"],
@@ -379,8 +380,8 @@ class OnboardingAcceptanceTests(unittest.TestCase):
             ops = report["operations"]
             self.assertEqual(ops["profile"]["status"], "Ready")
             self.assertEqual(ops["resume_tailoring"]["status"], "Ready")
-            # A restricted legal answer remains visible for review and never auto-approves.
-            self.assertEqual(ops["answer_bank_reuse"]["status"], "Needs review")
+            # A sensitive legal answer can be explicitly approved and is then reusable.
+            self.assertEqual(ops["answer_bank_reuse"]["status"], "Ready")
             self.assertEqual(ops["preferences"]["status"], "Ready")
             combined = json.dumps(report)
             self.assertNotIn(str(root), combined)
@@ -807,10 +808,12 @@ class AnswerBankAcceptanceTests(unittest.TestCase):
             self.assertEqual(restricted["status"], "restricted")
             self.assertTrue(restricted["sensitive"])
             self.assertFalse(restricted["auto_reusable"])
-            refused = call(root, "POST", f"{base}/questions/approve", {
+            approved_app = assert_ok(call(root, "POST", f"{base}/questions/approve", {
                 "question": "Do you require visa sponsorship?", "approve": True,
-            })
-            self.assertEqual(refused[0], 400)
+            }))
+            self.assertEqual(approved_app["status"], "approved")
+            self.assertFalse(approved_app["record"]["auto_reusable"])
+            self.assertEqual(approved_app["scope"], "application")
             confirmed = assert_ok(call(root, "POST", f"{base}/questions/confirm", {
                 "question": "Do you require visa sponsorship?", "approve": True, "answer": "No",
             }))

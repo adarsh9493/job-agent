@@ -66,6 +66,10 @@ def questionnaire_progress_path(root=None) -> Path:
     return answers_dir(root) / "questionnaire-progress.json"
 
 
+def profile_fact_approvals_path(root=None) -> Path:
+    return answers_dir(root) / "profile-fact-approvals.json"
+
+
 def preferences_dir(root=None) -> Path:
     return career_dir(root) / "preferences"
 

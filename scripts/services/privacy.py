@@ -26,6 +26,7 @@ prefers consuming adjacent prose over guessing a boundary that could leak path f
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 # Questions matching these patterns must never be answered automatically. They are stored as
 # `restricted` and require explicit per-use confirmation from the user.
@@ -311,6 +312,7 @@ def _root_candidates(root) -> list[str]:
     return sorted(set(cleaned), key=len, reverse=True)
 
 
+@lru_cache(maxsize=128)
 def _compile_root_pattern(root):
     candidates = _root_candidates(root)
     if not candidates:

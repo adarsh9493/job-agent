@@ -1071,14 +1071,13 @@ class QuestionsApiTests(unittest.TestCase):
         self.assertFalse(saved["stored_in_answer_bank"])
         bank_questions = {item["question"] for item in banks.list_answers(root=self.root)}
         self.assertNotIn("Do you require visa sponsorship?", bank_questions)
-        refused = call(self.root, "POST", f"{self.base()}/questions/approve", {
+        approved_app = assert_ok(call(self.root, "POST", f"{self.base()}/questions/approve", {
             "question": "Do you require visa sponsorship?", "approve": True,
-        })
-        self.assertEqual(refused[0], 400)
-        again_refused = call(self.root, "POST", f"{self.base()}/questions/approve", {
-            "question": "Do you require visa sponsorship?", "approve": True,
-        })
-        self.assertEqual(again_refused[0], 400)
+        }))
+        self.assertEqual(approved_app["status"], "approved")
+        self.assertEqual(approved_app["scope"], "application")
+        self.assertFalse(approved_app["record"]["auto_reusable"])
+        self.assertEqual(approved_app["record"]["sensitive"], True)
         no_confirm = call(self.root, "POST", f"{self.base()}/questions/confirm", {
             "question": "Do you require visa sponsorship?", "answer": "No", "approve": False,
         })

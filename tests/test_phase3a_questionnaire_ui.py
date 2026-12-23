@@ -172,7 +172,9 @@ class QuestionnaireBrowserTests(unittest.TestCase):
                     self.assertIn("Required", legal.locator(".questionnaire-question-badges").inner_text())
                     self.assertIn("Authoritative source: Profile (identity.legal_name)", legal.inner_text())
                     self.assertIn("Fixture User", legal.locator(".questionnaire-readonly-value").inner_text())
-                    self.assertEqual(legal.get_by_role("button").count(), 0)
+                    # Profile-backed facts expose explicit approval management in the unified UI.
+                    self.assertEqual(legal.get_by_role("button", name="Approve").count(), 1)
+                    self.assertNotIn("Approved", legal.locator(".questionnaire-question-badges").inner_text())
                     profile_link = legal.get_by_role("link", name="Edit in Profile")
                     self.assertEqual(profile_link.count(), 1)
                     self.assertTrue(
@@ -190,7 +192,7 @@ class QuestionnaireBrowserTests(unittest.TestCase):
                     self.assertTrue(
                         preferences_link.get_attribute("href").endswith("#/onboarding/preferences")
                     )
-                    self.assertEqual(work_mode.get_by_role("button").count(), 0)
+                    self.assertEqual(work_mode.get_by_role("button", name="Approve").count(), 1)
 
                     highest = page.locator("[data-question-id='education.highest_level']")
                     warning = highest.locator(".alert-warning")
@@ -205,7 +207,7 @@ class QuestionnaireBrowserTests(unittest.TestCase):
 
                     degree = page.locator("[data-question-id='education.degree']")
                     self.assertIn("B.S. Mechanical Engineering", degree.inner_text())
-                    self.assertEqual(degree.get_by_role("button").count(), 0)
+                    self.assertEqual(degree.get_by_role("button", name="Approve").count(), 1)
                     self.assertEqual(degree.locator("input, textarea, select").count(), 0)
 
                     # Boolean radio group.
@@ -390,7 +392,7 @@ class QuestionnaireBrowserTests(unittest.TestCase):
                     self.assertIn("Prefer not to answer", dialog_text)
                     self.assertIn("restricted", dialog_text.lower())
                     self.assertIn("fresh confirmation", dialog_text.lower())
-                    self.assertIn("cannot be approved for automatic reuse", dialog_text.lower())
+                    self.assertIn("explicit approval of this exact content", dialog_text.lower())
                     self.assertTrue(page.evaluate(
                         "() => document.activeElement === document.querySelector("
                         "\"dialog.confirm-dialog button.button-secondary\")"
@@ -435,7 +437,7 @@ class QuestionnaireBrowserTests(unittest.TestCase):
                     })
                     card = page.locator("[data-question-id='demographics.gender']")
                     self.assertIn("Restricted answer", card.inner_text())
-                    self.assertEqual(card.get_by_role("button", name="Approve").count(), 0)
+                    self.assertEqual(card.get_by_role("button", name="Approve").count(), 1)
                     self.assertEqual(card.get_by_role("button", name="Clear").count(), 1)
 
                     # Editing requires a fresh confirmation; Cancel sends no request.
@@ -494,7 +496,7 @@ class QuestionnaireBrowserTests(unittest.TestCase):
                         "confirm": True,
                     })
                     card = page.locator("[data-question-id='demographics.gender']")
-                    self.assertEqual(card.get_by_role("button", name="Approve").count(), 0)
+                    self.assertEqual(card.get_by_role("button", name="Approve").count(), 1)
                     answer = assert_ok(call(
                         root, "GET", "/api/questionnaire/questions/demographics.gender"
                     ))["question"]

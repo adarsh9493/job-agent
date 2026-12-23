@@ -504,10 +504,12 @@ class AnswerBankWorkflowTests(unittest.TestCase):
             self.assertEqual(saved_restricted["status"], "restricted")
             self.assertEqual(saved_restricted["answer_bank"]["status"], "restricted")
             self.assertFalse(saved_restricted["stored_in_answer_bank"])
-            denied = wf.approve_question_answer(
+            approved_sensitive_record = wf.approve_question_answer(
                 root, key, "Do you require visa sponsorship?"
             )
-            self.assertFalse(denied["ok"])
+            self.assertTrue(approved_sensitive_record["ok"])
+            self.assertEqual(approved_sensitive_record["status"], "approved")
+            self.assertFalse(approved_sensitive_record["record"]["auto_reusable"])
             restricted_entries = banks.list_answers(root=root, status="restricted")
             self.assertFalse(any(item["question"] == "Do you require visa sponsorship?"
                                  for item in restricted_entries))
@@ -598,11 +600,13 @@ class AnswerBankWorkflowTests(unittest.TestCase):
                 root, key2, "Do you require visa sponsorship?", "Yes"
             )
             self.assertEqual(saved2["status"], "restricted")
-            refused_approve = wf.approve_question_answer(
+            approved2 = wf.approve_question_answer(
                 root, key2, "Do you require visa sponsorship?", approve=True
             )
-            self.assertFalse(refused_approve["ok"])
-            self.assertEqual(refused_approve["status"], "restricted")
+            self.assertTrue(approved2["ok"])
+            self.assertEqual(approved2["status"], "approved")
+            self.assertFalse(approved2["record"]["auto_reusable"])
+            self.assertEqual(approved2["scope"], "application")
             self.assertEqual(bank_path.read_bytes(), bank_before)
             self.assertEqual(banks.list_answers(root=root), bank_entries_before)
 
@@ -627,7 +631,9 @@ class AnswerBankWorkflowTests(unittest.TestCase):
                 if record["question"] == "Do you require visa sponsorship?"
             )
             self.assertEqual(record2["proposed_answer"], "Yes")
-            self.assertFalse(record2["confirmed_for_job"])
+            self.assertTrue(record2["confirmed_for_job"])
+            self.assertEqual(record2["jd_fingerprint"],
+                             wf.inspect_opportunity(root, key2)["jd_meta"]["fingerprint"])
 
     def test_review_question_preserves_existing_answers_and_separates_suggestions(self):
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -614,9 +614,12 @@ class ScenarioEAnswerBankTests(unittest.TestCase):
             )
             self.assertEqual(saved["status"], "restricted")
             self.assertEqual(saved["answer_bank"]["status"], "restricted")
-            self.assertFalse(wf.approve_question_answer(
+            approved_sensitive = wf.approve_question_answer(
                 root, key, "Do you require visa sponsorship?"
-            )["ok"])
+            )
+            self.assertTrue(approved_sensitive["ok"])
+            self.assertEqual(approved_sensitive["status"], "approved")
+            self.assertFalse(approved_sensitive["record"]["auto_reusable"])
             self.assertFalse(wf.confirm_question_for_job(
                 root, key, "Do you require visa sponsorship?", approve=False
             )["ok"])

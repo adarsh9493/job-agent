@@ -32,6 +32,7 @@ for _entry in (str(_RUNTIME), str(_SCAN)):
 
 import profile_paths  # noqa: E402
 from . import (  # noqa: E402
+    answer_approval_service as approval,
     answer_bank_service as banks,
     candidate_evidence_service as evidence_service,
     experience_model,
@@ -41,6 +42,7 @@ from . import (  # noqa: E402
     preferences_service,
     privacy,
     profile_service,
+    question_catalog_service as catalog_service,
     storage,
     tracker_service,
 )
@@ -238,6 +240,9 @@ def _valid_question_record(record) -> bool:
             return False
     if "source" in record and record.get("source") is not None \
             and not isinstance(record.get("source"), dict):
+        return False
+    if "approval" in record and record.get("approval") is not None \
+            and not isinstance(record.get("approval"), dict):
         return False
     return True
 
@@ -1220,8 +1225,12 @@ def question_confirmation_valid(entry: dict, record: dict) -> bool:
         return False
     if not _confirmation_matches_current_jd(entry, record):
         return False
+    if isinstance(record.get("approval"), dict):
+        approval_valid, _details = _application_approval_valid(entry, record)
+        if not approval_valid:
+            return False
     if record.get("sensitive") or record.get("status") == "restricted":
-        return (record.get("status") == "confirmed_for_job"
+        return (record.get("status") in ("confirmed_for_job", "approved")
                 and record.get("auto_reusable") is False)
     return True
 
@@ -1276,6 +1285,7 @@ def _invalidate_after_jd_change(entry: dict, note: str) -> bool:
         record["confirmed_for_job"] = False
         record["confirmed_at"] = ""
         record["jd_fingerprint"] = ""
+        record.pop("approval", None)
         if record.get("status") in ("confirmed_for_job", "approved"):
             record["status"] = "restricted" if record.get("sensitive") else "needs_confirmation"
         record["requires_user_confirmation"] = True
@@ -2896,6 +2906,8 @@ def _upsert_question(entry: dict, question: str, update: dict) -> dict:
         update["requires_user_confirmation"] = True
         update["auto_reusable"] = False
     record.update(update)
+    if not isinstance(update.get("approval"), dict):
+        record.pop("approval", None)
     if confirming_for_job:
         record["confirmed_for_job"] = True
         record["jd_fingerprint"] = _entry_jd_fingerprint(entry)
@@ -2973,6 +2985,98 @@ def _record_has_application_answer(record) -> bool:
         return True
     # Positive identification of legacy pure suggestions; all other shapes fail closed.
     return not _record_is_pure_answer_bank_suggestion(record)
+
+
+def _application_question_meta(question: str, matched=None,
+                               catalog_version: str = "",
+                               source: str = "application") -> dict:
+    matched = matched if isinstance(matched, dict) else {}
+    return {
+        "question_id": str(matched.get("id") or ""),
+        "original_question": str(question or ""),
+        "category": str(matched.get("category_id") or ""),
+        "answer_type": str(matched.get("answer_type") or ""),
+        "sensitivity": str(matched.get("sensitivity") or ""),
+        "reuse_policy": str(matched.get("reuse_policy") or ""),
+        "explicit_confirmation_required": bool(
+            matched.get("explicit_confirmation_required")
+        ),
+        "source": str(source or "application"),
+        "scope": banks.SCOPE_APPLICATION,
+        "catalog_version": str(catalog_version or ""),
+    }
+
+
+def _application_approval_bind_kwargs(entry: dict, key: str, question: str,
+                                      answer: str, *, matched=None, meta=None,
+                                      catalog_version: str | None = None) -> dict:
+    catalog = catalog_service.load_catalog()
+    matched = matched if isinstance(matched, dict) else catalog_service.match_question_reference(
+        question, catalog
+    )
+    if catalog_version is None:
+        catalog_version = str(catalog.get("catalog_version") or "") if matched else ""
+    if not isinstance(meta, dict):
+        source = "application"
+        meta = _application_question_meta(question, matched, catalog_version, source)
+    question_id = str((matched or {}).get("id") or meta.get("question_id") or "")
+    source_identity = {
+        "source_type": "application_answer",
+        "source_id": f"{key}:{question}",
+        "application_key": str(key or ""),
+        "question_id": question_id,
+        "jd_fingerprint": _entry_jd_fingerprint(entry),
+    }
+    return {
+        "answer": str(answer or ""),
+        "answer_type": str((matched or {}).get("answer_type") or meta.get("answer_type") or ""),
+        "question_text": str(question or ""),
+        "metadata": meta,
+        "catalog_question": matched,
+        "catalog_version": str(catalog_version or ""),
+        "conditional_dependency": None,
+        "source_identity": source_identity,
+        "scope": banks.SCOPE_APPLICATION,
+        "application_key": str(key or ""),
+        "policy_restriction_reason": banks._authoritative_restriction_reason(question, meta),
+    }
+
+
+def _application_approval_record(entry: dict, key: str, question: str, answer: str,
+                                 *, source: str = "application") -> dict:
+    catalog = catalog_service.load_catalog()
+    matched = catalog_service.match_question_reference(question, catalog)
+    catalog_version = str(catalog.get("catalog_version") or "") if matched else ""
+    meta = _application_question_meta(question, matched, catalog_version, source)
+    kwargs = _application_approval_bind_kwargs(
+        entry, key, question, answer, matched=matched, meta=meta,
+        catalog_version=catalog_version,
+    )
+    now = _now()
+    return approval.build_approval(
+        **kwargs,
+        approved_at=now,
+        approved_at_iso=now,
+        question_id=str((matched or {}).get("id") or ""),
+        sensitivity=str((matched or {}).get("sensitivity") or ""),
+        reuse_policy=str((matched or {}).get("reuse_policy") or ""),
+    )
+
+
+def _application_approval_valid(entry: dict, record: dict) -> tuple[bool, dict]:
+    raw = record.get("approval") if isinstance(record, dict) else None
+    if not isinstance(raw, dict):
+        return False, {
+            "valid": False,
+            "code": "approval_missing",
+            "reason": "application answer lacks content-bound approval",
+        }
+    answer = _question_answer_text(record) or ""
+    question = str(record.get("question") or "")
+    key = str(entry.get("key") or "")
+    kwargs = _application_approval_bind_kwargs(entry, key, question, answer)
+    result = approval.validate_approval(raw, **kwargs)
+    return bool(result.get("valid") is True), result
 
 
 def _review_answer_bank_suggestion(matches: list, sensitive: bool,
@@ -3347,6 +3451,9 @@ def confirm_question_for_job(root=None, key=None, question="", approve=False,
         banks.question_requires_restriction(question)
         or bool(existing and existing.get("sensitive"))
     )
+    approval_record = _application_approval_record(
+        entry, key, question, answer_text, source="per_use_confirmation"
+    )
     record = _upsert_question(entry, question, {
         "status": "confirmed_for_job",
         "proposed_answer": answer_text,
@@ -3357,6 +3464,7 @@ def confirm_question_for_job(root=None, key=None, question="", approve=False,
         "sensitive": bool(sensitive),
         "confirmed_for_job": True,
         "confirmed_at": _now(),
+        "approval": approval_record,
         APPLICATION_ANSWER_MARKER: True,
         "reason": "explicit per-use confirmation recorded for this application only; "
                   "global Answer Bank was not changed",
@@ -3368,6 +3476,9 @@ def confirm_question_for_job(root=None, key=None, question="", approve=False,
             "answer": answer_text, "scope": "application",
             "stored_in_answer_bank": False, "answer_bank_status": answer_bank_status,
             "requires_user_confirmation": False, "auto_reusable": False,
+            "approval": copy.deepcopy(approval_record),
+            "approval_fingerprint": approval_record["approval_fingerprint"],
+            "approval_version": approval_record["approval_version"],
             "record": copy.deepcopy(record)}
 
 
@@ -3387,15 +3498,6 @@ def approve_question_answer(root=None, key=None, question="", approve=True) -> d
         banks.question_requires_restriction(question)
         or bool(existing and existing.get("sensitive"))
     )
-    if sensitive and approve:
-        return {
-            "ok": False,
-            "status": "restricted",
-            "sensitive": True,
-            "scope": "application",
-            "error": "sensitive/legal questions require explicit per-use confirmation for "
-                     "this application and cannot be approved for automatic reuse",
-        }
     existing_answer = None
     if existing:
         saved = _question_answer_text(existing)
@@ -3403,46 +3505,35 @@ def approve_question_answer(root=None, key=None, question="", approve=True) -> d
             existing_answer = saved.strip()
     if not existing or not existing_answer:
         return {"ok": False, "error": "no saved application answer exists for this question"}
-    if sensitive:
-        status = "restricted"
-        update = {
-            "status": status,
-            "proposed_answer": existing_answer,
-            "source": existing.get("source") or {
-                "type": "user", "status": status, "question": question
-            },
-            "requires_user_confirmation": True,
-            "auto_reusable": False,
-            "sensitive": True,
-            "confirmed_for_job": False,
-            "confirmed_at": "",
-            APPLICATION_ANSWER_MARKER: True,
-            "reason": "restricted answer confirmation revoked for this application only",
-        }
-    elif approve:
+    approval_record = None
+    if approve:
         status = "approved"
+        approval_record = _application_approval_record(
+            entry, key, question, existing_answer, source="user"
+        )
         update = {
             "status": status,
             "proposed_answer": existing_answer,
             "source": {"type": "user", "status": status, "question": question},
             "requires_user_confirmation": False,
             "auto_reusable": False,
-            "sensitive": False,
+            "sensitive": bool(sensitive),
             "confirmed_for_job": True,
             "confirmed_at": _now(),
+            "approval": approval_record,
             APPLICATION_ANSWER_MARKER: True,
-            "reason": "answer approved for this application only; global Answer Bank "
+            "reason": "answer explicitly approved for this application only; global Answer Bank "
                       "was not changed",
         }
     else:
-        status = "needs_review"
+        status = "restricted" if sensitive else "needs_review"
         update = {
             "status": status,
             "proposed_answer": existing_answer,
             "source": {"type": "user", "status": status, "question": question},
             "requires_user_confirmation": True,
             "auto_reusable": False,
-            "sensitive": False,
+            "sensitive": bool(sensitive),
             "confirmed_for_job": False,
             "confirmed_at": "",
             APPLICATION_ANSWER_MARKER: True,
@@ -3452,7 +3543,7 @@ def approve_question_answer(root=None, key=None, question="", approve=True) -> d
     record = _upsert_question(entry, question, update)
     state["opportunities"][key] = entry
     save_workflow_state(state, root)
-    return {
+    result = {
         "ok": True,
         "job_key": key,
         "question": question,
@@ -3464,6 +3555,13 @@ def approve_question_answer(root=None, key=None, question="", approve=True) -> d
                         "scope": "application-only", "global_entry_unchanged": True},
         "record": copy.deepcopy(record),
     }
+    if approval_record is not None:
+        result.update({
+            "approval": copy.deepcopy(approval_record),
+            "approval_fingerprint": approval_record["approval_fingerprint"],
+            "approval_version": approval_record["approval_version"],
+        })
+    return result
 
 
 @_serialized_workflow_mutation

@@ -176,7 +176,7 @@ def build_readiness_report(root=None) -> dict:
         bank_op = _operation(
             NEEDS_REVIEW,
             f"{answers['approved_count']} approved, {answers['needs_review_count']} need review, "
-            f"{answers['restricted_count']} restricted (never auto-reused)",
+            f"{answers['restricted_count']} restricted (explicit approval required)",
             "review/approve answers with answers.py review and answers.py approve",
         )
     else:
@@ -210,7 +210,7 @@ def build_readiness_report(root=None) -> dict:
         fill_notes.append("answer bank invalid")
     elif answers["needs_review_count"] or answers["restricted_count"]:
         fill_statuses.append(NEEDS_REVIEW)
-        fill_notes.append("answers require review/explicit confirmation")
+        fill_notes.append("answers require review or explicit approval")
     if tracker["status"] == MISSING:
         fill_statuses.append(MISSING)
         fill_notes.append("tracker missing")

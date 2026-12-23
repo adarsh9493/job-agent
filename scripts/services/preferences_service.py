@@ -280,6 +280,11 @@ def save_preferences(preferences: dict, root=None) -> dict:
                 return invalidation_error
     except storage.LockTimeoutError as error:
         return {"ok": False, "code": "lock_timeout", "error": str(error)}
+    try:
+        from . import unified_answer_service
+        unified_answer_service.reconcile_profile_fact_approvals(root=root)
+    except Exception:
+        pass
     return {"ok": True, "path": str(path), "status": validation["status"],
             "preferences": dict(write_preferences), "warnings": validation["warnings"]}
 
@@ -325,6 +330,11 @@ def update_preferences(patch: dict, root=None) -> dict:
                 return invalidation_error
     except storage.LockTimeoutError as error:
         return {"ok": False, "code": "lock_timeout", "error": str(error)}
+    try:
+        from . import unified_answer_service
+        unified_answer_service.reconcile_profile_fact_approvals(root=root)
+    except Exception:
+        pass
     return {"ok": True, "path": str(path), "status": validation["status"],
             "preferences": dict(written), "warnings": validation["warnings"]}
 

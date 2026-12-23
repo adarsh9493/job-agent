@@ -306,7 +306,7 @@ class MainAnswerBankBrowserTests(unittest.TestCase):
                     self.assertIn("Requires confirmation", gender_badges)
                     self.assertIn("Global Answer Bank", gender_badges)
                     self.assertEqual(
-                        gender_card.get_by_role("button", name="Approve").count(), 0
+                        gender_card.get_by_role("button", name="Approve").count(), 1
                     )
                     self.assertEqual(gender_card.get_attribute("data-sensitivity"),
                                      "voluntary_demographic")
@@ -710,7 +710,7 @@ class MainAnswerBankBrowserTests(unittest.TestCase):
                     self.assertIn("What is your gender identity?", dialog_text)
                     self.assertIn("Prefer not to answer", dialog_text)
                     self.assertIn("fresh confirmation", dialog_text.lower())
-                    self.assertIn("cannot be approved for automatic reuse", dialog_text.lower())
+                    self.assertIn("explicit approval of this exact content", dialog_text.lower())
                     self.assertTrue(page.evaluate(
                         "() => document.activeElement === document.querySelector("
                         "\"dialog.confirm-dialog button.button-secondary\")"
@@ -746,7 +746,7 @@ class MainAnswerBankBrowserTests(unittest.TestCase):
                     })
                     card = page.locator("[data-question-id='demographics.gender']")
                     self.assertIn("Restricted answer", card.inner_text())
-                    self.assertEqual(card.get_by_role("button", name="Approve").count(), 0)
+                    self.assertEqual(card.get_by_role("button", name="Approve").count(), 1)
 
                     # Editing a restricted answer requires fresh confirmation; changing it
                     # while the dialog is open invalidates the pending request.

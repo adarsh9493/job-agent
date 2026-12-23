@@ -21,6 +21,7 @@ save-for-future action.
 from __future__ import annotations
 
 import copy
+from datetime import datetime, timezone
 import re
 import sys
 from pathlib import Path
@@ -30,6 +31,7 @@ if str(_RUNTIME) not in sys.path:
     sys.path.insert(0, str(_RUNTIME))
 
 import profile_paths  # noqa: E402
+from . import answer_approval_service as approval  # noqa: E402
 from . import privacy, question_catalog_service, storage  # noqa: E402
 
 VERSION = 1
@@ -49,7 +51,10 @@ _REUSABLE = question_catalog_service.REUSE_REUSABLE_AFTER_APPROVAL
 _PER_APPLICATION = question_catalog_service.REUSE_PER_APPLICATION_CONFIRMATION
 _RESERVED_METADATA_KEYS = {
     "status", "approved", "approved_at", "created_at", "updated_at", "reason",
-    "needs_confirmation", "restricted", "approval_dependency",
+    "needs_confirmation", "restricted", "approval_dependency", "approval",
+    "approval_fingerprint", "approval_version", "binding_fingerprint",
+    "answer_fingerprint", "question_fingerprint", "source_fingerprint",
+    "scope_fingerprint", "policy_fingerprint", "approval_source",
 }
 _SENSITIVITY_RANK = {
     "none": 0,
@@ -284,6 +289,113 @@ def validate_answer_metadata(metadata, *, question=None, catalog_entry=None) -> 
     return {"valid": not errors, "errors": errors}
 
 
+def _approved_timestamp() -> tuple[str, str]:
+    now = datetime.now(timezone.utc)
+    return storage.today(), now.isoformat(timespec="seconds")
+
+
+def _approval_context(question: str, answer, metadata, *, policy=None) -> dict:
+    """Build current binding inputs for approval creation and validation."""
+    meta = metadata if isinstance(metadata, dict) else {}
+    resolved = policy if isinstance(policy, dict) else _resolve_policy(question, meta)
+    matched = resolved.get("catalog_question") if isinstance(
+        resolved.get("catalog_question"), dict
+    ) else None
+    catalog_version = str(
+        resolved.get("catalog_version") if matched else meta.get("catalog_version") or ""
+    )
+    raw_status = meta.get("status")
+    effective_meta = copy.deepcopy(meta)
+    effective_meta.setdefault("original_question", str(question or ""))
+    effective_meta.setdefault("question_id", str((matched or {}).get("id") or ""))
+    effective_meta.setdefault("category", str((matched or {}).get("category_id") or ""))
+    effective_meta.setdefault("answer_type", str((matched or {}).get("answer_type") or ""))
+    effective_meta.setdefault("sensitivity", str((matched or {}).get("sensitivity") or ""))
+    effective_meta.setdefault(
+        "reuse_policy",
+        str((matched or {}).get("reuse_policy") or (
+            _PER_APPLICATION if raw_status == STATUS_RESTRICTED else _REUSABLE
+        )),
+    )
+    effective_meta.setdefault(
+        "explicit_confirmation_required",
+        bool((matched or {}).get("explicit_confirmation_required")
+             if matched else raw_status == STATUS_RESTRICTED),
+    )
+    effective_meta.setdefault("source", SOURCE_MANUAL)
+    effective_meta.setdefault("scope", SCOPE_GLOBAL)
+    effective_meta.setdefault("catalog_version", catalog_version)
+    source = str(effective_meta.get("source") or SOURCE_MANUAL)
+    scope = str(effective_meta.get("scope") or SCOPE_GLOBAL)
+    conditional_dependency = effective_meta.get("approval_dependency") if isinstance(
+        effective_meta.get("approval_dependency"), dict
+    ) else None
+    source_identity = {
+        "source_type": "global_answer_bank",
+        "source_id": str(question or ""),
+        "source": source,
+        "question_id": str((matched or {}).get("id") or effective_meta.get("question_id") or ""),
+    }
+    kwargs = {
+        "answer": answer,
+        "answer_type": str((matched or {}).get("answer_type") or effective_meta.get("answer_type") or ""),
+        "question_text": question,
+        "metadata": effective_meta,
+        "catalog_question": matched,
+        "catalog_version": catalog_version,
+        "conditional_dependency": conditional_dependency,
+        "source_identity": source_identity,
+        "scope": scope,
+        "application_key": None,
+        "policy_restriction_reason": _authoritative_restriction_reason(question, effective_meta),
+    }
+    if "structured_value" in meta:
+        kwargs["structured_value"] = copy.deepcopy(meta["structured_value"])
+    return {
+        "bind_kwargs": kwargs,
+        "policy": resolved,
+        "catalog_question": matched,
+        "question_id": source_identity["question_id"],
+        "sensitivity": str(
+            (matched or {}).get("sensitivity") or effective_meta.get("sensitivity") or ""
+        ),
+        "reuse_policy": str(
+            (matched or {}).get("reuse_policy") or effective_meta.get("reuse_policy") or _REUSABLE
+        ),
+    }
+
+
+def _approval_state(question: str, answer, meta: dict, *, policy=None) -> dict:
+    context = _approval_context(question, answer, meta, policy=policy)
+    raw_status = meta.get("status") if isinstance(meta, dict) else None
+    record = meta.get("approval") if isinstance(meta, dict) else None
+    if isinstance(record, dict):
+        result = approval.validate_approval(record, **context["bind_kwargs"])
+    else:
+        result = {
+            "valid": False,
+            "code": ("legacy_approval_unbound" if raw_status == STATUS_APPROVED
+                     else "not_approved"),
+            "reason": (
+                "legacy approval metadata lacks content-bound fingerprint binding; "
+                "explicit approval required"
+                if raw_status == STATUS_APPROVED else "explicit user approval required"
+            ),
+            "approval_fingerprint": "",
+            "approval_version": None,
+        }
+    if raw_status != STATUS_APPROVED and result.get("valid"):
+        result = {
+            **result,
+            "valid": False,
+            "code": "not_approved",
+            "reason": "approval status is not approved",
+        }
+    result["approval"] = copy.deepcopy(record) if isinstance(record, dict) else None
+    result["context"] = context
+    return result
+
+
 def _apply_new_metadata(question: str, existing_entry, new_metadata) -> dict:
     entry = copy.deepcopy(existing_entry) if isinstance(existing_entry, dict) else {}
     existing_restricted = _metadata_requires_restriction(entry) or (
@@ -343,7 +455,22 @@ def _entry(question: str, answer, raw: dict) -> dict:
     metadata = raw.get("metadata") or {}
     meta = metadata.get(question) if isinstance(metadata, dict) else {}
     meta = meta if isinstance(meta, dict) else {}
-    status = _effective_status(question, meta)
+    policy = _resolve_policy(question, meta)
+    matched = policy.get("catalog_question") if isinstance(
+        policy.get("catalog_question"), dict
+    ) else None
+    raw_status = meta.get("status")
+    restriction_reason = _authoritative_restriction_reason(question, meta)
+    approval_state = _approval_state(question, answer, meta, policy=policy)
+    approval_valid = bool(
+        raw_status == STATUS_APPROVED and approval_state.get("valid") is True
+    )
+    if approval_valid:
+        status = STATUS_APPROVED
+    elif raw_status == STATUS_RESTRICTED or restriction_reason:
+        status = STATUS_RESTRICTED
+    else:
+        status = STATUS_NEEDS_REVIEW
     reuse_policy = meta.get("reuse_policy")
     if reuse_policy not in question_catalog_service.SUPPORTED_REUSE_POLICIES:
         reuse_policy = _PER_APPLICATION if status == STATUS_RESTRICTED else _REUSABLE
@@ -351,7 +478,28 @@ def _entry(question: str, answer, raw: dict) -> dict:
         "question": question,
         "answer": answer,
         "status": status,
-        "approved": status == STATUS_APPROVED,
+        "approved": approval_valid,
+        "approval_valid": approval_valid,
+        "approval_status": (
+            "approved" if approval_valid
+            else ("invalidated" if isinstance(meta.get("approval"), dict)
+                  or raw_status == STATUS_APPROVED else "not_approved")
+        ),
+        "approval_code": (
+            "approved" if approval_valid else str(approval_state.get("code") or "")
+        ),
+        "approval_invalid_reason": (
+            "" if approval_valid else str(approval_state.get("reason") or "")
+        ),
+        "approval_fingerprint": (
+            str(approval_state.get("approval_fingerprint") or "") if approval_valid else ""
+        ),
+        "approval_version": approval_state.get("approval_version"),
+        "approval_id": (
+            str(approval_state.get("approval_id") or "") if approval_valid else ""
+        ),
+        "approval": copy.deepcopy(approval_state.get("approval")),
+        "reusable": approval_valid,
         "needs_confirmation": status != STATUS_APPROVED,
         "restricted": status == STATUS_RESTRICTED,
         "created_at": meta.get("created_at", ""),
@@ -371,8 +519,6 @@ def _entry(question: str, answer, raw: dict) -> dict:
             "explicit_confirmation_required", status == STATUS_RESTRICTED
         ),
     }
-    policy = _resolve_policy(question, meta)
-    matched = policy.get("catalog_question")
     if policy.get("requires_restriction") and isinstance(matched, dict):
         reuse_policy = matched.get("reuse_policy", _PER_APPLICATION)
         entry["sensitivity"] = matched.get("sensitivity", entry.get("sensitivity", ""))
@@ -388,7 +534,14 @@ def _entry(question: str, answer, raw: dict) -> dict:
         entry["approval_dependency"] = copy.deepcopy(meta["approval_dependency"])
     if meta.get("approved_at"):
         entry["approved_at"] = meta["approved_at"]
-    if status == STATUS_RESTRICTED:
+    if approval_valid:
+        entry.pop("reason", None)
+    elif raw_status == STATUS_APPROVED:
+        entry["reason"] = str(
+            approval_state.get("reason")
+            or "explicit user approval required"
+        )
+    elif status == STATUS_RESTRICTED:
         entry["reason"] = privacy.sensitive_reason(question) or meta.get("reason") \
             or _restricted_reason(question, meta)
     return entry
@@ -569,6 +722,7 @@ def add_question(question: str, answer: str, path=None, root=None,
             entry["updated_at"] = storage.today()
             entry.pop("approved_at", None)
             entry.pop("approval_dependency", None)
+            entry.pop("approval", None)
             if existing:
                 # Replacing an existing answer invalidates any prior review/confirmation date
                 # unless the new metadata supplies a fresh confirmation for this write.
@@ -637,6 +791,7 @@ def update_answer(question: str, answer: str, path=None, root=None,
             entry["updated_at"] = storage.today()
             entry.pop("approved_at", None)
             entry.pop("approval_dependency", None)
+            entry.pop("approval", None)
             if not (isinstance(metadata, dict) and metadata.get("confirmed_at")):
                 entry.pop("confirmed_at", None)
             entry.pop("reviewed_at", None)
@@ -687,7 +842,11 @@ def delete_answer(question: str, path=None, root=None) -> dict:
 
 
 def approve_answer(question: str, path=None, root=None) -> dict:
-    """Explicitly approve one answer for reuse. Sensitive questions stay restricted."""
+    """Explicitly approve one exact answer for reuse.
+
+    Approval is content-bound and allowed for ordinary and sensitive answers alike. It is
+    invalidated immediately by edits, source/scope/policy/question changes, or revocation.
+    """
     question = str(question or "").strip()
     resolved = _resolve_path(path, root)
     effective_root = _effective_root(root, resolved)
@@ -703,16 +862,10 @@ def approve_answer(question: str, path=None, root=None) -> dict:
             previous = metadata_map.get(question) if isinstance(
                 metadata_map.get(question), dict
             ) else {}
-            if _authoritative_restriction_reason(question, previous):
-                return {
-                    "ok": False,
-                    "question": question,
-                    "status": STATUS_RESTRICTED,
-                    "error": "sensitive/legal questions require explicit user confirmation per use "
-                             "and cannot be approved for automatic reuse",
-                }
             policy = _resolve_policy(question, previous)
-            matched = policy.get("catalog_question")
+            matched = policy.get("catalog_question") if isinstance(
+                policy.get("catalog_question"), dict
+            ) else None
             dependency = None
             if isinstance(matched, dict) and matched.get("conditional_on"):
                 try:
@@ -731,34 +884,71 @@ def approve_answer(question: str, path=None, root=None) -> dict:
                         "error": "conditional question is not currently available for approval",
                     }
             entry = copy.deepcopy(previous) if isinstance(previous, dict) else {}
-            entry.setdefault("original_question", question)
-            entry.setdefault("source", SOURCE_MANUAL)
-            entry.setdefault("scope", SCOPE_GLOBAL)
+            entry["original_question"] = entry.get("original_question") or question
+            entry["source"] = entry.get("source") or SOURCE_MANUAL
+            entry["scope"] = entry.get("scope") or SCOPE_GLOBAL
             if isinstance(matched, dict):
-                entry.setdefault("question_id", matched.get("id", ""))
-                entry.setdefault("category", matched.get("category_id", ""))
-                entry.setdefault("answer_type", matched.get("answer_type", ""))
-                entry.setdefault("sensitivity", matched.get("sensitivity", ""))
-                entry.setdefault("reuse_policy", matched.get("reuse_policy", _REUSABLE))
-                entry.setdefault(
-                    "explicit_confirmation_required",
-                    bool(matched.get("explicit_confirmation_required")),
+                entry["question_id"] = matched.get("id", entry.get("question_id", ""))
+                entry["category"] = matched.get("category_id", entry.get("category", ""))
+                entry["answer_type"] = matched.get("answer_type", entry.get("answer_type", ""))
+                entry["sensitivity"] = matched.get("sensitivity", entry.get("sensitivity", ""))
+                entry["reuse_policy"] = matched.get("reuse_policy", entry.get("reuse_policy", _REUSABLE))
+                entry["explicit_confirmation_required"] = bool(
+                    matched.get("explicit_confirmation_required")
                 )
-                entry.setdefault("catalog_version", policy.get("catalog_version", ""))
-            entry["status"] = STATUS_APPROVED
-            entry["created_at"] = previous.get("created_at") or storage.today()
-            entry["updated_at"] = storage.today()
-            entry["approved_at"] = storage.today()
-            entry["reviewed_at"] = storage.today()
-            entry.pop("reason", None)
+                entry["catalog_version"] = (
+                    policy.get("catalog_version") or entry.get("catalog_version", "")
+                )
+            elif _authoritative_restriction_reason(question, previous):
+                # Preserve conservative restricted-policy metadata for manual/privacy-only
+                # sensitive questions even after explicit approval.
+                if entry.get("reuse_policy") not in question_catalog_service.SUPPORTED_REUSE_POLICIES:
+                    entry["reuse_policy"] = _PER_APPLICATION
+                if not isinstance(entry.get("explicit_confirmation_required"), bool):
+                    entry["explicit_confirmation_required"] = True
             if dependency is not None:
                 entry["approval_dependency"] = copy.deepcopy(dependency)
             else:
                 entry.pop("approval_dependency", None)
+            entry["status"] = STATUS_APPROVED
+            approved_at, approved_at_iso = _approved_timestamp()
+            context = _approval_context(question, raw["answers"][question], entry, policy=policy)
+            record = approval.build_approval(
+                **context["bind_kwargs"],
+                question_id=context["question_id"],
+                sensitivity=context["sensitivity"],
+                reuse_policy=context["reuse_policy"],
+                approved_at=approved_at,
+                approved_at_iso=approved_at_iso,
+            )
+            entry["created_at"] = previous.get("created_at") or storage.today()
+            entry["updated_at"] = storage.today()
+            entry["approved_at"] = approved_at
+            entry["reviewed_at"] = storage.today()
+            entry["approval"] = record
+            entry["approval_dependency"] = (
+                copy.deepcopy(dependency) if dependency is not None else None
+            )
+            if dependency is None:
+                entry.pop("approval_dependency", None)
+            entry.pop("reason", None)
             metadata_map[question] = entry
             _write_bank(resolved, raw)
-            return {"ok": True, "question": question, "status": STATUS_APPROVED,
-                    "approved_at": entry["approved_at"]}
+            return {
+                "ok": True,
+                "question": question,
+                "status": STATUS_APPROVED,
+                "approved_at": entry["approved_at"],
+                "approval": copy.deepcopy(record),
+                "approval_id": record["approval_id"],
+                "approval_version": record["approval_version"],
+                "approval_fingerprint": record["approval_fingerprint"],
+                "answer_fingerprint": record["answer_fingerprint"],
+                "question_fingerprint": record["question_fingerprint"],
+                "source_fingerprint": record["source_fingerprint"],
+                "scope_fingerprint": record["scope_fingerprint"],
+                "policy_fingerprint": record["policy_fingerprint"],
+            }
 
     try:
         # Lock order: profile.json -> Answer Bank. This serializes conditional approval against
@@ -770,6 +960,7 @@ def approve_answer(question: str, path=None, root=None) -> dict:
 
 
 def revoke_approval(question: str, path=None, root=None) -> dict:
+    """Explicitly revoke approval. Future automatic reuse is immediately unavailable."""
     question = str(question or "").strip()
     resolved = _resolve_path(path, root)
     try:
@@ -796,6 +987,7 @@ def revoke_approval(question: str, path=None, root=None) -> dict:
             entry["reviewed_at"] = storage.today()
             entry.pop("approved_at", None)
             entry.pop("approval_dependency", None)
+            entry.pop("approval", None)
             if status == STATUS_RESTRICTED:
                 entry["reason"] = _restricted_reason(question, entry)
             else:
@@ -835,21 +1027,29 @@ def attach_answer_metadata(question: str, metadata=None, path=None, root=None) -
                 metadata_map.get(question), dict
             ) else {}
             entry = _apply_new_metadata(question, previous, metadata)
-            status = _effective_status(question, entry)
-            if status not in VALID_STATUSES:
-                status = STATUS_NEEDS_REVIEW
+            restriction_reason = _authoritative_restriction_reason(question, entry)
+            previous_was_approved = (
+                isinstance(previous, dict) and previous.get("status") == STATUS_APPROVED
+            )
+            approval_state = _approval_state(question, raw["answers"][question], entry)
+            keep_approved = bool(previous_was_approved and approval_state.get("valid"))
+            status = (
+                STATUS_APPROVED if keep_approved
+                else (STATUS_RESTRICTED if restriction_reason else STATUS_NEEDS_REVIEW)
+            )
             entry["status"] = status
             entry["created_at"] = previous.get("created_at") or storage.today()
             entry["updated_at"] = storage.today()
-            if status == STATUS_RESTRICTED:
-                entry["reason"] = _restricted_reason(question, entry)
+            if keep_approved:
+                entry.pop("reason", None)
+            else:
+                entry.pop("approval", None)
                 entry.pop("approved_at", None)
                 entry.pop("approval_dependency", None)
-            else:
-                entry.pop("reason", None)
-                if status != STATUS_APPROVED:
-                    entry.pop("approved_at", None)
-                    entry.pop("approval_dependency", None)
+                if status == STATUS_RESTRICTED:
+                    entry["reason"] = _restricted_reason(question, entry)
+                else:
+                    entry.pop("reason", None)
             metadata_map[question] = entry
             _write_bank(resolved, raw)
             return {"ok": True, "question": question, "status": status,
@@ -884,6 +1084,11 @@ def _apply_conditional_validity(entries: dict[str, dict], root=None) -> dict[str
         if not valid:
             entry["status"] = STATUS_NEEDS_REVIEW
             entry["approved"] = False
+            entry["approval_valid"] = False
+            entry["approval_status"] = "invalidated"
+            entry["approval_code"] = "conditional_invalid"
+            entry["approval_invalid_reason"] = invalid_reason or "conditional prerequisite not satisfied"
+            entry["approval_fingerprint"] = ""
             entry["needs_confirmation"] = True
             entry["reusable"] = False
             entry["conditional_invalid"] = True
@@ -914,21 +1119,41 @@ def list_answers(path=None, root=None, status: str | None = None,
     return entries
 
 
+def _metadata_from_entry(question: str, entry: dict) -> dict:
+    meta = {}
+    for field in (
+        "question_id", "original_question", "category", "answer_type", "sensitivity",
+        "reuse_policy", "source", "scope", "catalog_version", "explicit_confirmation_required",
+        "structured_value", "approval_dependency", "approval", "approved_at", "status",
+    ):
+        if field in entry:
+            meta[field] = copy.deepcopy(entry[field])
+    meta.setdefault("source", SOURCE_MANUAL)
+    meta.setdefault("scope", SCOPE_GLOBAL)
+    meta.setdefault("original_question", question)
+    return meta
+
+
 def _entry_reusable(question: str, entry: dict, root=None) -> bool:
-    """Independently verify reuse eligibility from authoritative policy and conditions."""
+    """Independently verify reusable status from explicit content-bound approval and policy."""
     if not isinstance(entry, dict):
         return False
     if entry.get("status") != STATUS_APPROVED or not entry.get("approved"):
         return False
-    if _authoritative_restriction_reason(question, entry):
+    if entry.get("approval_valid") is not True or entry.get("approval") is None:
         return False
-    policy = _resolve_policy(question, entry)
+    meta = _metadata_from_entry(question, entry)
+    meta["status"] = STATUS_APPROVED
+    approval_state = _approval_state(question, entry.get("answer"), meta)
+    if approval_state.get("valid") is not True:
+        return False
+    policy = approval_state["context"]["policy"]
     matched = policy.get("catalog_question")
     if isinstance(matched, dict) and matched.get("conditional_on"):
         try:
             from . import questionnaire_service
             status_info = questionnaire_service.conditional_approval_status(
-                matched.get("id", ""), entry, root=root
+                matched.get("id", ""), meta, root=root
             )
             if not status_info.get("valid"):
                 return False
@@ -951,7 +1176,7 @@ def find_similar(question: str, limit: int = 3, path=None, root=None,
             {"question": key, "answer": value["answer"], "score": round(score(question, key), 2),
              **{k: v for k, v in value.items() if k not in ("question", "answer")}}
             for key, value in entries.items()
-            if not approved_only or value["status"] == STATUS_APPROVED
+            if not approved_only or _entry_reusable(key, value, root=root)
         ),
         key=lambda item: (-item["score"], item["question"]),
     )
@@ -959,7 +1184,11 @@ def find_similar(question: str, limit: int = 3, path=None, root=None,
 
 
 def retrieve_approved_answers(question: str, limit: int = 3, path=None, root=None) -> list[dict]:
-    """Answers explicitly approved for automatic reuse; never needs_review or restricted."""
+    """Answers explicitly approved for automatic reuse; fail closed on invalid approvals.
+
+    Phase 1 preserves the existing lexical relevance behavior for compatibility; the unified
+    facade adds conservative thresholding. Phase 2 owns safe matching and semantic guards.
+    """
     resolved = _resolve_path(path, root)
     raw, error = _read_raw(resolved)
     if error:
@@ -1013,12 +1242,14 @@ def confirm_new_answer(question: str, answer: str, approve: bool = False,
     if not added.get("ok"):
         return added
     metadata_entry = metadata if isinstance(metadata, dict) else {}
-    if approve and not _authoritative_restriction_reason(question, metadata_entry):
+    if approve:
         approval = approve_answer(question, path=path, root=root)
         if not approval.get("ok"):
             return {**added, "approved": False, "approval_error": approval.get("error")}
         return {**added, "status": STATUS_APPROVED, "approved": True,
-                "approved_at": approval.get("approved_at")}
+                "approved_at": approval.get("approved_at"),
+                "approval": approval.get("approval"),
+                "approval_fingerprint": approval.get("approval_fingerprint")}
     return {**added, "approved": added.get("status") == STATUS_APPROVED}
 
 

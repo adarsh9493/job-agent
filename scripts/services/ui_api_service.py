@@ -27,6 +27,7 @@ from . import (
     scanning_service,
     storage,
     tracker_service,
+    unified_answer_service,
     workflow_service,
 )
 
@@ -389,6 +390,52 @@ def list_answers(root=None, status: str | None = None, unlinked: bool = False) -
     return {"ok": True, "answers": entries, "summary": summary}
 
 
+def list_unified_answers(root=None, query=None) -> dict:
+    query = query or {}
+    status = query.get("status", [None])[0]
+    if status is not None and status not in (banks.VALID_STATUSES + ("unanswered",)):
+        raise UIError(400, "unknown answer status filter", code="invalid_status")
+    include_profile = _query_bool(query, "include_profile", True)
+    include_application = _query_bool(query, "include_application", False)
+    include_missing_profile = _query_bool(query, "include_missing_profile", False)
+    application_key = query.get("application_key", [None])[0] or None
+    result = unified_answer_service.list_answers(
+        root=root, include_global=True, include_profile=include_profile,
+        include_application=include_application, application_key=application_key,
+        include_missing_profile=include_missing_profile, status=status,
+        include_answers=True,
+    )
+    return _sanitize(result, root=root)
+
+
+def approve_profile_answer_action(payload, root=None) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    _require_only_fields(payload, {"question_id"})
+    question_id = _require_text(payload, "question_id", 200)
+    result = unified_answer_service.approve_profile_fact(question_id, root=root)
+    if not result.get("ok"):
+        code = result.get("code") or "approval_failed"
+        status = 404 if code == "unknown_question" else 400
+        raise UIError(status, str(result.get("error") or "could not approve profile-backed fact"),
+                      code=code, extra={"details": _sanitize(result, root=root)})
+    return _sanitize(result, root=root)
+
+
+def revoke_profile_answer_action(payload, root=None) -> dict:
+    payload = _require_object(payload)
+    _reject_path_fields(payload)
+    _require_only_fields(payload, {"question_id"})
+    question_id = _require_text(payload, "question_id", 200)
+    result = unified_answer_service.revoke_profile_fact(question_id, root=root)
+    if not result.get("ok"):
+        code = result.get("code") or "revocation_failed"
+        status = 404 if code == "unknown_question" else 400
+        raise UIError(status, str(result.get("error") or "could not revoke profile-backed approval"),
+                      code=code, extra={"details": _sanitize(result, root=root)})
+    return _sanitize(result, root=root)
+
+
 def add_answer(payload, root=None) -> dict:
     payload = _require_object(payload)
     _reject_path_fields(payload)
@@ -447,16 +494,40 @@ def approve_answer(payload, root=None) -> dict:
     _reject_path_fields(payload)
     _require_only_fields(payload, _ANSWER_ACTION_FIELDS)
     question = payload.get("question")
+    question_id = payload.get("question_id")
+    source_type = payload.get("source_type")
+    if isinstance(source_type, str) and source_type not in (
+        unified_answer_service.SOURCE_GLOBAL,
+        unified_answer_service.SOURCE_PROFILE,
+        unified_answer_service.SOURCE_APPLICATION,
+    ):
+        raise UIError(400, "unknown source_type", code="invalid_source")
+    if question_id is not None or source_type == unified_answer_service.SOURCE_PROFILE:
+        if not isinstance(question_id, str) or not question_id.strip():
+            raise UIError(400, "question_id is required", code="invalid_answer")
+        result = unified_answer_service.approve_profile_fact(question_id.strip(), root=root)
+        if not result.get("ok"):
+            code = result.get("code") or "approval_failed"
+            status = 404 if code == "unknown_question" else 400
+            raise UIError(status, str(result.get("error") or "could not approve answer"),
+                          code=code, extra={"details": _sanitize(result, root=root)})
+        return _sanitize({"ok": True, "answer": result.get("entry"),
+                          "approval": result.get("approval"),
+                          "approval_fingerprint": result.get("approval_fingerprint"),
+                          "approval_version": result.get("approval_version")}, root=root)
     if not isinstance(question, str):
         raise UIError(400, "question is required", code="invalid_answer")
-    result = banks.approve_answer(question, root=root)
+    result = unified_answer_service.approve_answer(question, root=root)
     if not result.get("ok"):
         raise UIError(400, str(result.get("error", "could not approve answer")),
-                      code="approval_failed",
+                      code=result.get("code") or "approval_failed",
                       extra={"details": _sanitize(result, root=root)})
-    entry = next((item for item in banks.list_answers(root=root)
+    entry = next((item for item in unified_answer_service.list_global_answers(root=root)["answers"]
                   if item["question"] == result["question"]), None)
-    return {"ok": True, "answer": entry or _sanitize(result, root=root)}
+    return _sanitize({"ok": True, "answer": entry or result,
+                      "approval": result.get("approval"),
+                      "approval_fingerprint": result.get("approval_fingerprint"),
+                      "approval_version": result.get("approval_version")}, root=root)
 
 
 def revoke_answer(payload, root=None) -> dict:
@@ -464,16 +535,30 @@ def revoke_answer(payload, root=None) -> dict:
     _reject_path_fields(payload)
     _require_only_fields(payload, _ANSWER_ACTION_FIELDS)
     question = payload.get("question")
+    question_id = payload.get("question_id")
+    source_type = payload.get("source_type")
+    if question_id is not None or source_type == unified_answer_service.SOURCE_PROFILE:
+        if not isinstance(question_id, str) or not question_id.strip():
+            raise UIError(400, "question_id is required", code="invalid_answer")
+        result = unified_answer_service.revoke_profile_fact(question_id.strip(), root=root)
+        if not result.get("ok"):
+            code = result.get("code") or "revocation_failed"
+            status = 404 if code == "unknown_question" else 400
+            raise UIError(status, str(result.get("error") or "could not revoke approval"),
+                          code=code, extra={"details": _sanitize(result, root=root)})
+        return _sanitize({"ok": True, "answer": result.get("entry"),
+                          "status": result.get("status"),
+                          "revoked": result.get("revoked")}, root=root)
     if not isinstance(question, str):
         raise UIError(400, "question is required", code="invalid_answer")
-    result = banks.revoke_approval(question, root=root)
+    result = unified_answer_service.revoke_answer(question, root=root)
     if not result.get("ok"):
         raise UIError(404 if "not found" in str(result.get("error")) else 400,
                       str(result.get("error", "could not revoke approval")),
                       code="invalid_answer")
-    entry = next((item for item in banks.list_answers(root=root)
+    entry = next((item for item in unified_answer_service.list_global_answers(root=root)["answers"]
                   if item["question"] == result["question"]), None)
-    return {"ok": True, "answer": entry or _sanitize(result, root=root)}
+    return _sanitize({"ok": True, "answer": entry or result}, root=root)
 
 
 def get_questionnaire(root=None, query=None) -> dict:
@@ -727,7 +812,7 @@ def _valid_key(key) -> bool:
 
 
 _ANSWER_WRITE_FIELDS = {"question", "answer", "scope", "approved", "status"}
-_ANSWER_ACTION_FIELDS = {"question"}
+_ANSWER_ACTION_FIELDS = {"question", "question_id", "source_type"}
 _QUESTIONNAIRE_ANSWER_FIELDS = {
     "question_id", "value", "source", "scope",
     "confirm", "confirmed", "explicit_confirmation", "confirmation",
@@ -1844,6 +1929,8 @@ def _dispatch_routes(method: str, path: str, payload=None, *, root=None,
                 status = query.get("status", [None])[0]
                 unlinked = _query_bool(query, "unlinked", False)
                 return 200, list_answers(root, status=status, unlinked=unlinked)
+            if route == "/api/answers/unified":
+                return 200, list_unified_answers(root, query)
             if route == "/api/questionnaire":
                 return 200, get_questionnaire(root, query)
             if route == "/api/questionnaire/categories":
@@ -1908,6 +1995,10 @@ def _dispatch_routes(method: str, path: str, payload=None, *, root=None,
                 return 200, approve_answer(payload, root)
             if route == "/api/answers/revoke":
                 return 200, revoke_answer(payload, root)
+            if route == "/api/answers/profile/approve":
+                return 200, approve_profile_answer_action(payload, root)
+            if route == "/api/answers/profile/revoke":
+                return 200, revoke_profile_answer_action(payload, root)
             if route == "/api/questionnaire/answers":
                 return 200, save_questionnaire_answer_action(payload, root)
             if route == "/api/questionnaire/skip":

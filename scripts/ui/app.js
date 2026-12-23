@@ -2037,7 +2037,7 @@ function renderAnswerBankManager(container, options = {}) {
       answerInput.value = "";
       state.answerNewDraft = null;
       showToast(result.answer && result.answer.status === "restricted"
-        ? "Saved as restricted. This legal/sensitive question requires per-use confirmation."
+        ? "Saved as restricted. Explicit approval of this exact answer is required before automatic reuse."
         : "Answer saved as needs review. Approve it explicitly before automatic reuse.", "success");
       await refresh();
     } catch (error) {
@@ -2161,16 +2161,11 @@ function renderAnswerBankManager(container, options = {}) {
       if (item.created_at) meta.appendChild(el("span", { text: `Created ${formatDate(item.created_at)}` }));
       if (item.updated_at) meta.appendChild(el("span", { text: `Updated ${formatDate(item.updated_at)}` }));
       const actions = el("div", { class: "row answer-actions" });
-      if (status === "needs_review") {
+      if (status === "needs_review" || status === "restricted") {
         actions.appendChild(button("Approve", "button button-small", () => approveAnswer(item.question), { icon: "check", iconSize: 14 }));
       }
       if (status === "approved") {
         actions.appendChild(button("Revoke approval", "button button-secondary button-small", () => revokeAnswer(item.question)));
-      }
-      if (status === "restricted") {
-        const disabled = button("Approve", "button button-secondary button-small", () => {}, { disabled: true });
-        disabled.title = "Restricted questions require explicit per-use confirmation and cannot be approved for automatic reuse.";
-        actions.appendChild(disabled);
       }
       actions.appendChild(button("Edit", "button button-secondary button-small", () => {
         local.editingQuestion = item.question;
@@ -2224,8 +2219,10 @@ function renderAnswerBankManager(container, options = {}) {
       if (status === "restricted") {
         card.appendChild(el("p", { class: "answer-restricted-note" }, [
           icon("shield", 14),
-          el("span", { text: `${item.reason || "Legal/sensitive question requires explicit per-use confirmation."} — Restricted answers require explicit per-use confirmation and cannot be approved for automatic reuse.` }),
+          el("span", { text: `${item.reason || "Restricted sensitive question requires explicit approval."} - Explicit approval of this exact answer is required before automatic reuse; editing or revoking invalidates approval.` }),
         ]));
+      } else if (item.approval_invalid_reason) {
+        card.appendChild(el("p", { class: "small warning-text", text: item.approval_invalid_reason }));
       }
       const foot = el("div", { class: "answer-item-foot" }, [meta, actions]);
       card.appendChild(foot);
@@ -2263,8 +2260,8 @@ function renderAnswerBankManager(container, options = {}) {
         el("p", {
           class: "card-subtitle",
           text: unlinkedOnly
-            ? "Add a custom question that does not match a canonical catalog question. If the question matches the catalog, the backend links it to the canonical Answer Bank instead of keeping it here. New or edited answers start as needs review; restricted sensitive questions cannot be approved for automatic reuse."
-            : "Approved answers may be reused when sufficiently relevant. New or edited answers start as needs review. Restricted legal/immigration/sensitive questions require explicit per-use confirmation and cannot be approved for automatic reuse.",
+            ? "Add a custom question that does not match a canonical catalog question. If the question matches the catalog, the backend links it to the canonical Answer Bank instead of keeping it here. New or edited answers start as needs review; every answer, including sensitive answers, requires explicit approval of the exact content before automatic reuse."
+            : "Answers may be reused only when sufficiently relevant and explicitly approved for the exact content. New, edited, or invalidated answers start as needs review; sensitive answers can be explicitly approved too, and editing or revoking invalidates approval.",
         }),
       ]),
     ]),
@@ -2332,6 +2329,7 @@ function questionIsProfileSourced(question) {
 
 function questionRequiresConfirmation(question) {
   const q = question || {};
+  if (q.approved === true && q.approval_valid === true) return false;
   return Boolean(
     q.explicit_confirmation_required === true
     || q.reuse_policy === "per_application_confirmation"
@@ -2384,6 +2382,13 @@ function questionSourceInfo(question) {
 
 function questionStatusBadge(question) {
   const q = question || {};
+  if (q.approved === true && (q.approval_valid === true || q.status === "answered_approved"
+      || q.status === "approved")) {
+    return { text: "Approved", className: "pill-approved" };
+  }
+  if (q.approval_status === "invalidated") {
+    return { text: "Approval invalidated", className: "pill-invalid" };
+  }
   const status = String(q.status || q.state || "not_answered");
   if (status === "answered_needs_review" || status === "needs_review") {
     return { text: "Needs review", className: "pill-review" };
@@ -3021,6 +3026,20 @@ function renderCanonicalQuestionnaire(container, options = {}) {
           "warning"
         ));
       }
+      const profileStatusText = q.approved
+        ? `Explicitly approved for reuse${q.approval_fingerprint ? " (fingerprint " + String(q.approval_fingerprint).slice(0, 12) + ")" : ""}. Editing this profile value or its source invalidates approval.`
+        : (q.approval_status === "invalidated"
+           ? `Previous approval is invalidated: ${q.approval_invalid_reason || "profile value/source changed"}. Re-approve this exact fact before reuse.`
+           : (q.answered ? "Profile presence alone does not authorize automatic reuse. Explicitly approve this exact fact and source before reuse." : ""));
+      if (profileStatusText) {
+        card.appendChild(el("p", {
+          class: `small ${q.approved ? "muted" : "warning-text"}`,
+          text: profileStatusText,
+        }));
+      }
+      if (state.questionnaireErrors[qid]) {
+        card.appendChild(inlineAlert(String(state.questionnaireErrors[qid]), "error"));
+      }
       const actions = el("div", { class: "questionnaire-actions" });
       const editHandler = info.kind === "preferences"
         ? settings.onEditPreferences : settings.onEditProfile;
@@ -3041,6 +3060,46 @@ function renderCanonicalQuestionnaire(container, options = {}) {
           className: "button button-secondary button-small",
           icon: "edit",
         }));
+      }
+      if (q.answered && !mappedUnsupported) {
+        const profileBusy = Boolean(localBusy[qid]);
+        if (q.approved === true) {
+          actions.appendChild(button("Revoke approval", "button button-secondary button-small",
+            async () => {
+              if (localBusy[qid]) return;
+              localBusy[qid] = "revoking-profile";
+              setCardBusy(card, true);
+              try {
+                await api("POST", "/api/questionnaire/answers/revoke", { question_id: qid });
+                delete localBusy[qid];
+                delete state.questionnaireErrors[qid];
+                showToast("Profile fact approval revoked.", "success");
+                await refreshAfterMutation();
+              } catch (error) {
+                delete localBusy[qid];
+                state.questionnaireErrors[qid] = errorMessage(error);
+                renderAll();
+              }
+            }, { disabled: profileBusy }));
+        } else {
+          actions.appendChild(button("Approve", "button button-secondary button-small",
+            async () => {
+              if (localBusy[qid]) return;
+              localBusy[qid] = "approving-profile";
+              setCardBusy(card, true);
+              try {
+                await api("POST", "/api/questionnaire/answers/approve", { question_id: qid });
+                delete localBusy[qid];
+                delete state.questionnaireErrors[qid];
+                showToast("Profile-backed fact approved for reuse.", "success");
+                await refreshAfterMutation();
+              } catch (error) {
+                delete localBusy[qid];
+                state.questionnaireErrors[qid] = errorMessage(error);
+                renderAll();
+              }
+            }, { disabled: profileBusy }));
+        }
       }
       card.appendChild(actions);
       return card;
@@ -3090,8 +3149,8 @@ function renderCanonicalQuestionnaire(container, options = {}) {
         icon("shield", 14),
         el("span", {
           text: answeredBank
-            ? "Restricted answer: fresh confirmation is required each time it is used in an application. It cannot be approved for automatic reuse."
-            : "Restricted question: saving an answer requires a fresh confirmation, and it cannot be approved for automatic reuse.",
+            ? "Restricted answer: not yet approved for reuse. Fresh confirmation is required when saving an edited sensitive answer; explicit approval of this exact answer is required before automatic reuse."
+            : "Restricted question: saving an answer requires a fresh confirmation. The saved answer is not approved for automatic reuse until you explicitly approve that exact answer.",
         }),
       ]));
     }
@@ -3142,7 +3201,7 @@ function renderCanonicalQuestionnaire(container, options = {}) {
         const valueFingerprint = JSON.stringify(normalized.value);
         const accepted = await confirmAction({
           title: "Confirm restricted answer",
-          message: `Question:\n${q.question}\n\nAnswer:\n${normalized.display}\n\nThis answer is restricted. Fresh confirmation is required each time it is used in an application. It cannot be approved for automatic reuse.`,
+          message: `Question:\n${q.question}\n\nAnswer:\n${normalized.display}\n\nThis answer is sensitive/restricted. Fresh confirmation is required to save this answer; explicit approval of this exact content is required before automatic reuse.`,
           confirmLabel: usesUpdate ? "Update restricted answer" : "Save restricted answer",
           cancelLabel: "Cancel",
           tone: "danger",
@@ -3181,7 +3240,7 @@ function renderCanonicalQuestionnaire(container, options = {}) {
         delete state.questionnaireErrors[qid];
         delete localBusy[qid];
         if (restricted) {
-          showToast("Restricted answer saved. Fresh confirmation is required each time it is used; it cannot be approved for automatic reuse.", "success");
+          showToast("Restricted answer saved. It requires explicit approval before automatic reuse.", "success");
         } else if (result && result.unchanged) {
           showToast("No changes to the saved answer.", "success");
         } else if (usesUpdate) {
@@ -3365,12 +3424,12 @@ function renderCanonicalQuestionnaire(container, options = {}) {
     });
     actions.appendChild(saveButton);
     const canApprove = answeredBank
-      && !restricted
       && !conditionalInvalid
-      && currentStatus === "answered_needs_review";
+      && !q.approved
+      && (currentStatus === "answered_needs_review" || currentStatus === "requires_confirmation");
     const canRevoke = answeredBank
-      && !restricted
       && !conditionalInvalid
+      && q.approved === true
       && currentStatus === "answered_approved";
     if (canApprove) {
       actions.appendChild(button("Approve", "button button-secondary button-small", handleApprove, {
@@ -3671,8 +3730,8 @@ function renderCanonicalQuestionnaire(container, options = {}) {
     section.appendChild(el("p", {
       class: "section-hint",
       text: onboardingOnly
-        ? "Questions reflect the current catalog and conditional availability. Profile and preferences answers are read-only here; restricted answers require fresh confirmation each time and cannot be approved for automatic reuse."
-        : "All catalog questions are shown, with application-only questions marked separately from onboarding questions. Answers saved here are explicit global Answer Bank entries. Per-application answers remain in the job workspace and are never promoted automatically. Restricted answers require fresh confirmation each time and cannot be approved for automatic reuse.",
+        ? "Questions reflect the current catalog and conditional availability. Profile and preferences answers remain in their authoritative source; every profile-backed fact requires explicit approval of its exact value and source before automatic reuse."
+        : "All catalog questions are shown, with application-only questions marked separately from onboarding questions. Answers saved here are explicit global Answer Bank entries. Per-application answers remain in the job workspace and are never promoted automatically. Every answer, including sensitive answers, requires explicit approval of the exact content before automatic reuse.",
     }));
     const pills = el("div", { class: "row questionnaire-summary-pills" });
     const addPill = (text, className) => pills.appendChild(el("span", {
@@ -3776,7 +3835,7 @@ function renderCanonicalQuestionnaire(container, options = {}) {
     ));
     mount.appendChild(pageHeader(
       settings.title || "Answer Bank",
-      settings.intro || "Answer common application questions from the catalog. Answers stay local. Restricted answers require fresh confirmation each time and cannot be approved for automatic reuse.",
+      settings.intro || "Answer common application questions from the catalog. Answers stay local. Every reusable answer or profile-backed fact requires explicit approval of its exact value and source.",
       headerActions
     ));
 
@@ -3902,7 +3961,7 @@ function renderAnswersStep(container) {
   container.appendChild(mount);
   renderCanonicalQuestionnaire(mount, {
     title: "Answer Bank",
-    intro: "Review common application questions from the catalog. Profile and preferences answers come from your confirmed data; restricted answers require fresh confirmation each time and cannot be approved for automatic reuse.",
+    intro: "Review common application questions from the catalog. Profile and preferences answers remain in your confirmed data and require explicit approval before reuse; sensitive answers can also be explicitly approved for reuse.",
     continueLabel: "Continue to preferences",
     onContinue: () => navigateOnboarding("preferences"),
   });
@@ -3924,7 +3983,7 @@ function renderMainAnswerBankPage(content) {
   renderCanonicalQuestionnaire(content, {
     onboardingOnly: false,
     title: "Answer Bank",
-    intro: "Manage all canonical application answers across the 9 catalog categories. Answers saved here are explicit global Answer Bank entries. Application-only questions are marked and are not part of onboarding; per-application answers remain in the job workspace and are never promoted automatically. Restricted answers require fresh confirmation each time and cannot be approved for automatic reuse.",
+    intro: "Manage all canonical application answers across the 9 catalog categories. Answers saved here are explicit global Answer Bank entries. Application-only questions are marked and are not part of onboarding; per-application answers remain in the job workspace and are never promoted automatically. Sensitive answers can be explicitly approved for reuse; every approval is bound to the exact answer value and source.",
     onEditProfile: () => renderMain("profile"),
     onEditPreferences: () => renderMain("preferences"),
     onOpenLegacy: jumpToLegacy,
@@ -6201,7 +6260,7 @@ function buildQuestionsSection(detail, base, reload) {
       el("span", { class: "card-heading-icon", attrs: { "aria-hidden": "true" } }, icon("message", 18)),
       el("div", {}, [
         el("h2", { text: "Application questions & Answer Bank" }),
-        el("p", { class: "card-subtitle", text: "Answers entered here are saved for this application only in the job workspace and never automatically create or change global Answer Bank entries. Approved, sufficiently relevant Answer Bank answers are shown as read-only suggestions. Restricted questions require explicit per-application confirmation." }),
+        el("p", { class: "card-subtitle", text: "Answers entered here are saved for this application only in the job workspace and never automatically create or change global Answer Bank entries. Approved, sufficiently relevant Answer Bank answers are shown as read-only suggestions. Restricted questions require explicit per-application confirmation or approval and remain scoped to this application." }),
       ]),
     ]),
     statusBadge(detail.questions_reviewed ? "Ready" : "Needs review"),
@@ -6337,7 +6396,7 @@ function renderQuestionRecord(record, detail, base, reload, messageMount, locked
   card.appendChild(el("p", { class: "small muted", text: sourceText }));
   if (record.reason) card.appendChild(el("p", { class: "small", text: record.reason }));
   if (restricted) {
-    card.appendChild(el("p", { class: "small warning-text", text: "Legal/immigration/sponsorship question: restricted — requires explicit per-use confirmation and is never auto-approved." }));
+    card.appendChild(el("p", { class: "small warning-text", text: "Legal/immigration/sponsorship question: restricted - requires explicit per-application confirmation or approval and is never globally auto-reused." }));
   }
   if (record.auto_reusable) {
     card.appendChild(el("p", { class: "small", text: "Approved global source suggestion: matched under the existing Answer Bank policy." }));
@@ -6381,7 +6440,7 @@ function renderQuestionRecord(record, detail, base, reload, messageMount, locked
         if (!value) { clear(actionMount); actionMount.appendChild(inlineAlert("Enter an answer first.", "error")); return; }
         const allowed = await confirmAction({
           title: "Confirm restricted answer",
-          message: `Confirm this restricted/legal answer for this application only?\n\n${question}\n\n${value}\n\nThis confirmation applies only to this application; the answer stays restricted and is never automatically reused.`,
+          message: `Confirm this restricted/legal answer for this application only?\n\n${question}\n\n${value}\n\nThis confirmation applies only to this application; the answer is never automatically reused globally.`,
           confirmLabel: "Confirm for this application",
         });
         if (!allowed) return;

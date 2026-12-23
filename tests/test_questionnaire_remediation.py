@@ -186,19 +186,36 @@ class CatalogSensitivityEnforcementTests(unittest.TestCase):
                         added = banks.add_question(reference, "Fixture answer", root=root)
                         self.assertTrue(added["ok"], added)
                         self.assertEqual(added["status"], "restricted")
-                        denied = banks.approve_answer(reference, root=root)
-                        self.assertFalse(denied["ok"])
-                        self.assertEqual(denied["status"], "restricted")
+                        # Restricted answers are not reusable before explicit approval.
                         self.assertEqual(banks.retrieve_approved_answers(reference, root=root), [])
                         lookup = banks.answer_for_application(reference, root=root)
                         self.assertFalse(lookup["approved"])
                         self.assertIsNone(lookup["answer"])
-                        updated = banks.update_answer(reference, "Updated answer", root=root)
-                        self.assertTrue(updated["ok"], updated)
-                        self.assertEqual(updated["status"], "restricted")
-                        self.assertFalse(banks.approve_answer(reference, root=root)["ok"])
+                        if qid == "employment.non_compete_details":
+                            # Conditional restricted detail still requires its condition before approval.
+                            conditional = banks.approve_answer(reference, root=root)
+                            self.assertFalse(conditional["ok"])
+                            self.assertEqual(conditional["code"], "conditional_not_satisfied")
+                        else:
+                            approved = banks.approve_answer(reference, root=root)
+                            self.assertTrue(approved["ok"], approved)
+                            self.assertEqual(approved["status"], "approved")
+                            self.assertTrue(approved["approval_fingerprint"])
+                            retrieved = banks.retrieve_approved_answers(reference, root=root)
+                            self.assertEqual(len(retrieved), 1)
+                            self.assertEqual(retrieved[0]["answer"], "Fixture answer")
+                            lookup = banks.answer_for_application(reference, root=root)
+                            self.assertTrue(lookup["approved"])
+                            updated = banks.update_answer(reference, "Updated answer", root=root)
+                            self.assertTrue(updated["ok"], updated)
+                            self.assertEqual(updated["status"], "restricted")
+                            updated_entry = banks.list_answers(root=root)[0]
+                            self.assertFalse(updated_entry["approved"])
+                            self.assertEqual(banks.retrieve_approved_answers(reference, root=root), [])
+                            reapproved = banks.approve_answer(reference, root=root)
+                            self.assertTrue(reapproved["ok"], reapproved)
 
-    def test_all_catalog_restricted_questions_classify_and_block_approval(self):
+    def test_all_catalog_restricted_questions_classify_and_require_explicit_approval(self):
         loaded = catalog.load_catalog()
         restricted = [item for item in loaded["questions"]
                       if catalog.question_requires_restriction(item)]
@@ -212,12 +229,23 @@ class CatalogSensitivityEnforcementTests(unittest.TestCase):
                 added = banks.add_question(item["question"], "Fixture answer", root=root)
                 self.assertTrue(added["ok"], (item["id"], added))
                 self.assertEqual(added["status"], "restricted", item["id"])
-                denied = banks.approve_answer(item["question"], root=root)
-                self.assertFalse(denied["ok"], item["id"])
-                self.assertEqual(denied["status"], "restricted", item["id"])
+                pending_entry = next(
+                    entry for entry in banks.list_answers(root=root)
+                    if entry["question"] == item["question"]
+                )
+                self.assertFalse(pending_entry["approved"], item["id"])
+                approved = banks.approve_answer(item["question"], root=root)
+                if item.get("conditional_on"):
+                    self.assertFalse(approved["ok"], item["id"])
+                    self.assertEqual(approved["code"], "conditional_not_satisfied", item["id"])
+                else:
+                    self.assertTrue(approved["ok"], (item["id"], approved))
+                    self.assertEqual(approved["status"], "approved", item["id"])
+                    self.assertTrue(approved["approval_fingerprint"], item["id"])
             summary = banks.summary(root=root)
-            self.assertEqual(summary["approved_count"], 0)
-            self.assertEqual(summary["restricted_count"], len(restricted))
+            conditional_count = sum(1 for item in restricted if item.get("conditional_on"))
+            self.assertEqual(summary["approved_count"], len(restricted) - conditional_count)
+            self.assertEqual(summary["restricted_count"], conditional_count)
 
     def test_legacy_api_and_manual_crud_enforce_catalog_policy(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -234,21 +262,26 @@ class CatalogSensitivityEnforcementTests(unittest.TestCase):
                 )
                 self.assertEqual(status, 200, added)
                 self.assertEqual(added["answer"]["status"], "restricted")
-                status, denied = ui.dispatch(
+                self.assertFalse(banks.answer_for_application(question, root=root)["approved"])
+                status, approved = ui.dispatch(
                     "POST", "/api/answers/approve", {"question": question}, root=root
                 )
-                self.assertEqual(status, 400, denied)
-                self.assertFalse(banks.answer_for_application(question, root=root)["approved"])
+                self.assertEqual(status, 200, approved)
+                self.assertEqual(approved["answer"]["status"], "approved")
+                self.assertTrue(approved["answer"]["approval_fingerprint"])
                 status, updated = ui.dispatch(
                     "PUT", "/api/answers",
                     {"question": question, "answer": "Changed fixture answer"}, root=root,
                 )
                 self.assertEqual(status, 200, updated)
                 self.assertEqual(updated["answer"]["status"], "restricted")
-                status, denied_again = ui.dispatch(
+                self.assertFalse(updated["answer"]["approved"])
+                self.assertFalse(banks.answer_for_application(question, root=root)["approved"])
+                status, reapproved = ui.dispatch(
                     "POST", "/api/answers/approve", {"question": question}, root=root
                 )
-                self.assertEqual(status, 400, denied_again)
+                self.assertEqual(status, 200, reapproved)
+                self.assertEqual(reapproved["answer"]["status"], "approved")
 
             # Non-sensitive manual questions retain normal approval/reuse behavior.
             status, added = ui.dispatch(
@@ -290,12 +323,16 @@ class CatalogSensitivityEnforcementTests(unittest.TestCase):
             self.assertEqual(entries["What hourly rate would you expect for this role?"]["status"],
                              "restricted")
             self.assertEqual(entries["Non-compete agreement"]["status"], "restricted")
-            self.assertEqual(entries["Do you know Python?"]["status"], "approved")
+            # Legacy approved metadata without content-bound fingerprints fails closed.
+            self.assertEqual(entries["Do you know Python?"]["status"], "needs_review")
+            self.assertFalse(entries["Do you know Python?"]["approved"])
+            self.assertEqual(entries["Do you know Python?"]["approval_code"],
+                             "legacy_approval_unbound")
             self.assertEqual(bank_path.read_bytes(), before)
-            self.assertFalse(banks.approve_answer(
+            self.assertTrue(banks.approve_answer(
                 "What hourly rate would you expect for this role?", root=root
             )["ok"])
-            self.assertFalse(banks.answer_for_application(
+            self.assertTrue(banks.answer_for_application(
                 "What hourly rate would you expect for this role?", root=root
             )["approved"])
 
@@ -327,17 +364,24 @@ class MetadataDowngradeRemediationTests(unittest.TestCase):
                              "per_application_confirmation")
             self.assertTrue(updated["metadata"]["explicit_confirmation_required"])
             denied = banks.approve_answer(question_key, root=root)
-            self.assertFalse(denied["ok"])
-            self.assertEqual(denied["status"], "restricted")
-            lookup = banks.answer_for_application(question_key, root=root)
-            self.assertFalse(lookup["approved"])
-            self.assertIsNone(lookup["answer"])
-            self.assertEqual(banks.retrieve_approved_answers(question_key, root=root), [])
+            self.assertTrue(denied["ok"], denied)
+            self.assertEqual(denied["status"], "approved")
+            self.assertTrue(denied["approval_fingerprint"])
+            approved_entry = banks.list_answers(root=root)[0]
+            self.assertEqual(approved_entry["sensitivity"], "compensation")
+            self.assertEqual(approved_entry["reuse_policy"],
+                             "per_application_confirmation")
+            self.assertTrue(banks.answer_for_application(question_key, root=root)["approved"])
 
             attached = banks.attach_answer_metadata(question_key, weaker, root=root)
             self.assertTrue(attached["ok"], attached)
-            self.assertEqual(attached["status"], "restricted")
-            self.assertFalse(banks.approve_answer(question_key, root=root)["ok"])
+            self.assertEqual(attached["metadata"]["sensitivity"], "compensation")
+            self.assertEqual(attached["metadata"]["reuse_policy"],
+                             "per_application_confirmation")
+            # Editing the answer invalidates the prior explicit approval.
+            edited = banks.update_answer(question_key, "61", root=root)
+            self.assertTrue(edited["ok"], edited)
+            self.assertEqual(edited["status"], "restricted")
             self.assertFalse(banks.answer_for_application(question_key, root=root)["approved"])
 
     def test_existing_metadata_restriction_is_preserved_on_weaker_update(self):
@@ -366,9 +410,12 @@ class MetadataDowngradeRemediationTests(unittest.TestCase):
             self.assertTrue(updated["ok"], updated)
             self.assertEqual(updated["status"], "restricted")
             self.assertEqual(updated["metadata"]["sensitivity"], "legal")
-            self.assertFalse(banks.approve_answer(
+            approved = banks.approve_answer(
                 "Fixture custom legal question?", root=root
-            )["ok"])
+            )
+            self.assertTrue(approved["ok"], approved)
+            self.assertEqual(approved["status"], "approved")
+            self.assertEqual(banks.list_answers(root=root)[0]["sensitivity"], "legal")
 
     def test_legitimate_non_sensitive_metadata_update_still_works(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -495,9 +542,10 @@ class ConditionalLifecycleRemediationTests(unittest.TestCase):
             )
             self.assertTrue(detail["ok"], detail)
             self.assertEqual(detail["status"], "restricted")
-            self.assertFalse(q.approve_answer(
+            approved_detail = q.approve_answer(
                 "work_authorization.other_restrictions_details", root=root
-            )["ok"])
+            )
+            self.assertTrue(approved_detail["ok"], approved_detail)
             q.save_answer(
                 "work_authorization.other_restrictions", False, root=root, confirm=True
             )
@@ -515,9 +563,10 @@ class ConditionalLifecycleRemediationTests(unittest.TestCase):
             )
             self.assertEqual(restored["status"], q.STATE_REQUIRES_CONFIRMATION)
             self.assertFalse(restored["approved"])
-            self.assertFalse(q.approve_answer(
+            reapproved = q.approve_answer(
                 "work_authorization.other_restrictions_details", root=root
-            )["ok"])
+            )
+            self.assertTrue(reapproved["ok"], reapproved)
 
 
 class ExplicitConfirmationAndApiTests(unittest.TestCase):
@@ -538,8 +587,14 @@ class ExplicitConfirmationAndApiTests(unittest.TestCase):
                 self.assertTrue(saved["ok"], (qid, saved))
                 self.assertEqual(saved["status"], "restricted")
                 self.assertFalse(saved["state"]["approved"])
-                self.assertFalse(q.approve_answer(qid, root=root)["ok"])
                 self.assertFalse(banks.answer_for_application(
+                    q.get_catalog_question(qid)["question"], root=root
+                )["approved"])
+                approved = q.approve_answer(qid, root=root)
+                self.assertTrue(approved["ok"], approved)
+                self.assertEqual(approved["status"], "approved")
+                self.assertTrue(approved["approval_fingerprint"])
+                self.assertTrue(banks.answer_for_application(
                     q.get_catalog_question(qid)["question"], root=root
                 )["approved"])
                 q.clear_answer(qid, root=root)
@@ -898,8 +953,11 @@ class ExplicitFailureSafetyTests(unittest.TestCase):
             )
             self.assertTrue(updated["ok"], updated)
             self.assertEqual(updated["status"], "restricted")
-            self.assertFalse(banks.approve_answer(key, root=root)["ok"])
-            self.assertFalse(banks.answer_for_application(key, root=root)["approved"])
+            approved = banks.approve_answer(key, root=root)
+            self.assertTrue(approved["ok"], approved)
+            self.assertEqual(approved["status"], "approved")
+            self.assertEqual(banks.list_answers(root=root)[0]["sensitivity"],
+                             "compensation")
             self.assertEqual(prefs.load_preferences(root)["salary_floor"], 90000)
 
 

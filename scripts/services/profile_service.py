@@ -148,6 +148,11 @@ def save_profile(profile: dict, root=None) -> dict:
                 return invalidation_error
     except storage.LockTimeoutError as error:
         return {"ok": False, "code": "lock_timeout", "error": str(error)}
+    try:
+        from . import unified_answer_service
+        unified_answer_service.reconcile_profile_fact_approvals(root=root)
+    except Exception:
+        pass
     return {"ok": True, "path": str(path), "profile": payload}
 
 
@@ -185,6 +190,11 @@ def update_profile(mutator, root=None) -> dict:
                 return invalidation_error
     except storage.LockTimeoutError as error:
         return {"ok": False, "code": "lock_timeout", "error": str(error)}
+    try:
+        from . import unified_answer_service
+        unified_answer_service.reconcile_profile_fact_approvals(root=root)
+    except Exception:
+        pass
     return {"ok": True, "path": str(path), "profile": payload}
 
 

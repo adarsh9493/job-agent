@@ -494,22 +494,34 @@ class QuestionnaireAnswerPersistenceTests(unittest.TestCase):
             self.assertEqual(gender["status"], "restricted")
             self.assertEqual(gender["state"]["status"], q.STATE_REQUIRES_CONFIRMATION)
             self.assertTrue(gender["state"]["requires_confirmation"])
-            denied = q.approve_answer("demographics.gender", root=root)
-            self.assertFalse(denied["ok"])
-            self.assertEqual(denied["code"], "restricted_cannot_approve")
-            self.assertFalse(banks.list_answers(root=root, status="approved"))
+            pending = q.answers_requiring_confirmation(root=root)
+            self.assertTrue(pending["ok"])
+            pending_ids = [item["id"] for item in pending["answers"]]
+            self.assertIn("demographics.gender", pending_ids)
+            approved_gender = q.approve_answer("demographics.gender", root=root)
+            self.assertTrue(approved_gender["ok"], approved_gender)
+            self.assertEqual(approved_gender["status"], "approved")
+            self.assertTrue(approved_gender["state"]["approved"])
+            self.assertTrue(approved_gender["state"]["reusable"])
+            self.assertTrue(approved_gender["approval_fingerprint"])
+            self.assertTrue(banks.list_answers(root=root, status="approved"))
 
             legal = q.save_answer(
                 "work_authorization.sponsorship_required_now", False, root=root, confirm=True
             )
             self.assertEqual(legal["status"], "restricted")
-            self.assertFalse(q.approve_answer(
-                "work_authorization.sponsorship_required_now", root=root)["ok"])
+            approved_legal = q.approve_answer(
+                "work_authorization.sponsorship_required_now", root=root
+            )
+            self.assertTrue(approved_legal["ok"], approved_legal)
+            self.assertEqual(approved_legal["status"], "approved")
             self.assertEqual(legal["entry"]["structured_value"], False)
 
             compensation = q.save_answer("compensation.hourly_rate", 55, root=root, confirm=True)
             self.assertEqual(compensation["status"], "restricted")
-            self.assertFalse(q.approve_answer("compensation.hourly_rate", root=root)["ok"])
+            approved_comp = q.approve_answer("compensation.hourly_rate", root=root)
+            self.assertTrue(approved_comp["ok"], approved_comp)
+            self.assertEqual(approved_comp["status"], "approved")
 
             # Application-specific scope must never enter the global Answer Bank.
             before = banks.count(root=root)
@@ -529,9 +541,9 @@ class QuestionnaireAnswerPersistenceTests(unittest.TestCase):
             pending = q.answers_requiring_confirmation(root=root)
             self.assertTrue(pending["ok"])
             pending_ids = [item["id"] for item in pending["answers"]]
-            self.assertIn("demographics.gender", pending_ids)
-            self.assertIn("work_authorization.sponsorship_required_now", pending_ids)
-            self.assertIn("compensation.hourly_rate", pending_ids)
+            self.assertNotIn("demographics.gender", pending_ids)
+            self.assertNotIn("work_authorization.sponsorship_required_now", pending_ids)
+            self.assertNotIn("compensation.hourly_rate", pending_ids)
             skipped_gender = q.skip_question("demographics.disability_status", root=root)
             self.assertTrue(skipped_gender["ok"])
             self.assertEqual(q.get_question_state("demographics.disability_status", root=root)
@@ -970,17 +982,18 @@ class QuestionnaireMalformedStateAndApiTests(unittest.TestCase):
                 "confirm": True,
             }, root=root)
             self.assertEqual(status, 200, restricted)
-            status, denied = ui.dispatch(
+            status, approved = ui.dispatch(
                 "POST", "/api/questionnaire/answers/approve",
                 {"question_id": "demographics.gender"}, root=root,
             )
-            self.assertEqual(status, 400)
-            self.assertEqual(denied["code"], "restricted_cannot_approve")
+            self.assertEqual(status, 200, approved)
+            self.assertEqual(approved["status"], "approved")
+            self.assertTrue(approved["approval_fingerprint"])
             status, pending = ui.dispatch(
                 "GET", "/api/questionnaire/confirmation-required", root=root
             )
             self.assertEqual(status, 200)
-            self.assertIn("demographics.gender", [item["id"] for item in pending["answers"]])
+            self.assertNotIn("demographics.gender", [item["id"] for item in pending["answers"]])
             status, stale = ui.dispatch("GET", "/api/questionnaire/stale", root=root)
             self.assertEqual(status, 200)
             self.assertEqual(stale["count"], 0)
