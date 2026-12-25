@@ -881,52 +881,153 @@ def _resolve_answer_target(target, source_type=None, question=None, question_id=
     return source_type, question, question_id, application_key
 
 
+def _route_claim_text(value):
+    return value.strip() if isinstance(value, str) else value
+
+
+def _clean_route_text(value) -> str:
+    return value.strip() if isinstance(value, str) and value.strip() else ""
+
+
+def _approval_route(target=None, source_type=None, question=None, question_id=None,
+                    application_key=None):
+    """Resolve an approve/revoke target to exactly one storage scope, or fail closed.
+
+    Explicit ``source_type`` claims (including dict-target and ``profile:``/``global:``
+    string-prefix claims) always win over defaults and are never silently rerouted:
+    application-scoped operations require a valid ``application_key`` and question text,
+    profile-scoped operations require ``question_id`` and no ``application_key``, and
+    global operations require question text and no ``application_key``. Conflicting or
+    unknown source claims return ``invalid_target``.
+
+    Backward-compatible defaults apply only when no explicit source is claimed: a bare
+    ``question_id`` targets a profile fact, question text (including a plain string
+    target) targets the global Answer Bank, and an ``application_key`` with question
+    text targets that application. Returns ``(kind, question, question_id,
+    application_key, error)`` where ``kind`` is a ``SOURCE_*`` constant or ``None``.
+    """
+    def invalid(error):
+        return None, "", "", "", {"ok": False, "code": "invalid_target", "error": error}
+
+    kw_source = _route_claim_text(source_type)
+    dict_source = ""
+    if isinstance(target, dict):
+        raw_source = target.get("source_type") or target.get("source")
+        dict_source = _route_claim_text(raw_source)
+        for field, kw_value in (
+            ("question", question), ("question_id", question_id),
+            ("application_key", application_key),
+        ):
+            dict_value = _clean_route_text(target.get(field))
+            kw_clean = _clean_route_text(kw_value)
+            if dict_value and kw_clean and dict_value != kw_clean:
+                return invalid(f"conflicting {field} arguments")
+    claims = {claim for claim in (kw_source, dict_source) if claim}
+    if len(claims) > 1:
+        return invalid("conflicting source_type arguments")
+    if isinstance(target, str):
+        stripped_target = target.strip()
+        prefix_claim = ""
+        if stripped_target.startswith("profile:"):
+            prefix_claim = SOURCE_PROFILE
+        elif stripped_target.startswith("global:"):
+            prefix_claim = SOURCE_GLOBAL
+        if prefix_claim and claims and prefix_claim not in claims:
+            return invalid("conflicting source_type arguments")
+
+    resolved_source, resolved_question, resolved_qid, resolved_key = (
+        _resolve_answer_target(
+            target, source_type=source_type, question=question,
+            question_id=question_id, application_key=application_key,
+        )
+    )
+    source = _route_claim_text(resolved_source)
+    clean_question = _clean_route_text(resolved_question)
+    clean_qid = _clean_route_text(resolved_qid)
+    clean_key = _clean_route_text(resolved_key)
+    if source and source not in (SOURCE_GLOBAL, SOURCE_PROFILE, SOURCE_APPLICATION):
+        return invalid("unknown source_type")
+    key_claimed = bool(clean_key)
+    key_valid = key_claimed and not any(ch.isspace() for ch in clean_key)
+
+    if source == SOURCE_APPLICATION:
+        if key_valid and clean_question:
+            return SOURCE_APPLICATION, clean_question, clean_qid, clean_key, None
+        return invalid(
+            "application-scoped operations require a valid application_key and question"
+        )
+    if source == SOURCE_PROFILE:
+        if key_claimed:
+            return invalid("profile-scoped operations cannot specify application_key")
+        if clean_qid:
+            return SOURCE_PROFILE, clean_question, clean_qid, clean_key, None
+        return invalid("profile-scoped operations require question_id")
+    if source == SOURCE_GLOBAL:
+        if key_claimed:
+            return invalid("global operations cannot specify application_key")
+        if clean_question:
+            return SOURCE_GLOBAL, clean_question, clean_qid, clean_key, None
+        return invalid("global operations require question")
+
+    # No explicit source claim: documented backward-compatible defaults only.
+    if key_claimed:
+        if key_valid and clean_question:
+            return SOURCE_APPLICATION, clean_question, clean_qid, clean_key, None
+        return invalid(
+            "application-scoped operations require a valid application_key and question"
+        )
+    if clean_qid and clean_question:
+        return invalid(
+            "ambiguous target: question_id and question require an explicit source_type"
+        )
+    if clean_qid:
+        return SOURCE_PROFILE, clean_question, clean_qid, clean_key, None
+    if clean_question:
+        return SOURCE_GLOBAL, clean_question, clean_qid, clean_key, None
+    return invalid("unable to identify answer source")
+
+
 def approve_answer(target=None, root=None, *, source_type=None, question=None,
                    question_id=None, application_key=None) -> dict:
-    """Unified explicit approval entry point for global, profile, or application answers."""
-    source_type, question, question_id, application_key = _resolve_answer_target(
-        target, source_type=source_type, question=question, question_id=question_id,
-        application_key=application_key,
+    """Unified explicit approval entry point for global, profile, or application answers.
+
+    Routing is explicit-source-first and fail-closed (see ``_approval_route``); a plain
+    question target with no source claim keeps the documented global default used by
+    legacy adapters.
+    """
+    kind, clean_question, clean_qid, clean_key, error = _approval_route(
+        target, source_type=source_type, question=question,
+        question_id=question_id, application_key=application_key,
     )
-    if source_type == SOURCE_PROFILE or (question_id and not question):
-        return approve_profile_fact(question_id, root=root)
-    if source_type == SOURCE_GLOBAL or (question and not application_key):
-        if not question:
-            return {"ok": False, "code": "invalid_question", "error": "question is required"}
-        return banks.approve_answer(question, root=root)
-    if source_type == SOURCE_APPLICATION or application_key:
-        from . import workflow_service
-        if not application_key or not question:
-            return {"ok": False, "code": "invalid_target",
-                    "error": "application_key and question are required"}
-        return workflow_service.approve_question_answer(
-            root, application_key, question, approve=True
-        )
-    return {"ok": False, "code": "invalid_target", "error": "unable to identify answer source"}
+    if error is not None:
+        return error
+    if kind == SOURCE_PROFILE:
+        return approve_profile_fact(clean_qid, root=root)
+    if kind == SOURCE_GLOBAL:
+        return banks.approve_answer(clean_question, root=root)
+    from . import workflow_service
+    return workflow_service.approve_question_answer(
+        root, clean_key, clean_question, approve=True
+    )
 
 
 def revoke_answer(target=None, root=None, *, source_type=None, question=None,
                   question_id=None, application_key=None) -> dict:
-    """Unified explicit revocation entry point for global, profile, or application answers."""
-    source_type, question, question_id, application_key = _resolve_answer_target(
-        target, source_type=source_type, question=question, question_id=question_id,
-        application_key=application_key,
+    """Unified explicit revocation entry point; routing matches :func:`approve_answer`."""
+    kind, clean_question, clean_qid, clean_key, error = _approval_route(
+        target, source_type=source_type, question=question,
+        question_id=question_id, application_key=application_key,
     )
-    if source_type == SOURCE_PROFILE or (question_id and not question):
-        return revoke_profile_fact(question_id, root=root)
-    if source_type == SOURCE_GLOBAL or (question and not application_key):
-        if not question:
-            return {"ok": False, "code": "invalid_question", "error": "question is required"}
-        return banks.revoke_approval(question, root=root)
-    if source_type == SOURCE_APPLICATION or application_key:
-        from . import workflow_service
-        if not application_key or not question:
-            return {"ok": False, "code": "invalid_target",
-                    "error": "application_key and question are required"}
-        return workflow_service.approve_question_answer(
-            root, application_key, question, approve=False
-        )
-    return {"ok": False, "code": "invalid_target", "error": "unable to identify answer source"}
+    if error is not None:
+        return error
+    if kind == SOURCE_PROFILE:
+        return revoke_profile_fact(clean_qid, root=root)
+    if kind == SOURCE_GLOBAL:
+        return banks.revoke_approval(clean_question, root=root)
+    from . import workflow_service
+    return workflow_service.approve_question_answer(
+        root, clean_key, clean_question, approve=False
+    )
 
 
 def _profile_match_score(question_text: str, record: dict, catalog: dict) -> float:

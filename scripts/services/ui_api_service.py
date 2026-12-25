@@ -508,6 +508,16 @@ def approve_answer(payload, root=None) -> dict:
             "application-scoped answers must be approved through the opportunity endpoint",
             code="invalid_source",
         )
+    if source_type == unified_answer_service.SOURCE_GLOBAL and question_id is not None:
+        raise UIError(400, "conflicting global and profile-fact targeting",
+                      code="invalid_source")
+    if (isinstance(question, str) and question.strip()
+            and isinstance(question_id, str) and question_id.strip()):
+        raise UIError(
+            400,
+            "ambiguous target: supply either question or question_id",
+            code="invalid_source",
+        )
     if question_id is not None or source_type == unified_answer_service.SOURCE_PROFILE:
         if not isinstance(question_id, str) or not question_id.strip():
             raise UIError(400, "question_id is required", code="invalid_answer")
@@ -553,6 +563,16 @@ def revoke_answer(payload, root=None) -> dict:
         raise UIError(
             400,
             "application-scoped answers must be revoked through the opportunity endpoint",
+            code="invalid_source",
+        )
+    if source_type == unified_answer_service.SOURCE_GLOBAL and question_id is not None:
+        raise UIError(400, "conflicting global and profile-fact targeting",
+                      code="invalid_source")
+    if (isinstance(question, str) and question.strip()
+            and isinstance(question_id, str) and question_id.strip()):
+        raise UIError(
+            400,
+            "ambiguous target: supply either question or question_id",
             code="invalid_source",
         )
     if question_id is not None or source_type == unified_answer_service.SOURCE_PROFILE:
