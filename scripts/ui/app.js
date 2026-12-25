@@ -6399,7 +6399,7 @@ function renderQuestionRecord(record, detail, base, reload, messageMount, locked
   card.appendChild(el("p", { class: "small muted", text: sourceText }));
   if (record.reason) card.appendChild(el("p", { class: "small", text: record.reason }));
   if (restricted) {
-    card.appendChild(el("p", { class: "small warning-text", text: "Legal/immigration/sponsorship question: restricted - requires explicit per-application confirmation or approval and is never globally auto-reused." }));
+    card.appendChild(el("p", { class: "small warning-text", text: "Legal/immigration/sponsorship question: restricted - requires explicit per-application confirmation or approval; an application-only answer is never automatically reused globally." }));
   }
   if (record.auto_reusable) {
     card.appendChild(el("p", { class: "small", text: "Approved global source suggestion: matched under the existing Answer Bank policy." }));

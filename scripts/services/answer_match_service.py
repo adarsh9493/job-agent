@@ -4,23 +4,26 @@ Phase 2 owns semantic/context matching. Until then, only deterministic exact mat
 authorize automatic answer reuse:
 
 - the same unambiguous catalog question identity, or
-- identical normalized question text (case, punctuation, whitespace only).
+- identical normalized question text (case and whitespace only).
 
-Lexical similarity scores, token overlap, and substring matching alone are never treated as
-authorization. Different catalog identities or non-identical wording remain unresolved.
+Meaningful punctuation and symbols (for example ``+``, ``#``, ``.``, ``-``, ``,``, or ``%``)
+are preserved so materially different qualifiers such as ``C++`` vs ``C``, ``2+ years`` vs
+``2 years``, or version markers cannot collapse into each other. Lexical similarity scores,
+token overlap, and substring matching alone are never treated as authorization. Different
+catalog identities or non-identical wording remain unresolved.
 """
 from __future__ import annotations
-
-import re
 
 from . import question_catalog_service
 
 
 def normalize_exact_question_text(text) -> str:
-    """Normalize only case, punctuation, and whitespace; never drop or reorder words."""
-    return " ".join(
-        re.sub(r"[^a-z0-9]+", " ", str(text or "").casefold()).split()
-    )
+    """Normalize only capitalization and whitespace; preserve all semantic symbols.
+
+    Punctuation is not removed. If wording differs other than case or whitespace, exact
+    equivalence cannot be established safely and the question remains unresolved.
+    """
+    return " ".join(str(text or "").casefold().split())
 
 
 def _catalog_match_info(reference, catalog) -> tuple[str, str]:

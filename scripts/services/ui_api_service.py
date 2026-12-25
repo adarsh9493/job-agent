@@ -502,6 +502,12 @@ def approve_answer(payload, root=None) -> dict:
         unified_answer_service.SOURCE_APPLICATION,
     ):
         raise UIError(400, "unknown source_type", code="invalid_source")
+    if source_type == unified_answer_service.SOURCE_APPLICATION:
+        raise UIError(
+            400,
+            "application-scoped answers must be approved through the opportunity endpoint",
+            code="invalid_source",
+        )
     if question_id is not None or source_type == unified_answer_service.SOURCE_PROFILE:
         if not isinstance(question_id, str) or not question_id.strip():
             raise UIError(400, "question_id is required", code="invalid_answer")
@@ -537,6 +543,18 @@ def revoke_answer(payload, root=None) -> dict:
     question = payload.get("question")
     question_id = payload.get("question_id")
     source_type = payload.get("source_type")
+    if isinstance(source_type, str) and source_type not in (
+        unified_answer_service.SOURCE_GLOBAL,
+        unified_answer_service.SOURCE_PROFILE,
+        unified_answer_service.SOURCE_APPLICATION,
+    ):
+        raise UIError(400, "unknown source_type", code="invalid_source")
+    if source_type == unified_answer_service.SOURCE_APPLICATION:
+        raise UIError(
+            400,
+            "application-scoped answers must be revoked through the opportunity endpoint",
+            code="invalid_source",
+        )
     if question_id is not None or source_type == unified_answer_service.SOURCE_PROFILE:
         if not isinstance(question_id, str) or not question_id.strip():
             raise UIError(400, "question_id is required", code="invalid_answer")
@@ -1352,7 +1370,10 @@ def approve_job_answer_action(payload, root, key: str) -> dict:
     question = _require_text(payload, "question", MAX_QUESTION_CHARS)
     result = workflow_service.approve_question_answer(root, key, question, approve=True)
     if not result.get("ok"):
-        _raise_service_error(result, "approval_failed", "could not approve answer", root)
+        _raise_service_error(
+            result, result.get("code") or "approval_failed",
+            "could not approve answer", root,
+        )
     return _sanitize(result, root=root)
 
 

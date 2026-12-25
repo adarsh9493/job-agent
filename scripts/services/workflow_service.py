@@ -2990,6 +2990,27 @@ def _record_has_application_answer(record) -> bool:
     return not _record_is_pure_answer_bank_suggestion(record)
 
 
+def _existing_application_answer_text(record) -> str | None:
+    """Return saved answer text only for a genuine application-scoped answer record.
+
+    Read-only Answer Bank suggestions are never application answers, even when they carry
+    proposed answer text, a status such as ``approved``/``restricted``, or an existing
+    suggestion record. Callers that require approval content must use this helper rather
+    than ``_question_answer_text`` alone.
+    """
+    if not isinstance(record, dict):
+        return None
+    if _record_is_pure_answer_bank_suggestion(record):
+        return None
+    if not _record_has_application_answer(record):
+        return None
+    saved = _question_answer_text(record)
+    if saved is None:
+        return None
+    stripped = saved.strip()
+    return stripped or None
+
+
 def _application_question_meta(question: str, matched=None,
                                catalog_version: str = "",
                                source: str = "application") -> dict:
@@ -3467,10 +3488,10 @@ def confirm_question_for_job(root=None, key=None, question="", approve=False,
         return blocked
     existing = _question_record(entry, question)
     answer_text = str(answer).strip() if isinstance(answer, str) and answer.strip() else None
-    if answer_text is None and existing and _record_has_application_answer(existing):
-        saved = _question_answer_text(existing)
+    if answer_text is None and existing:
+        saved = _existing_application_answer_text(existing)
         if saved is not None:
-            answer_text = saved.strip()
+            answer_text = saved
     if not answer_text:
         return {
             "ok": False,
@@ -3535,13 +3556,19 @@ def approve_question_answer(root=None, key=None, question="", approve=True) -> d
         banks.question_requires_restriction(question)
         or bool(existing and existing.get("sensitive"))
     )
-    existing_answer = None
-    if existing:
-        saved = _question_answer_text(existing)
-        if saved is not None:
-            existing_answer = saved.strip()
+    existing_answer = _existing_application_answer_text(existing)
     if not existing or not existing_answer:
-        return {"ok": False, "error": "no saved application answer exists for this question"}
+        return {
+            "ok": False,
+            "code": "answer_required",
+            "status": "restricted" if sensitive else "needs_review",
+            "job_key": key,
+            "question": question,
+            "requires_user_confirmation": True,
+            "auto_reusable": False,
+            "error": "an explicit application answer is required before approval; read-only "
+                     "Answer Bank suggestions cannot be approved as application answers",
+        }
     approval_record = None
     if approve:
         status = "approved"

@@ -808,6 +808,15 @@ class AnswerBankAcceptanceTests(unittest.TestCase):
             self.assertEqual(restricted["status"], "restricted")
             self.assertTrue(restricted["sensitive"])
             self.assertFalse(restricted["auto_reusable"])
+            no_answer = call(root, "POST", f"{base}/questions/approve", {
+                "question": "Do you require visa sponsorship?", "approve": True,
+            })
+            self.assertEqual(no_answer[0], 400)
+            self.assertEqual(no_answer[1]["code"], "answer_required")
+            saved_restricted = assert_ok(call(root, "POST", f"{base}/questions/answer", {
+                "question": "Do you require visa sponsorship?", "answer": "No",
+            }))
+            self.assertEqual(saved_restricted["status"], "restricted")
             approved_app = assert_ok(call(root, "POST", f"{base}/questions/approve", {
                 "question": "Do you require visa sponsorship?", "approve": True,
             }))

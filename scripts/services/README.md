@@ -91,10 +91,12 @@ questions/aliases. The catalog is shared, read-only, version-controlled data at
   `get_question(question_id, catalog=None)` / `catalog_summary(catalog=None)` — return
   categories/questions in predictable catalog order with defensive copies; loading never writes to
   the catalog or personal profile.
-- The shipped catalog has **9 categories / 57 questions** in catalog version `1.0.0`. Only approved
-  non-sensitive answers may be reused; legal/immigration/compensation/voluntary-demographic entries
-  enforce explicit confirmation and per-application confirmation in metadata validation and in the
-  Answer Bank service (`_effective_status`/`approve_answer`).
+- The shipped catalog has **9 categories / 57 questions** in catalog version `1.0.0`. Only
+  answers with valid content-bound explicit approval are reused; sensitive/legal/immigration/
+  compensation/voluntary-demographic entries preserve restricted metadata and explicit
+  confirmation requirements, and can be explicitly approved for exact reuse under the approved
+  policy. Metadata validation and the Answer Bank service (`_effective_status`/`approve_answer`)
+  enforce this policy.
 
 See [QUESTIONNAIRE_SERVICE.md](QUESTIONNAIRE_SERVICE.md) for Phase 2 contracts, progress schema,
 source-of-truth behavior, and `/api/questionnaire...` endpoint documentation.
@@ -173,8 +175,10 @@ Statuses:
 
 - `approved` — explicitly approved by the user; may be reused automatically.
 - `needs_review` — new, edited, or legacy unapproved answer; ask the user before use.
-- `restricted` — legal/immigration/sensitive question; requires explicit confirmation per use and
-  can never be approved for automatic reuse. Sensitive metadata (`compensation`,
+- `restricted` — legal/immigration/sensitive question not yet explicitly approved; requires
+  explicit confirmation per use. Sensitive answers can be explicitly approved for exact,
+  authorized reuse (content-bound approval); unapproved, edited, or revoked entries return to
+  `restricted`. Sensitive metadata (`compensation`,
   `work_authorization`, `legal`, `voluntary_demographic`, or `per_application_confirmation` policy)
   also forces restricted handling even when the question wording does not match the regex.
   Authoritative catalog policy (`question_catalog_service.resolve_answer_policy`) applies across
@@ -203,7 +207,9 @@ Functions:
 - `answer_for_application(question, ...)` — returns an exact approved answer or
   `requires_confirmation: true` with unauthorized pending candidates and a next step.
 - `confirm_new_answer(question, answer, approve=False, ..., *, metadata=None)` — save a user
-  answer; only explicit `approve=True` approves it (sensitive questions/metadata stay restricted).
+  answer; only explicit `approve=True` approves it with content-bound approval (sensitive
+  entries keep restricted metadata and can be explicitly approved under the same exact-content
+  policy).
 - `attach_answer_metadata(question, metadata, ...)` — merge validated optional metadata into an
   existing answer without changing its value; preserves approval when valid and revokes it if
   merged metadata requires restricted handling.
