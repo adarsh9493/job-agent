@@ -66,7 +66,7 @@ Discovery: `preferences.target_titles` is the sole title source (empty fails); n
 
 ## Skills
 
-`session-preconditions` lock/checkpoint/legal gate ·
+`session-preconditions` profile onboarding gate ·
 `onboarding` profile + answers bank ·
 `job-search` find & filter (automotive-first, role function, ADAS/AD lock, freshness, sweep) ·
 `tailoring` resume, cover, score, PDFs, file hygiene · `portal-login` accounts/OTP ·

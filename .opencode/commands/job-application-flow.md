@@ -15,8 +15,8 @@ Optional scope hint: $ARGUMENTS
 - Treat `AGENTS.md` as the highest-priority project instruction; its hard rules override this file.
 - Preconditions are owned by the `session-preconditions` subagent (skill:
   `agent/skills/session-preconditions/SKILL.md`) — invoke it before anything else; proceed
-  only on PASS. It is the only Step-0 gate: session lock, checkpoint validity, mode, and
-  legal blockers for the target job. No boot-ceremony briefing.
+  only on PASS. It is the only Step-0 gate: profile initialization, resume discovery/review,
+  preference collection/approval, and persistence to `user_preferences.md`. No boot ceremony.
 - Load and follow these skills, in this order (read each `SKILL.md` before acting on its stage):
   1. `agent/skills/job-search/SKILL.md`
   2. `agent/skills/tailoring/SKILL.md`
@@ -37,16 +37,21 @@ Optional scope hint: $ARGUMENTS
 - `apply <key>` — prepare and process the specified opportunity (stages 3–11 for that key).
 - `reconcile` — tracker email reconciliation, only because the user explicitly requested it here.
 
-## Preconditions (Step 0 — subagent gate)
+## Preconditions (Step 0 — profile onboarding gate)
 
-Before stage 1, invoke the `session-preconditions` subagent with the target key (for
-`apply <key>`) and whether discovery was requested. Proceed only on PASS:
+Before stage 1 — including `apply <key>` — invoke the `session-preconditions` subagent with
+whether discovery was requested and any resume-replacement intent. It alone owns profile
+initialization and onboarding: `my_profile/resume/` (original resume, exact filename
+preserved, never renamed) and `my_profile/user_preferences/user_preferences.md` (single
+source of truth for approved preferences; its `## Target Job Titles` section is authoritative
+for discovery). Proceed only on PASS:
 
-- FAIL (lock held / malformed checkpoint / legal blocker for the target key): stop and report
-  the single reason. A legal blocker fails only that job; other jobs may still proceed.
-- PASS: resume from persisted state — never repeat already-completed work. Tracker summary and
-  sweep cursor are read inside the gate only for discovery runs; they never gate applying to a
-  specific job.
+- BLOCKED (resume missing/ambiguous/unreadable, or approvals pending): stop, relay exactly
+  what the user must do (e.g. place the resume in `my_profile/resume/` and confirm so), then
+  re-invoke the subagent. Never proceed to discovery while BLOCKED.
+- PASS (resume reviewed, preferences saved): resume from persisted state — never repeat
+  completed onboarding. On resume replacement, the subagent re-reviews and reassesses
+  preferences with approval before anything downstream changes.
 
 ## Main workflow
 

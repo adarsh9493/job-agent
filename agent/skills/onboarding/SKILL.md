@@ -1,6 +1,6 @@
 ---
 name: onboarding
-description: Use on first run or when profile gaps appear. Initialize the profile, review the master resume, collect eligibility and preferences, and manage approved answers under my_profile/career.
+description: Use on first run or when profile gaps appear. Collect eligibility and identity details and manage approved answers in my_profile/secrets/answer_bank.txt. Resume discovery/review and job-search preferences are owned by the session-preconditions subagent.
 ---
 
 # Onboarding
@@ -13,8 +13,9 @@ Commands call the reusable services in `scripts/services/` directly.
 
 ## Inputs
 
-- `my_profile/secrets/resume/` — master resume and master cover letter (ask the user to add them if
-  missing).
+- `my_profile/resume/` — original resume (exact filename preserved; discovery/review owned by
+  session-preconditions) and `my_profile/user_preferences/user_preferences.md` — approved
+  job-search preferences (single source of truth).
 - `my_profile/profile.json`, `my_profile/secrets/answer_bank.txt` — existing profile and
   answers, if any.
 - Hard rules in `AGENTS.md` (work authorization, no sensitive data).
@@ -22,22 +23,24 @@ Commands call the reusable services in `scripts/services/` directly.
 ## Terminal workflow
 
 1. **Initialize safely (idempotent):**
-   `python scripts/runtime/onboarding.py init` creates the profile tree, an empty `profile.json`
-   skeleton, an empty answer bank, and a header-only company list only when missing. It never
-   overwrites existing files and never creates a tracker.
-2. **Resume setup and review:**
-   `python scripts/runtime/onboarding.py resume <path>` extracts only information present in the
-   resume (PDF/DOCX/TXT/MD) into `my_profile/secrets/resume/resume-review.json` and preserves the
-   original as the master resume without overwriting an existing one. Review the artifact, edit it
-   if needed, then run
-   `python scripts/runtime/onboarding.py confirm-resume --approve`. Extracted fields are not saved
-   to `profile.json` until that explicit confirmation. Never infer work authorization,
-   sponsorship, immigration status, salary, or legal declarations from a resume.
-3. **Preferences:** stored under `profile.json` `preferences` (target titles, locations, work modes,
-   relocation, salary floor, exclusions). `target_titles` is the sole discovery-title source; no
-   approved-company list exists (`companies.md` legacy notes only, never created/filter).
-   Use `onboarding.py preferences init|show|validate|set <key> <value>`; empty preferences never block
-   initialization, but discovery needs target titles. Avoid invented defaults.
+   `python scripts/runtime/onboarding.py init` creates `my_profile/resume/` and the
+   `user_preferences.md` skeleton (only when missing, never overwriting), an empty
+   `profile.json` skeleton if missing, and an empty answer bank. It never creates a tracker.
+2. **Resume setup and review (owned by session-preconditions):** the precondition subagent
+   discovers the resume in `my_profile/resume/` (exact filename preserved — never rename it),
+   reads/reviews it, and records the current filename + last-reviewed date in
+   `user_preferences.md`. Structured extraction into `profile.json` remains available via
+   `onboarding.py resume <path>` + `confirm-resume --approve` (extracted fields are not saved
+   until that explicit confirmation). Never infer work authorization, sponsorship,
+   immigration status, salary, or legal declarations from a resume.
+3. **Preferences:** approved job titles live only in
+   `my_profile/user_preferences/user_preferences.md` (`## Target Job Titles`, collected and
+   approved via session-preconditions) — the sole discovery-title source; no approved-company
+   list exists. Other preferences (locations, work modes, relocation, salary floor,
+   exclusions) stay under `profile.json` `preferences` via
+   `onboarding.py preferences init|show|validate|set <key> <value>` (`set target_titles`
+   writes the Markdown file). Empty preferences never block initialization, but discovery
+   needs target titles. Avoid invented defaults.
 4. **Answer Bank:** `my_profile/secrets/answer_bank.txt` is the single,
    user-edited source of truth (ID/Q/A/"Confirm each application" entries).
    "Confirm: no" entries are approved for reuse; "Confirm: yes" entries are
@@ -62,8 +65,10 @@ Commands call the reusable services in `scripts/services/` directly.
 - **Work authorization** — US citizen / green card / visa type, expiry, sponsorship now or later.
   Drives eligibility filters: drop "no sponsorship", "US citizens only", and clearance roles when
   ineligible. Never infer this from a resume.
-- **Targets** — titles, seniority, and automotive companies. Search scope is ADAS/AD validation
-  only; do not broaden to unrelated automotive domains or non-automotive robotics.
+- **Targets** — titles, seniority, and automotive companies, collected via the
+  session-preconditions recommendations + user approval into `user_preferences.md`.
+  Search scope is ADAS/AD validation only; do not broaden to unrelated automotive
+  domains or non-automotive robotics.
 - **Logistics** — locations, remote / hybrid / onsite, relocation, salary floor, notice period,
   start date, exclusions.
 - **Application basics** — legal name, phone, job email, full address, LinkedIn/portfolio,
@@ -83,5 +88,6 @@ Summarize the whole profile back for confirmation before continuing. Fix anythin
 
 ## Outputs
 
-- `my_profile/profile.json`, `my_profile/secrets/answer_bank.txt`, master resume and review
-  artifact, optional job preferences, and an explicit tracker state.
+- `my_profile/profile.json`, `my_profile/secrets/answer_bank.txt`, original resume in
+  `my_profile/resume/` (exact filename) + review state in `user_preferences.md`, optional
+  job preferences, and an explicit tracker state.

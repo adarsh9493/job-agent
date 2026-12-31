@@ -10,8 +10,9 @@ machine.
 
 ## Start
 
-1. Preconditions (lock, checkpoint, mode, legal blockers) are owned by the
-   `session-preconditions` subagent + skill — invoke it first and do not proceed on FAIL.
+1. Preconditions (profile onboarding: resume discovery/review, preferences, persistence
+   to `user_preferences.md`) are owned by the `session-preconditions` subagent + skill —
+   invoke it first and do not proceed on BLOCKED.
    There is no boot briefing step. Tracker init/summary and sweep cursor are
    discovery-session context only, read inside the gate when discovery was requested;
    they never gate applying to a specific job.
