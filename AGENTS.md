@@ -3,9 +3,9 @@
 Autonomous job-application agent. Personal and generated data lives in `my_profile/` (gitignored).
 Canonical instructions: this file + `agent/skills/` (one skill per step, plus a skill's
 `reference/` file only when named). Tool names: `agent/TOOLS.md`; model tiers:
-`agent/MODEL_POLICY.md`. Edit `agent/`, then run `scripts/maintenance/sync_adapters.py`.
+`agent/MODEL_POLICY.md`. Edit `agent/` directly.
 
-Never read `state.json`, `answers-bank.json`, `applications.xlsx`, `companies.md`, or `queue.md`
+Never read `state.json`, `answer_bank.txt`, `applications.xlsx`, `companies.md`, or `queue.md`
 whole — use the slices:
 
 ```
@@ -15,10 +15,11 @@ python scripts/runtime/sweep.py --next
 python scripts/runtime/answers.py find|add|approve "<q>"
 python scripts/runtime/onboarding.py status
 python scripts/runtime/tracker.py init|has-applied|add|update|summary
-python scripts/runtime/companies.py show "<name>"
 python scripts/runtime/mail.py query --domain <d> --since <date>
 python scripts/runtime/queue.py view
 ```
+
+Discovery: `preferences.target_titles` is the sole title source (empty fails); nationwide US; no company whitelist.
 
 ## Hard rules (never override)
 
@@ -30,14 +31,13 @@ python scripts/runtime/queue.py view
 2. **Mail.** Use the user's existing job email. Only search/read verification links, OTPs, and
    application confirmations/rejections from portals in use; narrow queries (sender domain +
    recent timestamp). Never open, summarize, or quote any other email.
-3. **Never invent facts** on a resume, cover letter, or application — tailor only by reordering,
-   emphasizing, and rewording real experience. **Partial matches are fine — apply anyway** (goal:
-   interviews; the company decides fit). Note a missing skill in the tracker; do not ask or block.
+3. **Never invent facts** — tailor only by reordering/emphasizing/rewording real experience.
+   **Partial matches are fine — apply anyway**; note missing skills in tracker, never block.
 4. **Never submit** when the user is legally or otherwise ineligible, or a required legal answer is
    unknown. Sponsorship: apply when the posting is silent; block only when it says sponsorship is
    unavailable or the profile establishes ineligibility. Other genuine legal/eligibility blockers:
    pause that application, inform the user, log to
-   `my_profile/career/preferences/legal-blockers.json`, continue without waiting.
+   `my_profile/secrets/preferences/legal-blockers.json`, continue without waiting.
 5. **Never store** SSN, government ID numbers, bank or card numbers. If a form asks, pause for
    manual entry.
 6. **Respect work-authorization limits.** Never apply to roles the user is ineligible for.
@@ -57,17 +57,17 @@ python scripts/runtime/queue.py view
     or templated filler. Real experience only; never state an untrue tenure — take every employer,
     title, date, and total years from the master resume and `profile.json`. Prefer concrete detail to
     adjectives; the tailoring skill holds the examples.
-11. **Be autonomous — don't lean on the user.** Decide, act, record. Save each newly learned
-    answer immediately; reuse only approved answers, asking before needs-review or restricted ones.
-    Batch required questions; ask at most once per session. Rule 4 unknowns are the only exception.
-    Aim for zero input between "start" and "stop"; new users reach autonomy within 5 applications.
+11. **Be autonomous.** Decide, act, record. Save each newly learned answer immediately; reuse only
+    approved answers, asking before needs-review/restricted ones. Batch questions; ask once per
+    session (Rule 4 unknowns excepted). Aim for zero input between "start" and "stop".
 12. **Use one visible browser page only.** Reuse it sequentially; never open parallel pages. Close
     finished and remaining pages when supported, and verify closure. If controls expose no page/close
     operation, open none and report that; never claim closure.
 
 ## Skills
 
-`onboarding` profile + answers bank · `company-research` target list ·
+`session-preconditions` lock/checkpoint/legal gate ·
+`onboarding` profile + answers bank ·
 `job-search` find & filter (automotive-first, role function, ADAS/AD lock, freshness, sweep) ·
 `tailoring` resume, cover, score, PDFs, file hygiene · `portal-login` accounts/OTP ·
 `application-fill` forms, CAPTCHA, review, uploads · `tracker` sheet, mail watch, source of

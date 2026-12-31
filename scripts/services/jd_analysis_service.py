@@ -105,6 +105,7 @@ _HEADING_ALIASES = {
         "responsibilities", "responsibility", "what you'll do", "what you will do",
         "what you'll be doing", "the role", "about the role", "job description", "duties",
         "key responsibilities", "your responsibilities", "day to day", "day-to-day",
+        "roles and responsibilities", "you will", "in this role you will",
     },
     "required": {
         "requirements", "required", "required qualifications", "qualifications",
@@ -112,6 +113,8 @@ _HEADING_ALIASES = {
         "what you will need", "must have", "must-have", "required skills",
         "required experience", "education requirements", "what we're looking for",
         "what we are looking for", "who you are", "skills and experience",
+        "what you'll bring", "what you bring", "your background", "background",
+        "basic requirements",
     },
     "preferred": {
         "preferred", "preferred qualifications", "preferred skills", "nice to have",

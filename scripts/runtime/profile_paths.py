@@ -31,11 +31,12 @@ def profile_json(root=None) -> Path:
 
 
 def career_dir(root=None) -> Path:
-    return profile_root(root) / "career"
+    # Legacy alias: the former career/ tree is consolidated under secrets/.
+    return secrets_dir(root)
 
 
 def resume_dir(root=None) -> Path:
-    return career_dir(root) / "resume"
+    return secrets_dir(root) / "resume"
 
 
 def tailoring_base(root=None) -> Path:
@@ -55,11 +56,13 @@ def resume_review_artifact(root=None) -> Path:
 
 
 def answers_dir(root=None) -> Path:
-    return career_dir(root) / "answers"
+    return secrets_dir(root)
 
 
 def answers_path(root=None) -> Path:
-    return answers_dir(root) / "answers-bank.json"
+    # The Answer Bank is the user-edited text file in secrets/; it is the
+    # single source of truth (see answer_bank_service txt adapter).
+    return answers_dir(root) / "answer_bank.txt"
 
 
 def questionnaire_progress_path(root=None) -> Path:
@@ -71,7 +74,7 @@ def profile_fact_approvals_path(root=None) -> Path:
 
 
 def preferences_dir(root=None) -> Path:
-    return career_dir(root) / "preferences"
+    return secrets_dir(root) / "preferences"
 
 
 def companies_md(root=None) -> Path:
@@ -86,28 +89,57 @@ def legal_blockers(root=None) -> Path:
     return preferences_dir(root) / "legal-blockers.json"
 
 
+def job_boards_path(root=None) -> Path:
+    return preferences_dir(root) / "job-boards.json"
+
+
+def job_search_dir(root=None) -> Path:
+    return profile_root(root) / "job_search"
+
+
+def job_application_guide_path(root=None) -> Path:
+    return job_search_dir(root) / "JOB_APPLICATION.md"
+
+
 def prior_applications(root=None) -> Path:
     return preferences_dir(root) / "prior-applications.md"
 
 
 def applications_dir(root=None) -> Path:
-    return profile_root(root) / "applications"
+    # Legacy alias: applications/ is obsolete; job folders live in job_search/.
+    return job_search_dir(root)
 
 
 def history_dir(root=None) -> Path:
-    return applications_dir(root) / "history"
+    return job_search_dir(root)
 
 
 def current_dir(root=None) -> Path:
-    return history_dir(root) / "current"
+    return job_search_current_dir(root)
 
 
 def archive_dir(root=None) -> Path:
-    return history_dir(root) / "archive"
+    return job_search_archive_dir(root)
+
+
+def job_search_dir(root=None) -> Path:
+    return profile_root(root) / "job_search"
+
+
+def job_search_current_dir(root=None) -> Path:
+    return job_search_dir(root) / "current"
+
+
+def job_search_rejected_dir(root=None) -> Path:
+    return job_search_dir(root) / "rejected"
+
+
+def job_search_archive_dir(root=None) -> Path:
+    return job_search_dir(root) / "archive"
 
 
 def tracker_dir(root=None) -> Path:
-    return applications_dir(root) / "tracker"
+    return secrets_dir(root) / "tracker"
 
 
 def tracker_path(root=None) -> Path:
@@ -115,19 +147,21 @@ def tracker_path(root=None) -> Path:
 
 
 def generated_dir(root=None) -> Path:
-    return profile_root(root) / "generated"
+    # Legacy alias: tailored documents live only in the job folder under
+    # job_search/current (named PDFs); there is no generated/ mirror.
+    return job_search_current_dir(root)
 
 
 def generated_resumes(root=None) -> Path:
-    return generated_dir(root) / "resumes"
+    return job_search_current_dir(root)
 
 
 def generated_cover_letters(root=None) -> Path:
-    return generated_dir(root) / "cover-letters"
+    return job_search_current_dir(root)
 
 
 def runtime_dir(root=None) -> Path:
-    return profile_root(root) / "runtime"
+    return secrets_dir(root) / "runtime"
 
 
 def state_path(root=None) -> Path:

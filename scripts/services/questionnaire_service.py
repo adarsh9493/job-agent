@@ -10,7 +10,7 @@ This module is the Phase 2 backend for:
 
 The shared catalog file is read-only. Personal answers live in the existing Answer Bank schema
 v1 (optional metadata extended); skip/progress state lives in
-``career/answers/questionnaire-progress.json``.
+``secrets/questionnaire-progress.json``.
 """
 from __future__ import annotations
 

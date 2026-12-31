@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import shutil
 import sys
 from pathlib import Path
 
@@ -13,6 +14,47 @@ import profile_paths  # noqa: E402
 from . import experience_model, privacy, storage  # noqa: E402
 
 SCHEMA_VERSION = 1
+
+_JOB_APPLICATION_GUIDE_SOURCE = (
+    Path(__file__).resolve().parents[2] / "docs" / "JOB_APPLICATION_GUIDE.md"
+)
+
+
+def install_job_application_guide(root=None, source=None) -> dict:
+    """Copy the shared guide into the profile job_search dir when missing.
+
+    Never overwrites an existing private guide. A missing/unreadable shared
+    guide yields a warning result and never fails profile initialization.
+    """
+    destination = profile_paths.job_application_guide_path(root)
+    result = {
+        "path": str(destination),
+        "created": False,
+        "preserved": destination.is_file(),
+        "warning": None,
+    }
+    if destination.is_file():
+        return result
+    source_path = Path(source) if source is not None else _JOB_APPLICATION_GUIDE_SOURCE
+    if not source_path.is_file():
+        result["warning"] = (
+            f"shared job application guide not found at {source_path}; "
+            "skipping guide installation (profile initialization unaffected)"
+        )
+        return result
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source_path, destination)
+    except OSError as error:
+        result["warning"] = (
+            f"could not install job application guide to {destination}: {error}"
+        )
+        result["preserved"] = destination.is_file()
+        return result
+    result["created"] = True
+    result["preserved"] = False
+    result["source"] = str(source_path)
+    return result
 
 REQUIRED_IDENTITY_FIELDS = ("legal_name", "email", "phone")
 OPTIONAL_IDENTITY_FIELDS = ("location", "linkedin", "portfolio")
@@ -38,20 +80,15 @@ def profile_directories(root=None) -> list[Path]:
     """The agreed simplified profile layout, in creation order."""
     return [
         profile_paths.profile_root(root),
-        profile_paths.career_dir(root),
-        profile_paths.resume_dir(root),
-        profile_paths.answers_dir(root),
-        profile_paths.preferences_dir(root),
-        profile_paths.applications_dir(root),
-        profile_paths.history_dir(root),
-        profile_paths.current_dir(root),
-        profile_paths.archive_dir(root),
-        profile_paths.tracker_dir(root),
-        profile_paths.generated_dir(root),
-        profile_paths.generated_resumes(root),
-        profile_paths.generated_cover_letters(root),
-        profile_paths.runtime_dir(root),
         profile_paths.secrets_dir(root),
+        profile_paths.resume_dir(root),
+        profile_paths.preferences_dir(root),
+        profile_paths.job_search_dir(root),
+        profile_paths.job_search_current_dir(root),
+        profile_paths.job_search_rejected_dir(root),
+        profile_paths.job_search_archive_dir(root),
+        profile_paths.tracker_dir(root),
+        profile_paths.runtime_dir(root),
     ]
 
 
@@ -81,6 +118,8 @@ def initialize_profile(root=None) -> dict:
     except storage.LockTimeoutError as error:
         return {"ok": False, "code": "lock_timeout", "error": str(error),
                 "root": str(base)}
+    guide = install_job_application_guide(root)
+    warnings = [guide["warning"]] if guide.get("warning") else []
     return {
         "ok": True,
         "root": str(base),
@@ -89,6 +128,8 @@ def initialize_profile(root=None) -> dict:
         "profile_created": profile_created,
         "profile_preserved": preserved,
         "profile_path": str(profile_file),
+        "job_application_guide": guide,
+        "warnings": warnings,
     }
 
 

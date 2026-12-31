@@ -30,7 +30,13 @@ from pypdf import PdfReader
 RUNTIME_DIR = Path(__file__).resolve().parents[1] / "runtime"
 if str(RUNTIME_DIR) not in sys.path:
     sys.path.insert(0, str(RUNTIME_DIR))
-from profile_paths import archive_dir, current_dir  # noqa: E402
+from profile_paths import (  # noqa: E402
+    archive_dir,
+    current_dir,
+    job_search_archive_dir,
+    job_search_current_dir,
+    job_search_rejected_dir,
+)
 import cli_privacy  # noqa: E402
 
 VOCAB = [
@@ -101,8 +107,10 @@ def pdf_text(path: str) -> str:
 
 
 def score_folder(folder: str) -> tuple[int, list[str]] | None:
-    jds = glob.glob(os.path.join(folder, "job-description.md"))
-    pdfs = glob.glob(os.path.join(folder, "*_Resume.pdf"))
+    jds = (glob.glob(os.path.join(folder, "job_description.txt"))
+           or glob.glob(os.path.join(folder, "job-description.md")))
+    pdfs = (glob.glob(os.path.join(folder, "resume.pdf"))
+            or glob.glob(os.path.join(folder, "*_Resume.pdf")))
     if not jds or not pdfs:
         return None
     jd = io.open(jds[0], encoding="utf-8", errors="replace").read()
@@ -137,7 +145,7 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and os.path.isdir(argv[1]):
         row = score_folder(argv[1])
         if row is None:
-            print("needs both job-description.md and *_Resume.pdf")
+            print("needs both job_description.txt (or job-description.md) and a resume PDF")
             return 1
         value, gaps = row
         print(f"{value}%  {verdict(value)}")
@@ -146,7 +154,8 @@ def main(argv: list[str]) -> int:
         return 0
 
     rows = []
-    for root in (current_dir(), archive_dir()):
+    for root in (job_search_current_dir(), job_search_rejected_dir(),
+                 job_search_archive_dir(), current_dir(), archive_dir()):
         if not root.is_dir():
             continue
         for folder in sorted(glob.glob(os.path.join(str(root), "*"))):

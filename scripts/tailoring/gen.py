@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Tailoring generator: builds a resume + cover letter HTML from the master resume content
-(`my_profile/career/resume/`). Only real, master-derived content is used; nothing invented.
+(`my_profile/secrets/resume/`). Only real, master-derived content is used; nothing invented.
 Usage:  python gen.py <job folder | job key>
 """
 import html
@@ -17,7 +17,15 @@ SERVICES_DIR = Path(__file__).resolve().parents[1] / "services"
 for _entry in (str(RUNTIME_DIR), str(SERVICES_DIR)):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
-from profile_paths import applications_dir, current_dir, profile_json, resume_dir  # noqa: E402
+from profile_paths import (  # noqa: E402
+    applications_dir,
+    current_dir,
+    job_search_archive_dir,
+    job_search_current_dir,
+    job_search_dir,
+    profile_json,
+    resume_dir,
+)
 import cli_privacy  # noqa: E402
 import experience_model  # noqa: E402
 
@@ -71,7 +79,7 @@ RES_CSS = """
       body { font-family: Arial, Helvetica, "Segoe UI", sans-serif; font-size: 10pt; line-height: 1.32; color: #111; margin: 0; }
       h1 { font-size: 19pt; margin: 0 0 2pt; letter-spacing: 0.4pt; }
       .contact { font-size: 9.5pt; color: #333; margin-bottom: 9pt; }
-      h2 { font-size: 10.5pt; text-transform: uppercase; letter-spacing: 1pt; border-bottom: 1pt solid #111; padding-bottom: 2pt; margin: 11pt 0 5pt; }
+      h2 { font-size: 10.5pt; text-transform: uppercase; letter-spacing: 1pt; border-bottom: 1pt solid #111; padding-bottom: 2pt; margin: 11pt 0 5pt; break-after: avoid; }
       p { margin: 0; }
       .skills { margin: 0; padding: 0; list-style: none; }
       .skills li { margin: 0 0 2pt; }
@@ -137,8 +145,12 @@ EDUCATION = _BASE["EDUCATION"]
 
 
 def job_config_paths():
-    """Every per-job tailoring.json under applications/history (current and archive)."""
-    return sorted(APPS_DIR.rglob("tailoring.json")) if APPS_DIR.is_dir() else []
+    """Every per-job tailoring.json under job_search/ roots and legacy history roots."""
+    paths = []
+    for base in (job_search_dir(), APPS_DIR):
+        if base.is_dir():
+            paths.extend(base.rglob("tailoring.json"))
+    return sorted(paths)
 
 
 def load_job_config(target):
@@ -169,6 +181,7 @@ def load_job_config(target):
         raise ValueError(f"Invalid job configuration at {config_path}")
     config.setdefault("key", config_path.parent.name)
     config.setdefault("folder", config_path.parent.name)
+    config.setdefault("_job_folder", str(config_path.parent))
     return config
 
 
@@ -211,6 +224,8 @@ def _job_description_text(cfg: dict) -> str:
     if folder_name:
         candidates.extend([
             CURRENT_APPS_DIR / folder_name,
+            job_search_current_dir() / folder_name,
+            job_search_archive_dir() / folder_name,
             APPS_DIR / "history" / "archive" / folder_name,
         ])
     key = str(cfg.get("key") or "").strip()
@@ -224,12 +239,13 @@ def _job_description_text(cfg: dict) -> str:
                 candidates.append(config_path.parent)
                 break
     for folder in candidates:
-        jd_path = folder / "job-description.md"
-        if jd_path.is_file():
-            try:
-                return jd_path.read_text(encoding="utf-8-sig", errors="replace")
-            except OSError:
-                continue
+        for jd_name in ("job_description.txt", "job-description.md"):
+            jd_path = folder / jd_name
+            if jd_path.is_file():
+                try:
+                    return jd_path.read_text(encoding="utf-8-sig", errors="replace")
+                except OSError:
+                    continue
     return ""
 
 
@@ -407,6 +423,11 @@ def render_resume(cfg):
         experience_html = EXPERIENCE if isinstance(EXPERIENCE, str) and EXPERIENCE.strip() else ""
     education_html = (EDUCATION if isinstance(EDUCATION, str) and EDUCATION.strip()
                       else render_education_from_profile(profile))
+    # Projects already render under their employers in Professional
+    # Experience; only show a standalone section when it has content.
+    projects_section = (
+        f"    <h2>Key Projects &amp; Programs</h2>\n{projs}\n" if projs.strip() else ""
+    )
     return f"""<!doctype html>
 <html lang="en">
   <head>
@@ -426,9 +447,7 @@ def render_resume(cfg):
 {skills}
     </ul>
 
-    <h2>Key Projects &amp; Programs</h2>
-{projs}
-
+{projects_section}
     <h2>Professional Experience</h2>
 {experience_html}
     <h2>Education</h2>

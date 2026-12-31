@@ -393,7 +393,7 @@ def _global_record(entry: dict) -> dict:
         "source_origin": entry.get("source", banks.SOURCE_MANUAL),
         "source_id": question,
         "source_provenance": {
-            "storage": "career/answers/answers-bank.json",
+            "storage": "secrets/answer_bank.txt",
             "question_key": question,
             "origin": entry.get("source", banks.SOURCE_MANUAL),
         },
@@ -641,10 +641,65 @@ def list_answers(root=None, *, include_global: bool = True, include_profile: boo
     return {
         "ok": True,
         "answers": records,
+        "groups": _review_groups(records),
         "count": len(records),
         "summary": summary,
         "warnings": list(dict.fromkeys(warnings)),
     }
+
+
+_REVIEW_GROUP_ORDER = (
+    "Personal & contact", "Work authorization & legal",
+    "Compensation", "Preferences & availability",
+    "Professional background", "Profile-backed facts",
+    "Voluntary demographics", "Application-specific", "Other",
+)
+
+
+def _review_group_for(item: dict) -> str:
+    if item.get("source_type") == SOURCE_APPLICATION:
+        return "Application-specific"
+    if item.get("source_type") == SOURCE_PROFILE:
+        return "Profile-backed facts"
+    sensitivity = str(item.get("sensitivity") or "")
+    category = str(item.get("category") or "")
+    question_id = str(item.get("question_id") or "")
+    if sensitivity in ("work_authorization", "legal") or category in (
+        "work_authorization", "legal",
+    ) or question_id.startswith(("work_authorization.", "legal.")):
+        return "Work authorization & legal"
+    if sensitivity == "compensation" or "compensation" in category or "salary" in question_id:
+        return "Compensation"
+    if sensitivity == "voluntary_demographic":
+        return "Voluntary demographics"
+    if sensitivity == "preference" or category.startswith("preferences"):
+        return "Preferences & availability"
+    if sensitivity in ("personal_contact", "professional_background") or category.startswith(
+        ("personal", "professional", "education", "experience", "certifications")
+    ):
+        return "Personal & contact" if sensitivity == "personal_contact" else "Professional background"
+    return "Other"
+
+
+def _review_groups(records: list) -> list:
+    """Grouped review view: one-time global approval workspace by category."""
+    grouped: dict[str, list] = {}
+    for item in records:
+        grouped.setdefault(_review_group_for(item), []).append(item)
+    groups = []
+    for name in _REVIEW_GROUP_ORDER:
+        items = grouped.get(name) or []
+        if not items:
+            continue
+        groups.append({
+            "name": name,
+            "count": len(items),
+            "approved_count": sum(1 for i in items if i.get("status") == banks.STATUS_APPROVED),
+            "needs_review_count": sum(1 for i in items if i.get("status") == banks.STATUS_NEEDS_REVIEW),
+            "restricted_count": sum(1 for i in items if i.get("status") == banks.STATUS_RESTRICTED),
+            "answers": items,
+        })
+    return groups
 
 
 def list_unified_answers(root=None, **kwargs) -> dict:
@@ -1046,10 +1101,10 @@ def _profile_match_score(question_text: str, record: dict, catalog: dict) -> flo
 def _candidate_authorized(item: dict, score: float, min_relevance: float,
                           match_info: dict | None = None) -> tuple[bool, str]:
     match_info = match_info if isinstance(match_info, dict) else {}
-    if match_info.get("exact") is not True:
+    if match_info.get("exact") is not True and match_info.get("verified_semantic") is not True:
         return False, str(
             match_info.get("reason")
-            or "exact question match required until Phase 2 semantic matching"
+            or "exact or verified semantic question match required"
         )
     if item.get("source_type") == SOURCE_APPLICATION:
         return False, str(
@@ -1072,11 +1127,14 @@ def retrieve_answers(question: str, root=None, *, limit: int = 5,
                      include_application: bool = False, application_key: str | None = None,
                      include_unapproved: bool = False,
                      min_relevance: float = AUTO_RELEVANCE_THRESHOLD) -> list[dict]:
-    """Conservative Phase 1.2 retrieval across unified Answer Bank sources.
+    """Retrieval across unified Answer Bank sources.
 
-    Only a validly approved exact trusted question match may be returned as authorized.
-    Lexical score is informational only and never sufficient for authorization. Phase 2 owns
-    verified semantic equivalence and richer context classification.
+    Only validly approved exact trusted matches or verified semantic
+    equivalents (deterministic context gate) may be returned as authorized.
+    Lexical score is informational only and never sufficient for authorization.
+    Globally approved answers — including sensitive ones explicitly approved
+    globally — reuse automatically for exact/verified-equivalent questions
+    without per-application confirmation.
     """
     requested = str(question or "").strip()
     if not requested:
@@ -1094,13 +1152,15 @@ def retrieve_answers(question: str, root=None, *, limit: int = 5,
         candidate["match_classification"] = match_info.get("classification", "new_unmatched")
         candidate["match_type"] = match_info.get("match_type", "none")
         candidate["exact_match"] = bool(match_info.get("exact"))
+        candidate["verified_semantic"] = bool(match_info.get("verified_semantic"))
         candidate["match_reason"] = str(match_info.get("reason") or "")
         candidate["reuse_authorized"] = authorized
         candidate["auto_reusable"] = bool(authorized)
         candidate["reuse_denied_reason"] = denied
         if application:
             candidate["scope_reuse_authorized"] = bool(
-                match_info.get("exact") is True
+                (match_info.get("exact") is True
+                 or match_info.get("verified_semantic") is True)
                 and item.get("scope_reuse_authorized") is True
             )
         return candidate
@@ -1108,12 +1168,12 @@ def retrieve_answers(question: str, root=None, *, limit: int = 5,
     if include_global:
         global_records = list_global_answers(root=root)["answers"]
         for item in global_records:
-            match_info = answer_match_service.exact_question_match(
+            match_info = answer_match_service.effective_match(
                 requested, item.get("question", ""),
                 candidate_question_id=item.get("question_id", ""), catalog=catalog,
             )
             score_value = banks.score(requested, item["question"])
-            if score_value <= 0 and not match_info.get("exact"):
+            if score_value <= 0 and not (match_info.get("exact") or match_info.get("verified_semantic")):
                 continue
             candidate = build_candidate(item, score_value, match_info)
             if candidate["reuse_authorized"] or include_unapproved:
@@ -1121,12 +1181,12 @@ def retrieve_answers(question: str, root=None, *, limit: int = 5,
     if include_profile:
         profile_records = list_profile_facts(root=root, include_missing=False)["answers"]
         for item in profile_records:
-            match_info = answer_match_service.exact_question_match(
+            match_info = answer_match_service.effective_match(
                 requested, item.get("question", ""),
                 candidate_question_id=item.get("question_id", ""), catalog=catalog,
             )
             score_value = _profile_match_score(requested, item, catalog)
-            if score_value <= 0 and not match_info.get("exact"):
+            if score_value <= 0 and not (match_info.get("exact") or match_info.get("verified_semantic")):
                 continue
             candidate = build_candidate(item, score_value, match_info)
             if candidate["reuse_authorized"] or include_unapproved:
@@ -1136,12 +1196,12 @@ def retrieve_answers(question: str, root=None, *, limit: int = 5,
         for item in app_records:
             if application_key is not None and item.get("application_key") != application_key:
                 continue
-            match_info = answer_match_service.exact_question_match(
+            match_info = answer_match_service.effective_match(
                 requested, item.get("question", ""),
                 candidate_question_id=item.get("question_id", ""), catalog=catalog,
             )
             score_value = banks.score(requested, item["question"])
-            if score_value <= 0 and not match_info.get("exact"):
+            if score_value <= 0 and not (match_info.get("exact") or match_info.get("verified_semantic")):
                 continue
             candidate = build_candidate(item, score_value, match_info, application=True)
             if candidate["reuse_authorized"] or include_unapproved:

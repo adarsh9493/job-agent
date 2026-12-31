@@ -1,7 +1,7 @@
 """Shared helpers for the data-slice scripts.
 
 Every script in `scripts/` returns a small JSON slice of a large data file so the agent never has
-to read `state.json`, `answers-bank.json`, `applications.xlsx`, or `companies.md` in full.
+to read `state.json`, `answer_bank.txt`, `applications.xlsx`, or `companies.md` in full.
 """
 from __future__ import annotations
 

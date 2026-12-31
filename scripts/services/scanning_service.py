@@ -1,7 +1,9 @@
-"""Scan approved company career boards using the existing `fresh_scan` adapters.
+"""Scan company career boards using the existing `fresh_scan` adapters.
 
-No network work happens on import. Discovery uses only the approved company list from
-`preferences_service.approved_companies`; companies without a scanner adapter are reported as
+No network work happens on import. There is no approved-company whitelist:
+company selection is either an explicit caller argument or every
+built-in/profile-defined board. Legacy ``companies.md``/``companies.json``
+files are ignored by scanning. Companies without a scanner adapter are reported as
 unsearched rather than silently skipped, and a failure on one company never stops the others.
 
 Each company source keeps bounded request diagnostics and a persisted last-successful-check
@@ -11,14 +13,17 @@ and skipped instead of being guessed into fresh jobs.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import inspect
+import json
 import os
 import re
 import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
@@ -47,6 +52,176 @@ def _now() -> str:
 
 def _company_key(name: str) -> str:
     return job_normalization.company_key(name)
+
+
+# Profile-defined boards may only use generic token/host adapter types whose
+# endpoints are fixed templates in fresh_scan (no arbitrary URL fetching and
+# no company-specific cracked APIs).
+PROFILE_BOARD_TYPES = {
+    "greenhouse": {"token"},
+    "lever": {"token"},
+    "ashby": {"token"},
+    "smartrecruiters": {"token"},
+    "workday": {"host", "tenant", "site"},
+    "successfactors_rss": {"base"},
+}
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-]*$")
+_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-]*[A-Za-z0-9]$|^[A-Za-z0-9]$")
+
+
+def _validate_board_spec(company_label: str, spec, warnings: list) -> dict | None:
+    prefix = f"job-boards.json: {company_label}"
+    if not isinstance(spec, dict):
+        warnings.append(f"{prefix}: board spec must be an object; skipped")
+        return None
+    board_type = str(spec.get("type") or "").strip()
+    if board_type not in PROFILE_BOARD_TYPES:
+        warnings.append(f"{prefix}: unsupported board type {board_type!r}; skipped")
+        return None
+    allowed = PROFILE_BOARD_TYPES[board_type] | {"type"}
+    unknown_keys = sorted(set(spec) - allowed)
+    if unknown_keys:
+        warnings.append(f"{prefix}: unsupported spec field(s) {', '.join(unknown_keys)}; skipped")
+        return None
+    cleaned = {"type": board_type}
+    for field in sorted(PROFILE_BOARD_TYPES[board_type]):
+        value = spec.get(field)
+        if not isinstance(value, str) or not value.strip():
+            warnings.append(f"{prefix}: {board_type} spec requires non-empty {field!r}; skipped")
+            return None
+        value = value.strip()
+        if field == "token" and not _TOKEN_RE.fullmatch(value):
+            warnings.append(f"{prefix}: invalid token {value!r}; skipped")
+            return None
+        if field in ("host", "tenant", "site") and not _TOKEN_RE.fullmatch(value.replace(".", "")) \
+                and field != "host":
+            warnings.append(f"{prefix}: invalid {field} {value!r}; skipped")
+            return None
+        if field == "host" and not _HOST_RE.fullmatch(value):
+            warnings.append(f"{prefix}: invalid host {value!r}; skipped")
+            return None
+        if field == "base":
+            parsed = urllib.parse.urlparse(value)
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                warnings.append(f"{prefix}: base must be an https URL without credentials; skipped")
+                return None
+            value = value.rstrip("/")
+        cleaned[field] = value
+    return cleaned
+
+
+def load_profile_boards(root=None) -> tuple[dict, dict, list]:
+    """Load validated profile-defined boards from secrets/preferences/job-boards.json.
+
+    Returns (boards, fixes, warnings) keyed by normalized company key.
+    Invalid entries are skipped with warnings; valid siblings still load.
+    Registration only makes a board scannable; discovery filtering is by
+    configured target titles and nationwide-US location, never by company.
+    """
+    path = profile_paths.job_boards_path(root)
+    if not path.is_file():
+        return {}, {}, []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as error:
+        return {}, {}, [f"job-boards.json: could not be read ({error}); ignoring profile boards"]
+    if not isinstance(data, dict):
+        return {}, {}, ["job-boards.json: top level must be an object; ignoring profile boards"]
+    warnings: list[str] = []
+    if data.get("version") not in (None, 1):
+        warnings.append(
+            f"job-boards.json: unsupported version {data.get('version')!r}; ignoring profile boards"
+        )
+        return {}, {}, warnings
+
+    def _load_section(section_name: str) -> dict:
+        section = data.get(section_name) or {}
+        if not isinstance(section, dict):
+            warnings.append(f"job-boards.json: {section_name!r} must be an object; ignored")
+            return {}
+        loaded: dict[str, list] = {}
+        for company_label in sorted(section, key=str):
+            raw_specs = section.get(company_label)
+            key = _company_key(str(company_label))
+            if not key:
+                warnings.append(f"job-boards.json: empty company name in {section_name!r}; skipped")
+                continue
+            if key in loaded:
+                warnings.append(
+                    f"job-boards.json: duplicate normalized company {company_label!r} "
+                    f"in {section_name!r}; first entry kept"
+                )
+                continue
+            if not isinstance(raw_specs, list) or not raw_specs:
+                warnings.append(
+                    f"job-boards.json: {company_label}: {section_name} must be a non-empty list; skipped"
+                )
+                continue
+            specs = []
+            for spec in raw_specs:
+                cleaned = _validate_board_spec(str(company_label), spec, warnings)
+                if cleaned is not None:
+                    specs.append(cleaned)
+            if specs:
+                loaded[key] = specs
+        return loaded
+
+    boards = _load_section("boards")
+    fixes = _load_section("fixes")
+    return boards, fixes, warnings
+
+
+def effective_board_specs(module, company: str, root=None, profile_boards=None) -> tuple[list, list]:
+    """Merged specs for one company: profile definitions override built-ins
+    per company (boards and fixes separately); built-ins are never mutated."""
+    key = _company_key(company)
+    warnings: list[str] = []
+    if profile_boards is None:
+        boards, fixes, warnings = load_profile_boards(root)
+    else:
+        boards, fixes = profile_boards
+    builtin_boards = copy.deepcopy(list(getattr(module, "BOARDS", {}).get(key, []) or []))
+    builtin_fixes = copy.deepcopy(list(getattr(module, "BOARD_FIXES", {}).get(key, []) or []))
+    primary = copy.deepcopy(boards.get(key)) if key in boards else builtin_boards
+    fallback = copy.deepcopy(fixes.get(key)) if key in fixes else builtin_fixes
+    return list(primary or []) + list(fallback or []), warnings
+
+
+def available_board_keys(root=None, scanner=None) -> list[str]:
+    """All scannable company keys: built-in registries plus profile-defined boards/fixes.
+
+    Offline registry lookup only (no network). Order: built-ins in registry order,
+    then profile-only keys in sorted order. Used for default scans and readiness.
+    """
+    module = scanner or _fresh_scan()
+    keys: list[str] = []
+    seen: set[str] = set()
+    for key in list(getattr(module, "BOARDS", {}) or {}) \
+            + list(getattr(module, "BOARD_FIXES", {}) or {}):
+        if key and key not in seen:
+            seen.add(key)
+            keys.append(str(key))
+    boards, fixes, _warnings = load_profile_boards(root)
+    for key in sorted([*boards.keys(), *fixes.keys()]):
+        if key and key not in seen:
+            seen.add(key)
+            keys.append(str(key))
+    return keys
+
+
+def _resolve_scan_names(root=None, companies=None, scanner=None):
+    """Resolve which companies to scan.
+
+    Returns ``(names, filter_active, error)``. ``filter_active`` is always
+    False and ``error`` always None: there is no company whitelist. An
+    explicit ``companies`` argument is used verbatim (``[]`` stays empty);
+    otherwise every available board is scanned. Legacy company files are
+    never consulted.
+    """
+    if companies is not None:
+        names = list(companies)
+        return names, False, None
+    return available_board_keys(root, scanner=scanner), False, None
 
 
 def _describe(spec: dict) -> str:
@@ -127,11 +302,11 @@ def _history_view(stored: dict | None) -> dict:
     }
 
 
-def adapter_info(company: str, scanner=None, history: dict | None = None) -> dict:
-    """Return scanner adapter metadata for one approved company without network calls."""
+def adapter_info(company: str, scanner=None, history: dict | None = None, root=None) -> dict:
+    """Return scanner adapter metadata for one company without network calls."""
     module = scanner or _fresh_scan()
     key = _company_key(company)
-    specs = list(module.BOARDS.get(key, [])) + list(module.BOARD_FIXES.get(key, []))
+    specs, _warnings = effective_board_specs(module, company, root=root)
     stored = history if isinstance(history, dict) else {}
     if isinstance(stored.get("companies"), dict):
         stored = stored["companies"].get(key)
@@ -147,22 +322,29 @@ def adapter_info(company: str, scanner=None, history: dict | None = None) -> dic
 
 
 def company_scanner_info(root=None, companies=None, scanner=None) -> list[dict]:
-    """Scanner adapter availability + last known source status (no network calls)."""
-    names = (list(companies) if companies is not None
-             else preferences_service.approved_companies(root))
+    """Scanner adapter availability + last known source status (no network calls).
+
+    With no explicit ``companies``, every available board is reported.
+    """
+    names, _filter_active, error = _resolve_scan_names(root, companies, scanner=scanner)
+    if error:
+        return []
     history = load_scan_status(root) if root is not None else {}
-    return [adapter_info(name, scanner=scanner, history=history) for name in names]
+    return [adapter_info(name, scanner=scanner, history=history, root=root) for name in names]
 
 
-def _fetch_spec(fetch_fn, spec: dict, diag: dict):
-    """Call a board fetcher, forwarding diagnostics only when the callable supports it."""
+def _fetch_spec(fetch_fn, spec: dict, diag: dict, target_titles=None):
+    """Call a board fetcher, forwarding diagnostics/target titles when supported."""
     try:
         parameters = inspect.signature(fetch_fn).parameters
     except (TypeError, ValueError):
         parameters = {}
+    kwargs = {}
     if "diagnostics" in parameters:
-        return fetch_fn(spec, diagnostics=diag)
-    return fetch_fn(spec)
+        kwargs["diagnostics"] = diag
+    if "target_titles" in parameters:
+        kwargs["target_titles"] = target_titles
+    return fetch_fn(spec, **kwargs)
 
 
 def _attempt_summary(spec: dict, status: str, diag: dict, *, message: str = "",
@@ -294,7 +476,11 @@ def _update_company_history(existing: dict, record: dict, now: str) -> dict:
 
 def scan_approved_companies(root=None, companies=None, *, fetcher=None,
                             scanner=None, max_workers: int = 4) -> dict:
-    """Fetch postings for each approved company using the existing board adapters.
+    """Fetch postings for each resolved company using the existing board adapters.
+
+    Company selection (see :func:`_resolve_scan_names`): an explicit ``companies``
+    argument wins; otherwise every built-in/profile board is scanned. There is
+    no company whitelist and legacy company files are ignored.
 
     ``fetcher(spec)`` may be injected for offline tests and must behave like
     ``fresh_scan.fetch_board``: return a list of posting dicts, ``[]`` for a valid empty board,
@@ -302,16 +488,27 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
     is forwarded when the callable supports it.
     """
     module = scanner or _fresh_scan()
-    names = (list(companies) if companies is not None
-             else preferences_service.approved_companies(root))
+    names, filter_active, _config_error = _resolve_scan_names(
+        root, companies, scanner=module)
     fetch = fetcher or module.fetch_board
+    try:
+        _target_titles = [
+            t for t in (preferences_service.load_preferences(root).get("target_titles") or [])
+            if str(t).strip()
+        ]
+    except Exception:
+        _target_titles = []
+    _profile_boards, _profile_fixes, board_config_warnings = load_profile_boards(root)
     checked_at = _now()
     scan_deadline = time.monotonic() + SCAN_TIME_BUDGET_SECONDS
 
     def scan_one(company: str):
-        info = adapter_info(company, scanner=module)
+        info = adapter_info(company, scanner=module, root=root)
         key = info["company_key"]
-        specs = list(module.BOARDS.get(key, [])) + list(module.BOARD_FIXES.get(key, []))
+        specs, _spec_warnings = effective_board_specs(
+            module, company, root=root,
+            profile_boards=(_profile_boards, _profile_fixes),
+        )
         record = {
             "company": company,
             "company_key": key,
@@ -353,7 +550,7 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
                                                  message=error_message))
                 continue
             try:
-                jobs = _fetch_spec(fetch, spec, diag)
+                jobs = _fetch_spec(fetch, spec, diag, target_titles=_target_titles)
             except Exception as error:  # one board failing never stops the scan
                 safe_error = privacy.redact_text(str(error), root=root)
                 diag["last_error"] = {"error_type": "exception", "message": safe_error}
@@ -544,7 +741,7 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
     else:
         merge_records({})
 
-    warnings: list[str] = []
+    warnings: list[str] = list(board_config_warnings)
     for record in records:
         if record["status"] == "unscanned":
             warnings.append(f"{record['company']}: no automated scanner adapter; not searched")
@@ -603,6 +800,8 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
         "postings": postings,
         "companies": records,
         "approved_company_count": len(names),
+        "company_filter_active": filter_active,
+        "scanned_company_count": len(names),
         "scanned_count": scanned,
         "unscanned_count": unscanned,
         "failed_count": failed,
@@ -613,4 +812,7 @@ def scan_approved_companies(root=None, companies=None, *, fetcher=None,
                                 for record in records),
         "posting_count": len(postings),
         "warnings": warnings,
+        "board_config_warnings": privacy.redact_sensitive(
+            list(board_config_warnings), root=root
+        ),
     }

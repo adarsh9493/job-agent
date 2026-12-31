@@ -1071,10 +1071,11 @@ def rank_jobs_report(jobs, profile=None, *, preferences=None, root=None,
 
 
 def load_job_folder(folder) -> dict:
-    """Load a saved job folder (`job-description.md` + optional tailoring.json metadata)."""
+    """Load a saved job folder (`job_description.txt` minimal folders, legacy
+    `job-description.md`, + optional tailoring.json metadata)."""
     folder = Path(folder)
     jd_path = None
-    for name in ("job-description.md", "job-description.txt", "jd.md", "jd.txt"):
+    for name in ("job_description.txt", "job-description.md", "job-description.txt", "jd.md", "jd.txt"):
         candidate = folder / name
         if candidate.is_file():
             jd_path = candidate

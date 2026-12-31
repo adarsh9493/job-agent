@@ -45,16 +45,19 @@ def _normalise_text(text: str) -> str:
 
 def _normalise_dates_text(text: str) -> str:
     normalised = _normalise_text(text)
-    return normalised.replace("–", "-").replace("—", "-")
+    normalised = normalised.replace("–", "-").replace("—", "-")
+    # PDF line breaks can split hyphenated words ("proof-of-\nconcept");
+    # re-join them so phrases match the unwrapped source text.
+    return re.sub(r"([a-z0-9])-\s+([a-z])", r"\1-\2", normalised)
 
 
 def _phrase_in(compact: str, phrase: str) -> bool:
-    wanted = _normalise_text(phrase)
+    wanted = _normalise_dates_text(phrase)
     return bool(wanted) and wanted in compact
 
 
 def _phrase_positions(compact: str, phrase: str, *, boundaries: bool = False) -> list[tuple[int, int]]:
-    wanted = _normalise_text(phrase)
+    wanted = _normalise_dates_text(phrase)
     if not wanted:
         return []
     if boundaries:
@@ -396,6 +399,10 @@ def verify_structured_text(text: str, experience) -> list[str]:
 
             project_block = compact
             if segment:
+                # Strict association in the selected order: each project owns
+                # the span from its heading (at/after the cursor) to the end
+                # of the role segment. Callers pass the selected/prepared
+                # roles, so tailoring order is checked, not assumed.
                 block_start = project_cursor
                 if name:
                     name_positions = [
@@ -856,12 +863,14 @@ def _selected_structured_experience(experience, job_folder: Path | None):
     explicit = config.get("experience_project_order")
     explicit_names = explicit if isinstance(explicit, list) else []
     jd_text = ""
-    jd_path = job_folder / "job-description.md"
-    if jd_path.is_file():
-        try:
-            jd_text = jd_path.read_text(encoding="utf-8-sig", errors="replace")
-        except OSError:
-            jd_text = ""
+    for jd_name in ("job_description.txt", "job-description.md"):
+        jd_path = job_folder / jd_name
+        if jd_path.is_file():
+            try:
+                jd_text = jd_path.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                jd_text = ""
+            break
     prepared, unknown = experience_model.prepare_roles_for_rendering(
         roles, explicit_names, jd_text
     )

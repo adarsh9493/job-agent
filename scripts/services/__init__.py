@@ -21,7 +21,6 @@ from . import (  # noqa: F401
     scanning_service,
     storage,
     tracker_service,
-    ui_api_service,
     workflow_service,
 )
 
@@ -42,6 +41,5 @@ __all__ = [
     "scanning_service",
     "storage",
     "tracker_service",
-    "ui_api_service",
     "workflow_service",
 ]

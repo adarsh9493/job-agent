@@ -32,6 +32,7 @@ from services import (  # noqa: E402
     preferences_service,
     privacy,
     profile_service,
+    questionnaire_service,
     readiness,
     resume_service,
     tracker_service,
@@ -93,6 +94,59 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("tracker-status", help="validate the Excel tracker schema")
 
     sub.add_parser("answer-bank-init", help="initialize an empty Answer Bank if missing")
+
+    profile_parser = sub.add_parser("profile", help="show or set confirmed profile fields")
+    profile_sub = profile_parser.add_subparsers(dest="profile_command", required=True)
+    profile_sub.add_parser("show", help="print the confirmed profile (redacted output)")
+    profile_set = profile_sub.add_parser(
+        "set", help="set one dotted profile field, e.g. identity.phone <json-or-string>")
+    profile_set.add_argument("path")
+    profile_set.add_argument("value")
+
+    questionnaire_parser = sub.add_parser(
+        "questionnaire", help="canonical questionnaire (terminal, service-backed)")
+    q_sub = questionnaire_parser.add_subparsers(
+        dest="questionnaire_command", required=True)
+    q_sub.add_parser("categories", help="list catalog categories")
+    q_list = q_sub.add_parser("list", help="list questions with current state")
+    q_list.add_argument("--category", default="")
+    q_list.add_argument("--onboarding-only", action="store_true")
+    q_show = q_sub.add_parser("show", help="show one question and its current state")
+    q_show.add_argument("question_id")
+    q_answer = q_sub.add_parser("answer", help="save an answer to a catalog question")
+    q_answer.add_argument("question_id")
+    q_answer.add_argument("value")
+    q_answer.add_argument("--confirm", action="store_true",
+                          help="explicitly confirm restricted/sensitive answer")
+    q_update = q_sub.add_parser("update", help="update an existing answer (resets approval)")
+    q_update.add_argument("question_id")
+    q_update.add_argument("value")
+    q_update.add_argument("--confirm", action="store_true",
+                          help="explicitly confirm restricted/sensitive answer")
+    q_clear = q_sub.add_parser("clear", help="clear an existing answer")
+    q_clear.add_argument("question_id")
+    q_skip = q_sub.add_parser("skip", help="skip a question")
+    q_skip.add_argument("question_id")
+    q_unskip = q_sub.add_parser("unskip", help="unskip a question")
+    q_unskip.add_argument("question_id")
+    q_review = q_sub.add_parser("review", help="review saved answers by category")
+    q_review.add_argument("--category", default="")
+    q_review.add_argument("--exclude-skipped", action="store_true")
+    q_sub.add_parser("unanswered", help="list unanswered, unskipped questions")
+    q_sub.add_parser("progress", help="questionnaire progress counts")
+    q_approve = q_sub.add_parser(
+        "approve", help="explicitly approve one answer globally for reuse")
+    q_approve.add_argument("question_id")
+    q_revoke = q_sub.add_parser("revoke", help="revoke global approval for one answer")
+    q_revoke.add_argument("question_id")
+    q_interactive = q_sub.add_parser(
+        "interactive", help="prompt through unanswered questions in the terminal")
+    q_interactive.add_argument("--category", default="")
+    q_interactive.add_argument("--onboarding-only", action="store_true")
+    q_interactive.add_argument("--all", action="store_true",
+                               help="include already-answered questions")
+    q_interactive.add_argument("--skip-blank", action="store_true",
+                               help="skip questions left blank at the prompt")
 
     args = parser.parse_args(argv)
 
@@ -161,6 +215,156 @@ def main(argv: list[str] | None = None) -> int:
         result = answer_bank_service.initialize()
         _emit(result)
         return 0 if result.get("ok") else 1
+
+    if args.command == "profile":
+        if args.profile_command == "show":
+            read = profile_service.read_profile()
+            _emit({"ok": bool(read.get("valid")), "exists": read.get("exists"),
+                   "errors": read.get("errors", []),
+                   "profile": read.get("profile") or {}})
+            return 0 if read.get("exists") and read.get("valid") else 1
+        # set: dotted path into the confirmed profile, validated before save;
+        # unrelated fields are preserved and approval invalidation runs via
+        # profile_service.save_profile.
+        parts = [part for part in str(args.path or "").split(".") if part]
+        if not parts or parts[0] in ("schema_version", "updated_at"):
+            _emit({"ok": False, "error": "invalid profile path"})
+            return 1
+        read = profile_service.read_profile()
+        if not read.get("valid"):
+            _emit({"ok": False, "error": "profile is missing or invalid; left untouched",
+                   "errors": read.get("errors", [])})
+            return 1
+        import copy as _copy
+        payload = _copy.deepcopy(read.get("profile") or {})
+        node = payload
+        for part in parts[:-1]:
+            if not isinstance(node, dict):
+                _emit({"ok": False, "error": f"profile path {args.path!r} crosses a non-object field"})
+                return 1
+            if part not in node or not isinstance(node.get(part), dict):
+                node[part] = {}
+            node = node[part]
+        if not isinstance(node, dict):
+            _emit({"ok": False, "error": f"profile path {args.path!r} crosses a non-object field"})
+            return 1
+        node[parts[-1]] = _parse_value(args.value)
+        validation = profile_service.validate_profile(payload)
+        if not validation.get("valid"):
+            _emit({"ok": False, "error": "profile validation failed",
+                   "errors": validation.get("errors", [])})
+            return 1
+        result = profile_service.save_profile(payload)
+        _emit({"ok": bool(result.get("ok")), "path": args.path,
+               "error": result.get("error")})
+        return 0 if result.get("ok") else 1
+
+    if args.command == "questionnaire":
+        def _q_result(result):
+            _emit(result)
+            return 0 if isinstance(result, dict) and result.get("ok") is not False else 1
+
+        if args.questionnaire_command == "categories":
+            _emit({"ok": True, "categories": questionnaire_service.list_categories()})
+            return 0
+        if args.questionnaire_command == "list":
+            if args.category:
+                try:
+                    questions = questionnaire_service.category_questions(
+                        args.category, onboarding_only=bool(args.onboarding_only))
+                except questionnaire_service.QuestionnaireError as error:
+                    _emit({"ok": False, "error": str(error)})
+                    return 1
+                _emit({"ok": True, "category": args.category, "questions": questions,
+                       "count": len(questions)})
+                return 0
+            snapshot = questionnaire_service.questionnaire_snapshot(
+                onboarding_only=bool(args.onboarding_only))
+            questions = [
+                q for category in snapshot.get("categories", [])
+                for q in category.get("questions", [])
+            ]
+            _emit({"ok": True, "questions": questions, "count": len(questions),
+                   "warnings": snapshot.get("warnings", [])})
+            return 0
+        if args.questionnaire_command == "show":
+            question = questionnaire_service.get_question(args.question_id)
+            if question is None:
+                _emit({"ok": False, "error": f"unknown question_id {args.question_id!r}"})
+                return 1
+            _emit({"ok": True, "question": question})
+            return 0
+        if args.questionnaire_command == "answer":
+            return _q_result(questionnaire_service.save_answer(
+                args.question_id, _parse_value(args.value), confirm=bool(args.confirm)))
+        if args.questionnaire_command == "update":
+            return _q_result(questionnaire_service.update_answer(
+                args.question_id, _parse_value(args.value), confirm=bool(args.confirm)))
+        if args.questionnaire_command == "clear":
+            return _q_result(questionnaire_service.clear_answer(args.question_id))
+        if args.questionnaire_command == "skip":
+            return _q_result(questionnaire_service.skip_question(args.question_id))
+        if args.questionnaire_command == "unskip":
+            return _q_result(questionnaire_service.unskip_question(args.question_id))
+        if args.questionnaire_command == "review":
+            return _q_result(questionnaire_service.review_answers(
+                category_id=args.category or None,
+                include_skipped=not args.exclude_skipped,
+                include_profile=True))
+        if args.questionnaire_command == "unanswered":
+            snapshot = questionnaire_service.questionnaire_snapshot(onboarding_only=False)
+            questions = [
+                q for category in snapshot.get("categories", [])
+                for q in category.get("questions", [])
+                if not q.get("answered") and not q.get("skipped")
+            ]
+            _emit({"ok": True, "questions": questions, "count": len(questions)})
+            return 0
+        if args.questionnaire_command == "progress":
+            _emit({"ok": True, **questionnaire_service.progress()})
+            return 0
+        if args.questionnaire_command == "approve":
+            return _q_result(questionnaire_service.approve_answer(args.question_id))
+        if args.questionnaire_command == "revoke":
+            return _q_result(questionnaire_service.revoke_approval(args.question_id))
+        if args.questionnaire_command == "interactive":
+            snapshot = questionnaire_service.questionnaire_snapshot(
+                onboarding_only=bool(args.onboarding_only))
+            prompts = []
+            for category in snapshot.get("categories", []):
+                if args.category and category.get("id") != args.category:
+                    continue
+                for question in category.get("questions", []):
+                    if not args.all and (question.get("answered") or question.get("skipped")):
+                        continue
+                    prompts.append(question)
+            answered, skipped, failed = [], [], []
+            for question in prompts:
+                qid = question.get("question_id") or question.get("id") or ""
+                print(f"\n[{question.get('category_id', '')}] {question.get('question', qid)}")
+                if question.get("answer"):
+                    print(f"  current: {question.get('answer')}")
+                try:
+                    raw = input("Answer (blank to leave): ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    print()
+                    break
+                if not raw:
+                    if args.skip_blank:
+                        questionnaire_service.skip_question(qid)
+                        skipped.append(qid)
+                    continue
+                result = questionnaire_service.save_answer(
+                    qid, _parse_value(raw), confirm=True)
+                if result.get("ok") is False:
+                    failed.append({"question_id": qid, "error": result.get("error")})
+                    print(f"  not saved: {result.get('error')}")
+                else:
+                    answered.append(qid)
+                    print("  saved.")
+            _emit({"ok": not failed, "answered": answered, "skipped": skipped,
+                   "failed": failed, "prompted": len(prompts)})
+            return 0 if not failed else 1
 
     return 2
 

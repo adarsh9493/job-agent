@@ -12,7 +12,7 @@ description: Use when creating or logging in to career-portal accounts. Handle p
 ## Inputs
 
 - `my_profile/profile.json` — legal name, job email.
-- `my_profile/career/answers/answers-bank.json`.
+- `my_profile/secrets/answer_bank.txt`.
 - `my_profile/secrets/credentials.txt` — existing shared credentials.
 - Mail tool for OTPs and reset links.
 

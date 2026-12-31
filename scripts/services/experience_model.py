@@ -19,12 +19,56 @@ def _clean_text(value) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+_BULLET_MARKER_RE = re.compile(r"^\s*[•·●▪◦\-*–—]\s+")
+_TERMINAL_RE = re.compile(r"""[.!?]["')\]]*\s*$""")
+
+
+def _logical_bullets(fragments) -> list[str]:
+    """Join wrapped line fragments back into complete logical bullets.
+
+    Confirmed profile details store one logical bullet as marker-started
+    first lines plus wrapped continuation fragments. When the list uses
+    bullet markers, every markerless fragment continues the current bullet
+    (even when it starts with an acronym/proper noun such as "ECU/..." or
+    "Magna,..."). In markerless lists (synthetic/legacy units), a
+    lowercase-start fragment continues the current bullet and an
+    uppercase-start fragment begins a new one. Bullet markers are stripped
+    because HTML rendering supplies its own markers.
+    """
+    cleaned_fragments = [str(raw or "").strip() for raw in fragments]
+    cleaned_fragments = [fragment for fragment in cleaned_fragments if fragment]
+    uses_markers = any(_BULLET_MARKER_RE.match(fragment) for fragment in cleaned_fragments)
+    bullets: list[str] = []
+    for fragment in cleaned_fragments:
+        has_marker = bool(_BULLET_MARKER_RE.match(fragment))
+        text = _BULLET_MARKER_RE.sub("", fragment, count=1).strip()
+        if not text:
+            continue
+        starts_sentence = bool(text[:1].isupper() or text[:1].isdigit()
+                               or text[:1] in "\"'(")
+        if bullets and not has_marker and (uses_markers or not starts_sentence):
+            previous = bullets[-1]
+            if uses_markers and _TERMINAL_RE.search(previous):
+                bullets.append(text)
+                continue
+            if previous.endswith("-") and text[:1].islower():
+                bullets[-1] = previous + text
+            else:
+                bullets[-1] = previous + " " + text
+            continue
+        bullets.append(text)
+    return [bullet for bullet in bullets if bullet]
+
+
 def normalize_details(value) -> list[str]:
     if isinstance(value, str):
-        return [line.strip() for line in value.splitlines() if line.strip()]
+        return _logical_bullets(value.splitlines())
     if isinstance(value, list):
-        return [item.strip() for item in value
-                if isinstance(item, str) and item.strip()]
+        fragments = []
+        for item in value:
+            if isinstance(item, str) and item.strip():
+                fragments.extend(item.splitlines())
+        return _logical_bullets(fragments)
     return []
 
 
@@ -307,14 +351,39 @@ def order_projects_by_relevance(projects: list[dict], jd_text: str) -> list[dict
     return [project for _, project in indexed]
 
 
+def _order_details_by_relevance(details, jd_tokens: set) -> list:
+    """Stable-reorder detail bullets by JD-token overlap (facts unchanged)."""
+    indexed = list(enumerate(details or []))
+    indexed.sort(
+        key=lambda pair: (-len(relevance_tokens(str(pair[1])) & jd_tokens), pair[0])
+    )
+    return [detail for _, detail in indexed]
+
+
 def prepare_roles_for_rendering(roles: list[dict], explicit_names=None,
                                 jd_text: str = "") -> tuple[list[dict], list[str]]:
-    """Apply dedupe, optional global explicit project allowlist, or default relevance ordering."""
+    """Apply dedupe, optional global explicit project allowlist, or default relevance ordering.
+
+    With JD text, projects and detail bullets are ordered by JD relevance
+    (stable for ties) so the strongest relevant content appears first; no
+    content is added or removed by ordering.
+    """
     raw_explicit = explicit_names if isinstance(explicit_names, list) else []
     has_explicit = any(str(item).strip() for item in raw_explicit)
     selected_roles, unknown = select_projects_for_roles(
         roles, raw_explicit if has_explicit else []
     )
+    if jd_text:
+        jd_tokens = relevance_tokens(jd_text)
+        if jd_tokens:
+            for role in selected_roles:
+                role["details"] = _order_details_by_relevance(
+                    role.get("details", []), jd_tokens
+                )
+                for project in role.get("projects", []):
+                    project["details"] = _order_details_by_relevance(
+                        project.get("details", []), jd_tokens
+                    )
     if unknown or has_explicit:
         return selected_roles, unknown
     if jd_text:

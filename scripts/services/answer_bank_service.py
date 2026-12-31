@@ -1,6 +1,10 @@
 """Answer Bank backend service with backward-compatible approval metadata.
 
-Existing files keep the schema ``{"version": 1, "updated_at": ..., "answers": {q: a}}``.
+The canonical Answer Bank is the user-edited text file
+``my_profile/secrets/answer_bank.txt`` (ID/Q/A/Confirm entries; "Confirm each
+application: no" means globally approved for reuse, "yes" means confirm per
+application). Legacy JSON banks ``{"version": 1, "answers": {q: a}}`` remain
+readable when addressed by an explicit ``.json`` path.
 New metadata is stored in an optional top-level ``metadata`` mapping keyed by question:
 
     {"status": "approved" | "needs_review" | "restricted",
@@ -21,6 +25,7 @@ save-for-future action.
 from __future__ import annotations
 
 import copy
+import json
 from datetime import datetime, timezone
 import re
 import sys
@@ -89,6 +94,8 @@ def _effective_root(root, resolved: Path):
                 and bank.parent.name == "answers"
                 and bank.parent.parent.name == "career"):
             return bank.parents[2]
+        if bank.name == "answer_bank.txt" and bank.parent.name == "secrets":
+            return bank.parents[1]
     except (OSError, ValueError, IndexError):
         pass
     return root
@@ -132,10 +139,274 @@ def setup_guidance(path=None, root=None) -> str:
     )
 
 
+def _parse_answer_bank_txt(text: str):
+    """Parse the user-edited Answer Bank text format.
+
+    Returns (header_lines, sections, entries) where sections is a list of
+    (title, [entry, ...]) and each entry is
+    {"id", "question", "answer_raw", "confirm"}.
+    """
+    header_lines = []
+    sections = []
+    current = None
+    entry = None
+
+    def flush():
+        nonlocal entry
+        if entry is not None and current is not None:
+            current[1].append(entry)
+        entry = None
+
+    for raw_line in str(text or "").splitlines():
+        stripped = raw_line.strip()
+        match = re.match(r"^==\s*(.*?)\s*==$", stripped)
+        if match:
+            flush()
+            current = (match.group(1).strip(), [])
+            sections.append(current)
+            continue
+        if current is None:
+            header_lines.append(raw_line)
+            continue
+        if stripped.startswith("ID:"):
+            flush()
+            entry = {"id": stripped[3:].strip(), "question": "",
+                     "answer_raw": "", "confirm": "yes"}
+            continue
+        if entry is None:
+            continue
+        if stripped.startswith("Q:"):
+            entry["question"] = stripped[2:].strip()
+        elif stripped.startswith("A:"):
+            entry["answer_raw"] = stripped[2:].strip()
+        elif stripped.lower().startswith("confirm each application:"):
+            entry["confirm"] = stripped.split(":", 1)[1].strip().lower()
+    flush()
+    entries = [e for _t, items in sections for e in items if e.get("question")]
+    return header_lines, sections, entries
+
+
+def _txt_answer_value(raw_value: str):
+    text = str(raw_value or "").strip()
+    if not text:
+        return ""
+    try:
+        return json.loads(text)
+    except (ValueError, TypeError):
+        return text
+
+
+def _txt_confirm_no_meta(question: str, answer, base_meta: dict) -> dict:
+    """Synthesize the same content-bound approval approve_answer() creates."""
+    meta = dict(base_meta)
+    try:
+        policy = _resolve_policy(question, meta)
+        matched = policy.get("catalog_question") if isinstance(
+            policy.get("catalog_question"), dict) else None
+        if isinstance(matched, dict) and matched.get("conditional_on"):
+            return meta  # conditional answers are never synthesized approved
+        if isinstance(matched, dict):
+            meta["category"] = matched.get("category_id", meta.get("category", ""))
+            meta["answer_type"] = matched.get("answer_type", meta.get("answer_type", ""))
+            meta["sensitivity"] = matched.get("sensitivity", meta.get("sensitivity", ""))
+            meta["reuse_policy"] = matched.get(
+                "reuse_policy", meta.get("reuse_policy", _REUSABLE))
+            meta["explicit_confirmation_required"] = bool(
+                matched.get("explicit_confirmation_required"))
+            meta["catalog_version"] = (
+                policy.get("catalog_version") or meta.get("catalog_version", ""))
+        elif _authoritative_restriction_reason(question, meta):
+            # Mirror approve_answer: sensitive unlinked questions stay
+            # per-application even when explicitly approved.
+            if meta.get("reuse_policy") not in (
+                    question_catalog_service.SUPPORTED_REUSE_POLICIES):
+                meta["reuse_policy"] = _PER_APPLICATION
+            if not isinstance(meta.get("explicit_confirmation_required"), bool):
+                meta["explicit_confirmation_required"] = True
+        context = _approval_context(question, answer, meta, policy=policy)
+        # Deterministic synthesis: empty timestamps make approval_id a pure
+        # function of the content fingerprint, stable across repeated loads
+        # of the same txt file (the txt Confirm=no flag is the approval).
+        record = approval.build_approval(
+            **context["bind_kwargs"],
+            question_id=context["question_id"],
+            sensitivity=context["sensitivity"],
+            reuse_policy=context["reuse_policy"],
+            approved_at="",
+            approved_at_iso="",
+        )
+        meta["status"] = STATUS_APPROVED
+        meta["approval"] = record
+        meta["approved_at"] = storage.today()
+        meta["question_id"] = context["question_id"] or meta.get("question_id", "")
+        meta["reuse_policy"] = context["reuse_policy"]
+        meta["sensitivity"] = context["sensitivity"]
+        return meta
+    except Exception:
+        return meta
+
+
+def _raw_from_answer_bank_txt(text: str) -> dict:
+    _header, sections, _entries = _parse_answer_bank_txt(text)
+    raw = {"version": VERSION, "updated_at": storage.today(),
+           "answers": {}, "metadata": {}}
+    try:
+        catalog_ids = {str(q.get("id") or "")
+                       for q in question_catalog_service.list_questions()}
+    except Exception:
+        catalog_ids = None
+    for title, items in sections:
+        for e in items:
+            question = e.get("question") or ""
+            if not question:
+                continue
+            answer = _txt_answer_value(e.get("answer_raw", ""))
+            raw["answers"][question] = answer
+            # Only catalog-known IDs bind as question_id; invented/file-local
+            # IDs stay serialization labels only (preserved by the writer's
+            # order map) and must not masquerade as catalog identities.
+            entry_id = e.get("id", "")
+            if catalog_ids is not None and entry_id not in catalog_ids:
+                entry_id = ""
+            meta = {
+                "question_id": entry_id,
+                "category": title,
+                "original_question": question,
+                "source": SOURCE_MANUAL,
+                "scope": SCOPE_GLOBAL,
+            }
+            if str(e.get("confirm", "yes")).strip().lower() == "no":
+                meta = _txt_confirm_no_meta(question, answer, meta)
+            raw["metadata"][question] = meta
+    return raw
+
+
+_DEFAULT_TXT_HEADER = """ANSWER BANK
+
+AGENT RULES
+- Match on meaning, then check that the form's wording and options fit the stored answer exactly. Watch for negations, 'now' vs 'future', and country.
+- Never guess or infer. If no entry or option fits, ask the user, then save the new answer.
+- confirm_each_application=true: confirm with the user for this application before using.
+- Use demographics only in the matching voluntary self-identification fields, never in resumes or cover letters."""
+
+
+def _serialize_answer_bank_txt(raw: dict, existing_text: str = "") -> str:
+    # Legacy JSON content at the txt path (compatibility bridge) carries no
+    # txt header/order to preserve.
+    if str(existing_text or "").lstrip("﻿ \t\r\n").startswith("{"):
+        existing_text = ""
+    header_lines, old_sections, _old = _parse_answer_bank_txt(existing_text)
+    old_order = {}
+    section_order = []
+    for title, items in old_sections:
+        if title not in section_order:
+            section_order.append(title)
+        for e in items:
+            if e.get("question"):
+                old_order[e["question"]] = (title, e.get("id", ""))
+    answers = raw.get("answers") or {}
+    metadata = raw.get("metadata") or {}
+
+    def _meta(q):
+        m = metadata.get(q)
+        return m if isinstance(m, dict) else {}
+
+    def _section_for(q):
+        if q in old_order:
+            return old_order[q][0]
+        cat = str(_meta(q).get("category") or "").strip()
+        if cat:
+            return cat.upper()
+        qid = str(_meta(q).get("question_id") or "")
+        if "." in qid:
+            return qid.split(".", 1)[0].replace("_", " ").upper()
+        return "GENERAL"
+
+    def _id_for(q):
+        if q in old_order and old_order[q][1]:
+            return old_order[q][1]
+        qid = str(_meta(q).get("question_id") or "").strip()
+        if qid:
+            return qid
+        try:
+            policy = _resolve_policy(q, _meta(q))
+            matched = policy.get("catalog_question")
+            if isinstance(matched, dict) and matched.get("id"):
+                return str(matched["id"])
+        except Exception:
+            pass
+        slug = re.sub(r"[^a-z0-9]+", "_", q.lower()).strip("_")[:48].strip("_")
+        return f"other.{slug or 'question'}"
+
+    ordered = []
+    seen = set()
+    for _title, items in old_sections:
+        for e in items:
+            q = e.get("question")
+            if q in answers and q not in seen:
+                seen.add(q)
+                ordered.append(q)
+    for q in answers:
+        if q not in seen:
+            seen.add(q)
+            ordered.append(q)
+    groups = {}
+    for q in ordered:
+        if answers.get(q) is None:
+            continue
+        section = _section_for(q)
+        if section not in section_order:
+            section_order.append(section)
+        groups.setdefault(section, []).append(q)
+
+    header = "\n".join(header_lines).strip("\n")
+    if not header.strip():
+        header = _DEFAULT_TXT_HEADER
+    lines = [header, ""]
+    for title in section_order:
+        questions = groups.get(title) or []
+        if not questions:
+            continue
+        lines.append(f"== {title} ==")
+        lines.append("")
+        for q in questions:
+            valid = _approval_state(q, answers[q], _meta(q)).get("valid") is True
+            lines.append(f"ID: {_id_for(q)}")
+            lines.append(f"Q: {q}")
+            lines.append(f"A: {json.dumps(answers[q], ensure_ascii=False)}")
+            lines.append(f"Confirm each application: {'no' if valid else 'yes'}")
+            lines.append("")
+    return "\n".join(lines)
+
+
 def _read_raw(path: Path):
     """Return (raw, error). Missing file -> empty bank; malformed file -> error, never rewritten."""
     if not path.is_file():
         return empty_bank(), None
+    if path.suffix.lower() == ".txt":
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except OSError:
+            return None, f"answers bank at {path} is unreadable; left untouched"
+        # Compatibility bridge: legacy JSON content stored at the txt path
+        # still parses (next write converts it to the txt format).
+        if text.lstrip("﻿ \t\r\n").startswith("{"):
+            try:
+                parsed = json.loads(text)
+            except (ValueError, TypeError):
+                parsed = None
+            if isinstance(parsed, dict) and isinstance(parsed.get("answers"), dict):
+                normalized = dict(parsed)
+                normalized["version"] = parsed.get("version", VERSION)
+                normalized["updated_at"] = parsed.get("updated_at", storage.today())
+                normalized["answers"] = dict(parsed["answers"])
+                metadata = parsed.get("metadata")
+                normalized["metadata"] = dict(metadata) if isinstance(metadata, dict) else {}
+                return normalized, None
+        raw = _raw_from_answer_bank_txt(text)
+        if not raw["answers"] and text.strip() and "ANSWER BANK" not in text.upper():
+            return None, f"answers bank at {path} is unreadable; left untouched"
+        return raw, None
     raw = storage.read_json(path, default=None)
     if not isinstance(raw, dict) or not isinstance(raw.get("answers"), dict):
         return None, f"answers bank at {path} is unreadable; left untouched"
@@ -554,6 +825,31 @@ def _entries(raw: dict) -> dict[str, dict]:
 
 
 def _write_bank(path: Path, raw: dict) -> None:
+    resolved = Path(path)
+    if resolved.suffix.lower() == ".txt":
+        import os
+        import tempfile
+        existing = ""
+        try:
+            existing = resolved.read_text(encoding="utf-8-sig") if resolved.is_file() else ""
+        except Exception:
+            existing = ""
+        text = _serialize_answer_bank_txt(raw, existing)
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=str(resolved.parent),
+                                   prefix=f".{resolved.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, resolved)
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        return
     payload = dict(raw)
     payload["version"] = VERSION
     payload["updated_at"] = storage.today()
@@ -646,7 +942,7 @@ def initialize(path=None, root=None) -> dict:
                     "path": str(resolved),
                     "answer_count": len(raw["answers"]),
                 }
-            storage.write_json(resolved, empty_bank())
+            _write_bank(resolved, empty_bank())
             return {"ok": True, "created": True, "valid": True, "path": str(resolved),
                     "answer_count": 0}
     except storage.LockTimeoutError as error:
@@ -914,13 +1210,21 @@ def approve_answer(question: str, path=None, root=None) -> dict:
             entry["status"] = STATUS_APPROVED
             approved_at, approved_at_iso = _approved_timestamp()
             context = _approval_context(question, raw["answers"][question], entry, policy=policy)
+            # Txt banks persist only the Confirm flag; reload synthesizes the
+            # approval deterministically (empty timestamps -> content-only
+            # approval_id), so approvals granted on the txt path use the
+            # same deterministic form and IDs survive reload unchanged.
+            if resolved.suffix.lower() == ".txt":
+                record_at, record_iso = "", ""
+            else:
+                record_at, record_iso = approved_at, approved_at_iso
             record = approval.build_approval(
                 **context["bind_kwargs"],
                 question_id=context["question_id"],
                 sensitivity=context["sensitivity"],
                 reuse_policy=context["reuse_policy"],
-                approved_at=approved_at,
-                approved_at_iso=approved_at_iso,
+                approved_at=record_at,
+                approved_at_iso=record_iso,
             )
             entry["created_at"] = previous.get("created_at") or storage.today()
             entry["updated_at"] = storage.today()
@@ -1179,22 +1483,26 @@ def find_similar(question: str, limit: int = 3, path=None, root=None,
     catalog = question_catalog_service.load_catalog()
     ranked = []
     for key, value in entries.items():
-        match_info = answer_match_service.exact_question_match(
+        match_info = answer_match_service.effective_match(
             question, key, candidate_question_id=value.get("question_id", ""),
             catalog=catalog,
         )
         match_score = round(score(question, key), 2)
-        if match_score <= 0 and not match_info.get("exact"):
+        if match_score <= 0 and not (match_info.get("exact") or match_info.get("verified_semantic")):
             continue
         reusable = _entry_reusable(key, value, root=root)
-        authorized = bool(match_info.get("exact") is True and reusable)
+        authorized = bool(
+            (match_info.get("exact") is True or match_info.get("verified_semantic") is True)
+            and reusable
+        )
         if approved_only and not authorized:
             continue
         authorization_reason = ""
         if not authorized:
             authorization_reason = (
                 str(match_info.get("reason") or "exact trusted question match required")
-                if match_info.get("exact") is not True
+                if not (match_info.get("exact") is True
+                        or match_info.get("verified_semantic") is True)
                 else "valid content-bound approval is required"
             )
         ranked.append({
@@ -1205,6 +1513,7 @@ def find_similar(question: str, limit: int = 3, path=None, root=None,
             "match_classification": match_info.get("classification", "new_unmatched"),
             "match_type": match_info.get("match_type", "none"),
             "exact_match": bool(match_info.get("exact")),
+            "verified_semantic": bool(match_info.get("verified_semantic")),
             "match_reason": str(match_info.get("reason") or ""),
             "reuse_authorized": authorized,
             "auto_reusable": authorized,
@@ -1234,11 +1543,11 @@ def retrieve_approved_answers(question: str, limit: int = 3, path=None, root=Non
     for key, entry in _entries(raw).items():
         if not _entry_reusable(key, entry, root=root):
             continue
-        match_info = answer_match_service.exact_question_match(
+        match_info = answer_match_service.effective_match(
             question, key, candidate_question_id=entry.get("question_id", ""),
             catalog=catalog,
         )
-        if match_info.get("exact") is not True:
+        if match_info.get("exact") is not True and match_info.get("verified_semantic") is not True:
             continue
         match_score = score(question, key)
         matches.append({
@@ -1247,7 +1556,8 @@ def retrieve_approved_answers(question: str, limit: int = 3, path=None, root=Non
             "score": round(match_score, 2),
             "match_classification": match_info.get("classification", "exact"),
             "match_type": match_info.get("match_type", "exact_question_text"),
-            "exact_match": True,
+            "exact_match": bool(match_info.get("exact")),
+            "verified_semantic": bool(match_info.get("verified_semantic")),
             "reuse_authorized": True,
             "auto_reusable": True,
             "reuse_denied_reason": "",

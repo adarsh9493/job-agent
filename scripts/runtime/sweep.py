@@ -1,12 +1,14 @@
-"""Round-robin planner for approved-company order and active interview blocking.
+"""Round-robin planner for board-company order and active interview blocking.
 
 User-approved policy (2026-10-20) — this REPLACES the old tiered per-company caps:
   * NO per-company caps (no 3/2 per 30 days, no 30-day window, no title-family cap).
   * NO cooling period — apply to any company any time.
   * One role per company per round.
-  * Sweep order = the companies.md list order (top to bottom), starting at a
-    rotating cursor — each round resumes where the last round stopped. The cursor
-    is taken from `sweep.cursor` in state.json when set, otherwise it is derived
+  * Sweep order = registered job-board order (built-in registry, then
+    profile-defined boards), starting at a rotating cursor — each round resumes
+    where the last round stopped. There is no approved-company whitelist;
+    legacy companies.md/companies.json files are ignored. The cursor is taken
+    from `sweep.cursor` in state.json when set, otherwise it is derived
     from the most recently applied company.
   * Posting freshness is checked by the job-search workflow, not by this planner.
   * ATS-stated limits (a company's OWN rule, e.g. Waymo 5/60d) are still obeyed —
@@ -21,7 +23,7 @@ screenshots are the source of truth for "did it go out"). Company names in the
 tracker are free text, so matching is done on a normalised alias key.
 
 Usage:
-    python scripts/runtime/sweep.py                   # print approved-company order
+    python scripts/runtime/sweep.py                   # print board-company order
     python scripts/runtime/sweep.py --company Lucid    # check active interview block
 """
 from __future__ import annotations
@@ -32,6 +34,7 @@ import os
 import re
 import sys
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 from _common import COMPANIES_JSON as _COMPANIES_JSON
 from _common import COMPANIES_MD as _COMPANIES_MD
@@ -186,39 +189,46 @@ def applied_keys() -> set[str]:
     return {key(r["company"]) for r in _rows() if r["company"]}
 
 
-def _names_from_json(path: str) -> list[str]:
+def _board_company_names() -> list[str]:
+    """Sweep order: built-in boards (fresh_scan registry order) followed by
+    profile-defined board keys."""
+    names: list[str] = []
+    seen: set[str] = set()
+
+    def _add(name: str) -> None:
+        k = key(str(name))
+        if k and k not in seen:
+            seen.add(k)
+            names.append(str(name))
+
     try:
-        with open(path, encoding="utf-8-sig") as fh:
-            rows = json.load(fh).get("companies") or []
-    except (OSError, ValueError, TypeError):
-        return []
-    return [str(row["name"]) for row in rows if isinstance(row, dict) and row.get("name")]
+        scan_dir = str(Path(__file__).resolve().parent.parent / "scan")
+        if scan_dir not in sys.path:
+            sys.path.insert(0, scan_dir)
+        import fresh_scan  # noqa: PLC0415
+
+        for board_key in list(getattr(fresh_scan, "BOARDS", {}) or {}) \
+                + list(getattr(fresh_scan, "BOARD_FIXES", {}) or {}):
+            _add(str(board_key))
+    except Exception:
+        pass
+    try:
+        from services import scanning_service  # noqa: PLC0415
+
+        boards, fixes, _warnings = scanning_service.load_profile_boards()
+        for board_key in sorted([*boards.keys(), *fixes.keys()]):
+            _add(str(board_key))
+    except Exception:
+        pass
+    return names
 
 
 def company_list(path: str = COMPANIES) -> list[str]:
-    """Ordered target companies: companies.json when present, else the companies.md tables."""
-    if path == COMPANIES and os.path.exists(COMPANIES_JSON):
-        names = _names_from_json(COMPANIES_JSON)
-        if names:
-            return names
-    names: list[str] = []
-    if not os.path.exists(path):
-        return names
-    with open(path, encoding="utf-8-sig") as fh:
-        for line in fh:
-            s = line.strip()
-            if not s.startswith("|"):
-                continue
-            cells = [c.strip() for c in s.strip("|").split("|")]
-            if len(cells) >= 2 and re.fullmatch(r"\d+", cells[0]) and cells[1] and set(cells[1]) != {"-"}:
-                names.append(cells[1])
-    seen, out = set(), []
-    for n in names:
-        k = key(n)
-        if k and k not in seen:
-            seen.add(k)
-            out.append(n)
-    return out
+    """Ordered sweep companies: registered job boards (built-in registry order,
+    then profile-defined boards). ``path`` is accepted for caller
+    compatibility and ignored — legacy companies.md/companies.json files are
+    never a sweep-order or discovery filter."""
+    return _board_company_names()
 
 
 def _link(tk: str, keys: set[str]) -> str | None:
@@ -285,7 +295,7 @@ def _auto_cursor(rows: list[dict]) -> int:
 
 def plan(today: date | None = None, companies_file: str = COMPANIES,
          cursor: str | None = None) -> list[dict]:
-    """Return approved companies in list order, rotated to start at the cursor.
+    """Return board companies in registry order, rotated to start at the cursor.
 
     `cursor` may be a company name/key. When omitted, the saved `sweep.cursor` from
     state.json is used; when that is absent too, the cursor is derived from the most
@@ -356,8 +366,8 @@ def main(argv: list[str] | None = None) -> int:
         entries = plan(today, args.companies_file, args.cursor)
         nxt = next((entry for entry in entries if not entry.get("interview_blocked")), None)
         if nxt is None:
-            reason = ("no approved companies in companies.md" if not entries
-                      else "every company is interview-blocked")
+            reason = ("no job-board sources available"
+                      if not entries else "every company is interview-blocked")
             print(json.dumps({"next": None, "reason": reason}, separators=(",", ":")))
             return 0
         payload = {
@@ -385,7 +395,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"sweep: no tracker workbook at {TRACKER}; planning without application history "
               f"(create it with 'python scripts/runtime/tracker.py init')", file=sys.stderr)
     start = next((e["company"] for e in entries if e.get("start")), "?")
-    print(f"approved-company order (rotating cursor) — {today}\n"
+    print(f"company sweep order (rotating cursor) — {today}\n"
           f"round starts at: {start}\n")
     for e in entries:
         last = e["last"] or "never"

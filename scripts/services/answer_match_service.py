@@ -1,20 +1,29 @@
-"""Conservative exact-question matching boundary for Phase 1.2.
+"""Deterministic question matching boundary for automatic answer reuse.
 
-Phase 2 owns semantic/context matching. Until then, only deterministic exact matches may
-authorize automatic answer reuse:
-
+Exact matches authorize reuse:
 - the same unambiguous catalog question identity, or
 - identical normalized question text (case and whitespace only).
 
-Meaningful punctuation and symbols (for example ``+``, ``#``, ``.``, ``-``, ``,``, or ``%``)
-are preserved so materially different qualifiers such as ``C++`` vs ``C``, ``2+ years`` vs
-``2 years``, or version markers cannot collapse into each other. Lexical similarity scores,
-token overlap, and substring matching alone are never treated as authorization. Different
-catalog identities or non-identical wording remain unresolved.
+Verified semantic equivalents also authorize reuse (global-approval policy):
+different wording whose deterministic question-context signatures are
+identical *and* carry at least one discriminating known dimension
+(intent, mobility, temporal scope, numeric thresholds, license type, etc.),
+with no conflicting/mixed dimensions and no conflicting currency evidence.
+Topic-less questions (e.g. email vs phone, whose contexts are all-unknown)
+can never verify this way — they require exact/catalog identity.
+
+Meaningful punctuation and symbols (for example ``+``, ``#``,``, ``%``)
+are preserved in exact matching so qualifiers such as ``C++`` vs ``C`` or
+``2+ years`` vs ``2 years`` cannot collapse. Lexical similarity scores,
+token overlap, and substring matching alone are never treated as
+authorization. Different catalog identities or different contexts remain
+unresolved and must be asked about.
 """
 from __future__ import annotations
 
-from . import question_catalog_service
+import re
+
+from . import question_catalog_service, question_semantics_service as _semantics
 
 
 def normalize_exact_question_text(text) -> str:
@@ -120,8 +129,135 @@ def exact_question_match(reference, candidate_question, *, candidate_question_id
 
     if requested_id or candidate_id:
         result["reason"] = (
-            "non-identical wording requires a verified catalog identity match until Phase 2"
+            "non-identical wording requires a verified catalog identity match "
+            "or verified semantic equivalence"
         )
     else:
         result["reason"] = "wordings are not identical; ask the user before reuse"
     return result
+
+
+# Topic-bearing dimensions only: polarity/temporal/requirement are generic
+# qualifiers shared by unrelated yes/no questions and must never by
+# themselves establish equivalence. They still must match (context equality).
+_STRONG_DIMENSIONS = (
+    "intent", "mobility_scope", "employment_type", "availability_kind",
+    "jurisdiction", "education_level", "license_type", "license_issuer",
+)
+_CONFLICT_VALUES = {"conflicting", "mixed", "multiple"}
+
+
+def _proper_name_tokens(text: str) -> set:
+    tokens = set()
+    for sentence in re.split(r"(?<=[.!?])\s+", str(text or "")):
+        words = re.findall(r"[A-Za-z]+", sentence)
+        for word in words[1:]:
+            if word[:1].isupper():
+                tokens.add(word.casefold())
+    return tokens
+
+
+def verified_semantic_match(reference, candidate_question, *, candidate_question_id="",
+                            catalog=None, exact_info=None) -> dict:
+    """Deterministic verified-equivalence gate for non-exact paraphrases.
+
+    Verified only when exact matching did not already succeed, the catalog
+    identities do not conflict, both deterministic contexts are canonically
+    identical, at least one strong dimension is known (discriminating), no
+    strong dimension is conflicting/mixed/multiple, and no numeric threshold
+    carries conflicting currency evidence. Anything else fails closed.
+    """
+    info = dict(exact_info or {})
+    if info.get("exact") is True:
+        return {**info, "verified_semantic": True}
+    requested = str(reference or "").strip()
+    stored = str(candidate_question or "").strip()
+    base = {
+        "exact": False,
+        "verified_semantic": False,
+        "classification": info.get("classification", "new_unmatched"),
+        "match_type": "none",
+        "reason": info.get("reason") or "no verified semantic equivalence",
+        "requested_catalog_id": info.get("requested_catalog_id", ""),
+        "candidate_catalog_id": info.get("candidate_catalog_id", ""),
+    }
+    if not requested or not stored:
+        base["reason"] = "question text is empty"
+        return base
+    requested_id = base["requested_catalog_id"]
+    candidate_id = base["candidate_catalog_id"]
+    if requested_id and candidate_id and requested_id != candidate_id:
+        base["reason"] = "different catalog question identities are not equivalent"
+        return base
+    try:
+        requested_context = _semantics.canonical_context(
+            _semantics.extract_question_context(requested)
+        )
+        candidate_context = _semantics.canonical_context(
+            _semantics.extract_question_context(stored)
+        )
+    except Exception:
+        base["reason"] = "question context could not be established safely"
+        return base
+    if requested_context != candidate_context:
+        base["classification"] = "new_unmatched"
+        base["reason"] = "question contexts differ; ask the user before reuse"
+        return base
+    if _proper_name_tokens(requested) != _proper_name_tokens(stored):
+        # e.g. relocate to Austin vs relocate to Detroit: same context
+        # dimensions, materially different destinations/names.
+        base["reason"] = "proper-name tokens differ; ask the user before reuse"
+        return base
+    discriminating = []
+    for key in _STRONG_DIMENSIONS:
+        value = requested_context.get(key)
+        if value in (None, False):
+            continue
+        if value in _CONFLICT_VALUES:
+            base["reason"] = f"context dimension {key} is ambiguous ({value})"
+            return base
+        discriminating.append(key)
+    if requested_context.get("certification_names"):
+        discriminating.append("certification_names")
+    if requested_context.get("numeric_thresholds"):
+        discriminating.append("numeric_thresholds")
+        if any(
+            isinstance(item, dict) and item.get("currency") == "conflicting"
+            for item in requested_context["numeric_thresholds"]
+        ):
+            base["reason"] = "numeric currency evidence is conflicting"
+            return base
+    if not discriminating:
+        base["reason"] = (
+            "question topic cannot be established from context alone; "
+            "exact or catalog identity match required"
+        )
+        return base
+    base.update({
+        "verified_semantic": True,
+        "classification": "verified_semantic",
+        "match_type": "verified_semantic_context",
+        "reason": (
+            "identical deterministic context with discriminating dimension(s): "
+            + ", ".join(discriminating)
+        ),
+        "discriminating_dimensions": discriminating,
+    })
+    return base
+
+
+def effective_match(reference, candidate_question, *, candidate_question_id="",
+                    catalog=None) -> dict:
+    """Exact match, falling back to the verified-semantic gate."""
+    loaded = question_catalog_service.load_catalog() if catalog is None else catalog
+    exact_info = exact_question_match(
+        reference, candidate_question,
+        candidate_question_id=candidate_question_id, catalog=loaded,
+    )
+    if exact_info.get("exact") is True:
+        return {**exact_info, "verified_semantic": False}
+    return verified_semantic_match(
+        reference, candidate_question,
+        candidate_question_id=candidate_question_id, catalog=loaded,
+        exact_info=exact_info,
+    )

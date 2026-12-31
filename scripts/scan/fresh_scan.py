@@ -90,13 +90,10 @@ BOARDS: dict[str, list[dict]] = {
     "lear": [{"type": "successfactors_rss", "base": "https://jobs.lear.com"}],
     "visteon": [],
     "harman": [],
-    "panasonic": [],
     "denso": [],
     "borgwarner": [{"type": "greenhouse", "token": "borgwarner"}],
     "qualcomm": [],
     "harbinger": [{"type": "greenhouse", "token": "harbingermotors"}],
-    "chargepoint": [{"type": "greenhouse", "token": "chargepoint"}],
-    "geotab": [{"type": "greenhouse", "token": "geotab"}],
     "scout": [{"type": "greenhouse", "token": "scoutmotors"}],
     "gentex": [{"type": "workday", "host": "gentex.wd5.myworkdayjobs.com",
                 "tenant": "gentex", "site": "Gentex"}],
@@ -105,13 +102,11 @@ BOARDS: dict[str, list[dict]] = {
     "redwood": [{"type": "greenhouse", "token": "redwoodmaterials"}],
     "waymo": [{"type": "greenhouse", "token": "waymo"}],
     "zoox": [{"type": "lever", "token": "zoox"}],
-    "caterpillar": [{"type": "smartrecruiters", "token": "Caterpillar"}],
     "wayve": [{"type": "greenhouse", "token": "wayve"}],
     "stackav": [{"type": "greenhouse", "token": "stackav"}],
     "waabi": [{"type": "greenhouse", "token": "waabi"}],
     "sonatus": [{"type": "greenhouse", "token": "sonatus"}],
     "botauto": [{"type": "greenhouse", "token": "botauto"}],
-    "tula": [{"type": "greenhouse", "token": "tulainternational"}],
     "nexteer": [{"type": "successfactors_rss", "base": "https://jobs.nexteer.com"}],
 }
 
@@ -137,44 +132,16 @@ BOARD_FIXES: dict[str, list[dict]] = {
                 "tenant": "gentex", "site": "Gentex"}],
     "adient": [{"type": "workday", "host": "adient.wd3.myworkdayjobs.com",
                 "tenant": "adient", "site": "External"}],
-    "caterpillar": [{"type": "workday", "host": "caterpillar.wd5.myworkdayjobs.com",
-                     "tenant": "caterpillar", "site": "External"}],
     "wayve": [{"type": "lever", "token": "wayve"}],
     "waabi": [{"type": "lever", "token": "waabi"}],
-    "tula": [{"type": "lever", "token": "tula"}],
 }
 
 # ---- title filters -------------------------------------------------------
 # Candidate-title filter only; the full JD determines ADAS/AD scope.
-TESTER = re.compile(
-    r"\b(test|testing|validation|verif|integration|hils?|sils?|mils?|"
-    r"simulation|sensor validation|test automation|reliability\s+(test|validation))\b", re.I)
-
-# Exclude all development/design/manufacturing/process/quality/supplier/calibration/controls/hardware roles
-# Also exclude operator, technician, student, co-op, intern, contract roles
-# KEEP: "test engineer", "validation engineer", "verification engineer", "integration test engineer", "integration validation engineer"
-DEV_OUT = re.compile(
-    r"(software (engineer|developer|intern)|\bswe\b|full.?stack|backend|frontend|"
-    r"web ?\d|android|ios\b|machine learning|\bml\b|data (engineer|scientist)|"
-    r"research scientist|algorithms?|platform engineer|sre|devops|cloud|"
-    r"developer|firmware engineer|application engineer|cloud|"
-    r"software engineer|"
-    r"hardware engineer|controls engineer|calibration engineer|"
-    r"design engineer|development engineer|development.*validation|development.*test|"
-    r"project engineer|manufacturing engineer|process engineer|quality engineer|"
-    r"hardware reliability|supplier.*engineer|manufacturing.*engineer|"
-    r"production engineer|test.*developer|"
-    r"embedded.*engineer|ecu.*engineer|diagnostic.*engineer|"
-    r"firmware.*engineer|application.*engineer|operator|technician|"
-    r"student|co-?op|intern|contract)", re.I)
+# Approved target titles are the sole production scope (see profile
+# preferences.target_titles); there is no generic tester fallback.
 
 MGR_OUT = re.compile(r"(\bmanager\b|director|head of|\bvp\b|chief |supervisor)", re.I)
-# Related titles that are not primary tester titles but may contain ADAS/AD validation work in the
-# full JD. They are only surfaced with --include-adjacent; the full-JD matcher decides relevance.
-ADJACENT_TITLE = re.compile(
-    r"\b(systems?|integration|automation|hil|sil|mil|simulation|sensor|perception|adas|"
-    r"autonomous|autonomy|functional safety|safety|reliability|embedded|software|controls?|"
-    r"calibration|diagnostic|platform|quality assurance|qa|verification)\b", re.I)
 JUNK_OUT = re.compile(
     r"(intern|co-?op|apprentice|sales|marketing|finance|accounting|\bhr\b|human resources|"
     r"legal|recruiter|talent|procurement|supply chain|buyer|driver|technician|"
@@ -190,6 +157,9 @@ NON_US = re.compile(
     r"vietnam|thailand|malaysia|indonesia|australia|korea)", re.I)
 US_OK = re.compile(
     r"(united states|\busa?\b|remote|california|texas|michigan|arizona|nevada|georgia|"
+    r"alabama|alaska|arkansas|delaware|hawaii|idaho|iowa|kansas|kentucky|louisiana|"
+    r"maine|mississippi|montana|nebraska|new hampshire|new mexico|north dakota|"
+    r"oklahoma|rhode island|south carolina|south dakota|west virginia|wyoming|"
     r"illinois|washington|colorado|oregon|massachusetts|pennsylvania|new york|ohio|"
     r"virginia|florida|north carolina|wisconsin|indiana|tenennessee|tennessee|minnesota|"
     r"maryland|missouri|utah|new jersey|connecticut|district of columbia|d\.?c\.?|"
@@ -197,6 +167,35 @@ US_OK = re.compile(
     r"detroit|ann arbor|troy|warren|farmington|plymouth|zeeland|gorham|portland|"
     r"boston|pittsburgh|atlanta|chicago|dallas|houston|denver|phoenix|orlando|"
     r"madison|indianapolis|columbus|nashville|raleigh|charlotte|buffalo|rochester)", re.I)
+
+
+def _location_excluded(loc: str, pref_locations=None) -> bool:
+    """Nationwide-US geography gate for the standalone scanner.
+
+    Discovery is nationwide across all 50 US states: clearly non-US
+    locations are excluded regardless of configured location preferences
+    (there is no approved-city whitelist, and preferences never whitelist
+    a non-US location back in); US/unknown locations always pass. A
+    recognized US location wins over an ambiguous non-US token (e.g.
+    "Ontario, California" is a US posting). ``pref_locations`` is accepted
+    for caller compatibility and ignored.
+    """
+    if not loc:
+        return False
+    if US_OK.search(loc):
+        return False
+    return bool(NON_US.search(loc))
+
+
+def _scan_keys(company, profile_boards=None, profile_fixes=None) -> list[str]:
+    """Probe/scan company keys: built-ins plus profile-defined boards."""
+    if company:
+        return [company]
+    keys = list(BOARDS)
+    for key in list((profile_boards or {}).keys()) + list((profile_fixes or {}).keys()):
+        if key not in keys:
+            keys.append(key)
+    return keys
 
 
 def _budget_exhausted(diag: dict) -> tuple[bool, str]:
@@ -400,7 +399,7 @@ def _workday_posted(text: str) -> str:
 
 
 def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
-                retries=None) -> list[dict] | None:
+                retries=None, target_titles=None) -> list[dict] | None:
     """Return normalized jobs [{title, location, posted, url, job_id}] or None if unreachable.
 
     Optional ``diagnostics`` collects per-request issues, retry counts, warnings, and the
@@ -684,7 +683,7 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
         # search-careers.gm.com (Umbraco, cracked 2026-10-17): server-rendered listing
         # pages (20/page, ?page=N, ?search=<kw> works); the umbraco JSON API is
         # cookie+x-ph gated, so scrape HTML. Posted dates live in each detail
-        # page's JSON-LD (datePosted) — fetched only for tester-title matches.
+        # page's JSON-LD (datePosted) — fetched only for configured target-title matches.
         base = spec["base"]
         out, seen = [], set()
         fetched = False
@@ -721,7 +720,7 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
             return None
         date_failures = 0
         for j in out:
-            if TESTER.search(j["title"]):
+            if title_matches_target(j["title"], target_titles):
                 detail = http_text(j["url"], diagnostics=diag, timeout=timeout,
                                    retries=retries)
                 if detail is None:
@@ -864,35 +863,70 @@ def fetch_board(spec: dict, *, diagnostics=None, timeout=None,
     return None
 
 
-def in_scope(title: str) -> str | None:
-    if not TESTER.search(title):
-        return "no-tester-keyword"
+_TITLE_TOKEN_SYNONYMS = {
+    "test": "validation", "testing": "validation", "verification": "validation",
+    "validate": "validation", "validating": "validation", "qa": "validation",
+}
+
+
+def _normalised_title_words(text) -> list[str]:
+    return [
+        _TITLE_TOKEN_SYNONYMS.get(word, word)
+        for word in re.findall(r"[a-z0-9]+", str(text or "").casefold())
+    ]
+
+
+def title_matches_target(title: str, target_titles=None) -> bool:
+    """Configured-target match only: normalized equality, the target phrase
+    contained in the posting title (seniority/suffix variants), or every
+    target token present in the posting title. A posting title that is
+    merely a suffix/subset of a target (e.g. generic "Validation Engineer"
+    or "QA Engineer" for "ADAS Validation Engineer") never matches — there
+    is no generic tester/QA fallback."""
+    title_words = _normalised_title_words(title)
+    if not title_words:
+        return False
+    title_phrase = " ".join(title_words)
+    for target in target_titles or []:
+        target_words = _normalised_title_words(target)
+        if not target_words:
+            continue
+        target_phrase = " ".join(target_words)
+        if title_phrase == target_phrase:
+            return True
+        if f" {target_phrase} " in f" {title_phrase} ":
+            return True
+        if set(target_words) <= set(title_words):
+            return True
+    return False
+
+
+def in_scope(title: str, target_titles=None) -> str | None:
+    """Only configured target titles are in scope. No generic fallback.
+
+    With approved targets configured, a title match is primary (surviving
+    manager/junk heuristics); everything else is excluded. With no targets
+    configured, nothing is in scope ('no_titles_configured') — discovery
+    must fail loudly at the workflow layer rather than fall back to generic
+    tester classifications.
+    """
+    targets = [t for t in (target_titles or []) if str(t).strip()]
+    if not targets:
+        return "no_titles_configured"
+    if title_matches_target(title, targets):
+        return None
     if MGR_OUT.search(title):
         return "manager"
     if JUNK_OUT.search(title):
         return "junk"
-    # Exclude all development/design/hardware/manufacturing/process/quality/supplier/calibration/controls roles
-    # even if they have "validation" or "test" in the title (e.g., "Hardware Development and Validation Engineer")
-    # Only allow titles where PRIMARY role is explicitly test/validation/verification/HIL/SIL/MIL
-    if DEV_OUT.search(title):
-        return "dev"
-    return None
+    return "no-target-match"
 
 
-def classify_title(title: str) -> dict:
-    """Policy prefilter plus an adjacent-title hint for full-JD review.
-
-    ``primary`` preserves the existing strict tester-title policy. ``adjacent`` is not an
-    eligibility decision; it only says the full JD deserves matching when --include-adjacent is
-    used. Manager/junk/non-related titles remain excluded.
-    """
-    reason = in_scope(title)
+def classify_title(title: str, target_titles=None) -> dict:
+    """Target-title policy: matches are primary, everything else excluded."""
+    reason = in_scope(title, target_titles=target_titles)
     if reason is None:
         return {"scope": "primary", "reason": None}
-    if reason in ("manager", "junk"):
-        return {"scope": "excluded", "reason": reason}
-    if ADJACENT_TITLE.search(title):
-        return {"scope": "adjacent", "reason": reason}
     return {"scope": "excluded", "reason": reason}
 
 
@@ -900,11 +934,9 @@ def classify_title(title: str) -> dict:
 def main() -> int:
     ap = cli_privacy.RedactingArgumentParser()
     ap.add_argument("--max-days", type=int, default=7)
-    ap.add_argument("--company", choices=sorted(BOARDS), help="scan one approved company board")
+    ap.add_argument("--company", help="scan one company board (built-in or profile-defined)")
     ap.add_argument("--probe", action="store_true", help="only report reachable boards")
     ap.add_argument("--verbose", action="store_true", help="show filtered-out fresh roles too")
-    ap.add_argument("--include-adjacent", action="store_true",
-                    help="surface related titles for full-JD matching; primary policy still applies")
     args = ap.parse_args()
 
     if not args.company and not args.probe:
@@ -912,16 +944,58 @@ def main() -> int:
 
     today = date.today()
     cutoff = today - timedelta(days=args.max_days)
-    keys = [args.company] if args.company else list(BOARDS)
-    print(f"fresh_scan — {today} (<= {args.max_days}d, US, tester-only)\n")
+    target_titles: list = []
+    pref_locations: list = []
+    _scanning = None
+    _profile_boards = _profile_fixes = None
+    try:
+        _scripts = str(Path(__file__).resolve().parents[1])
+        if _scripts not in sys.path:
+            sys.path.insert(0, _scripts)
+        from services import preferences_service as _prefs
+        from services import scanning_service as _scanning_mod
+        _scanning = _scanning_mod
+        _loaded = _prefs.load_preferences()
+        target_titles = [t for t in (_loaded.get("target_titles") or []) if str(t).strip()]
+        pref_locations = [t for t in (_loaded.get("locations") or []) if str(t).strip()]
+        _profile_boards, _profile_fixes, _board_warnings = _scanning.load_profile_boards()
+        for _warning in _board_warnings:
+            print(f"  WARNING {_warning}")
+    except Exception:
+        target_titles, pref_locations = [], []
+        _scanning = None
+    _builtin_keys = list(BOARDS)
+    _profile_keys = list((_profile_boards or {}).keys()) + list((_profile_fixes or {}).keys())
+    if args.company:
+        _wanted = (
+            _scanning._company_key(args.company)
+            if _scanning is not None
+            else re.sub(r"[^a-z0-9]", "", str(args.company).casefold())
+        )
+        if _wanted not in _builtin_keys and _wanted not in _profile_keys:
+            ap.error(f"unknown company {args.company!r}; no built-in or profile board registered")
+    keys = _scan_keys(args.company, _profile_boards, _profile_fixes)
+    scope_label = "configured target titles" if target_titles else "NO target titles configured (nothing in scope)"
+    loc_label = (
+        f"locations {pref_locations}" if pref_locations
+        else "all locations (no location preferences configured)"
+    )
+    print(f"fresh_scan — {today} (<= {args.max_days}d, {loc_label}, {scope_label})\n")
     for k in keys:
-        specs = BOARDS.get(k, []) + BOARD_FIXES.get(k, [])
+        if _scanning is not None:
+            specs, _ignored = _scanning.effective_board_specs(
+                sys.modules[__name__], k, root=None,
+                profile_boards=(_profile_boards or {}, _profile_fixes or {}),
+            )
+        else:
+            _fallback_key = re.sub(r"[^a-z0-9]", "", str(k).casefold())
+            specs = BOARDS.get(_fallback_key, []) + BOARD_FIXES.get(_fallback_key, [])
         if not specs:
             print(f"  {k:<14} NO AUTOMATED SCAN ADAPTER — search official career portal directly")
             continue
         jobs = None
         for spec in specs:
-            jobs = fetch_board(spec)
+            jobs = fetch_board(spec, target_titles=target_titles)
             if jobs is not None:
                 if args.probe:
                     print(f"  {k:<14} OK via {spec['type']}:{spec.get('token', spec.get('host'))} ({len(jobs)} jobs)")
@@ -941,23 +1015,17 @@ def main() -> int:
                 continue
             age = (today - posted).days
             loc = j["location"] or ""
-            if NON_US.search(loc):
+            if _location_excluded(loc, pref_locations):
                 reason = "non-US"
                 scope = "excluded"
             else:
-                scope_info = classify_title(j["title"])
+                scope_info = classify_title(j["title"], target_titles=target_titles)
                 scope = scope_info["scope"]
                 reason = scope_info["reason"]
-                if scope == "adjacent" and not args.include_adjacent:
-                    reason = reason or "adjacent"
             if scope == "excluded" and not args.verbose:
-                continue
-            if scope == "adjacent" and not args.include_adjacent and not args.verbose:
                 continue
             if scope == "primary":
                 flag = "CANDIDATE"
-            elif scope == "adjacent":
-                flag = "ADJACENT"
             else:
                 flag = f"out({reason})"
             hits.append((age, f"    {flag} [{age:>2}d] {j['title'][:78]} | {loc[:40]} | {j['url']}"))

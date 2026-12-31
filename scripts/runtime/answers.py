@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Look up or manage answers in `my_profile/career/answers/answers-bank.json`.
+"""Look up or manage answers in `my_profile/secrets/answer_bank.txt`.
 
     python scripts/runtime/answers.py init
     python scripts/runtime/answers.py find "Do you require sponsorship?"
@@ -107,6 +107,13 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("needs-review", help="questions requiring user confirmation")
     sub.add_parser("count", help="how many answers are stored")
 
+    groups_parser = sub.add_parser(
+        "groups", help="grouped review of the unified Answer Bank by category")
+    groups_parser.add_argument("--question", default="",
+                               help="also show full entries matching this exact question")
+    groups_parser.add_argument("--include-application", action="store_true",
+                               help="include application-scoped answers in groups")
+
     args = parser.parse_args(argv)
     path = ANSWERS_PATH
 
@@ -145,6 +152,37 @@ def main(argv: list[str] | None = None) -> int:
         payload = {"answers": entries}
         if not path.is_file():
             payload["setup"] = missing_guidance()
+        emit(payload)
+        return 0
+
+    if args.command == "groups":
+        result = unified_answer_service.list_answers(
+            root=None, include_global=True, include_profile=True,
+            include_application=bool(args.include_application),
+        )
+        groups = []
+        for group in result.get("groups", []):
+            groups.append({
+                "name": group.get("name"),
+                "total": group.get("count"),
+                "approved": group.get("approved_count"),
+                "unapproved": (group.get("needs_review_count", 0)
+                               + group.get("restricted_count", 0)),
+                "restricted": group.get("restricted_count"),
+                "questions": [a.get("question") for a in group.get("answers", [])],
+            })
+        payload = {"ok": result.get("ok"), "groups": groups,
+                   "summary": result.get("summary", {})}
+        if args.question:
+            matches = [
+                answer for group in result.get("groups", [])
+                for answer in group.get("answers", [])
+                if answer.get("question") == args.question
+            ]
+            payload["question"] = args.question
+            payload["entries"] = matches
+            emit(payload)
+            return 0 if matches else 1
         emit(payload)
         return 0
 

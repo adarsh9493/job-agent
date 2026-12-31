@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """End-to-end Job Agent workflow terminal adapter.
 
-    python scripts/runtime/workflow.py discover --postings postings.json [--include-adjacent]
+    python scripts/runtime/workflow.py discover --postings postings.json
     python scripts/runtime/workflow.py attach-jd <key> --jd path/to/job-description.md
     python scripts/runtime/workflow.py review [--tiers A,B] [--show-omitted] [--text]
     python scripts/runtime/workflow.py inspect <key>
@@ -59,7 +59,17 @@ def _load_postings(args) -> list:
         data = json.loads(Path(args.postings).read_text(encoding="utf-8-sig"))
         if isinstance(data, dict):
             data = data.get("postings") or data.get("jobs") or []
-        return data if isinstance(data, list) else []
+        if not isinstance(data, list):
+            return []
+        # JSON imports keep their provenance distinct from scanner results:
+        # an explicit non-scanner source is preserved, while a missing source
+        # (or one claiming fresh_scan verification) is labeled as a file import.
+        for item in data:
+            if isinstance(item, dict):
+                source = str(item.get("source") or "").strip()
+                if not source or source == "scanner" or source.startswith("fresh_scan"):
+                    item["source"] = "import:json"
+        return data
     if args.scan_company:
         from fresh_scan import BOARDS, BOARD_FIXES, fetch_board
         specs = BOARDS.get(args.scan_company, []) + BOARD_FIXES.get(args.scan_company, [])
@@ -83,9 +93,7 @@ def main(argv: list[str] | None = None) -> int:
 
     discover = sub.add_parser("discover", help="filter, analyze, evaluate, and rank postings")
     discover.add_argument("--postings", help="JSON list of posting dictionaries")
-    discover.add_argument("--scan-company", help="scan one approved company board (network)")
-    discover.add_argument("--include-adjacent", action="store_true",
-                          help="surface related-title postings for full-JD review")
+    discover.add_argument("--scan-company", help="scan one company board (network)")
     discover.add_argument("--max-days", type=int, default=7)
     discover.add_argument("--today", default=None, help="YYYY-MM-DD override for tests")
     discover.add_argument("--allow-unknown-date", action="store_true")
@@ -174,6 +182,14 @@ def main(argv: list[str] | None = None) -> int:
     follow.add_argument("key")
     follow.add_argument("--note", default="")
 
+    sub.add_parser("process-approved", help="process approved current/ batch: prepare, fill, verify (never submits)")
+    reconcile = sub.add_parser("reconcile-email", aliases=["reconcile-gmail"],
+                               help="apply email confirmation evidence to tracker")
+    reconcile.add_argument("--evidence", required=True, help="structured evidence JSON file")
+    sub.add_parser("migrate-folders", help="migrate legacy history folders into job_search roots")
+    sub.add_parser("approved-batch", help="rescan job_search/current and list approved batch input")
+    sub.add_parser("archive", help="archive genuinely Applied job folders (explicit)")
+
     sub.add_parser("status", help="workflow state overview")
 
     args = parser.parse_args(argv)
@@ -183,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "discover":
         postings = _load_postings(args)
         result = workflow_service.discover_jobs(
-            root, postings, include_adjacent=args.include_adjacent,
+            root, postings,
             max_days=args.max_days, today=args.today,
             require_fresh=not args.allow_unknown_date,
         )
@@ -280,6 +296,26 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result.get("ok") else 1
     if args.command == "follow-up":
         result = workflow_service.follow_up(root, args.key, note=args.note)
+        _emit(result)
+        return 0 if result.get("ok") else 1
+    if args.command == "process-approved":
+        result = workflow_service.process_approved_batch(root, progress=print)
+        _emit(result)
+        return 0 if result.get("ok") else 1
+    if args.command in ("reconcile-email", "reconcile-gmail"):
+        result = workflow_service.reconcile_gmail_evidence(root, args.evidence)
+        _emit(result)
+        return 0 if result.get("ok") else 1
+    if args.command == "migrate-folders":
+        result = workflow_service.migrate_legacy_job_folders(root)
+        _emit(result)
+        return 0 if result.get("ok") else 1
+    if args.command == "approved-batch":
+        result = workflow_service.approved_batch_from_folders(root)
+        _emit(result)
+        return 0 if result.get("ok") else 1
+    if args.command == "archive":
+        result = workflow_service.archive_applied_opportunities(root)
         _emit(result)
         return 0 if result.get("ok") else 1
     if args.command == "status":

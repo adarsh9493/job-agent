@@ -40,7 +40,7 @@ def validate_state(state, expected_mode=None):
     errors = []
     schema_version = state.get("schema_version")
     if not _is_nonnegative_integer(schema_version):
-        errors.append("schema_version must be a non-negative integer; run migrate_state.py --apply")
+        errors.append("schema_version must be a non-negative integer; run checkpoint.py init")
     elif schema_version != SCHEMA_VERSION:
         errors.append(f"unsupported schema_version {schema_version}; expected {SCHEMA_VERSION}")
 
@@ -392,7 +392,7 @@ def main(argv=None):
         "--state",
         type=Path,
         default=DEFAULT_STATE,
-        help="checkpoint JSON path (default: my_profile/runtime/state.json)",
+        help="checkpoint JSON path (default: my_profile/secrets/runtime/state.json)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     validate_command = commands.add_parser("validate", help="validate checkpoint structure")

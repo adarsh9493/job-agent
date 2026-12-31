@@ -1,10 +1,10 @@
 """Render and verify every job folder that has a `tailoring.json`.
 
-    python scripts/tailoring/build_all.py                  # every job in applications/history/current
+    python scripts/tailoring/build_all.py                  # every job in job_search/current
     python scripts/tailoring/build_all.py <job key> ...    # specific jobs (current or archive)
 
 Each job's configuration is read from `<job folder>/tailoring.json`; the shared master-derived
-content comes from `my_profile/career/resume/tailoring-base.json`. Nothing is invented: `gen.py`
+content comes from `my_profile/secrets/resume/tailoring-base.json`. Nothing is invented: `gen.py`
 renders only the content in those two files.
 """
 import os
@@ -21,7 +21,7 @@ for entry in (HERE, RUNTIME_DIR):
 import gen  # noqa: E402  (sibling module)
 import cli_privacy  # noqa: E402
 from file_ops import publish_file  # noqa: E402
-from profile_paths import generated_cover_letters, generated_resumes  # noqa: E402
+
 
 RENDER = os.path.join(HERE, "render_pdf.py")
 VERIFY = os.path.join(HERE, "verify_pdf.py")
@@ -51,17 +51,20 @@ def main():
     if len(name_parts) < 2:
         print("Profile legal name must include first and last name", file=sys.stderr)
         return 2
-    file_stem = f"{name_parts[0]}_{name_parts[-1]}"
+    file_stem = f"{name_parts[0].title()}_{name_parts[-1].title()}"
 
     for cfg in configs:
         key = cfg["key"]
-        folder = apps / cfg["folder"]
+        # Render into the folder that actually holds this tailoring.json
+        # (job_search/current, legacy history/current, archive, …), falling
+        # back to the legacy apps root only for configs without a known folder.
+        folder = Path(cfg["_job_folder"]) if cfg.get("_job_folder") else apps / cfg["folder"]
         os.makedirs(folder, exist_ok=True)
         rh = Path(gen.TEMP) / f"resume_{key}.html"
         ch = Path(gen.TEMP) / f"cover_{key}.html"
         os.makedirs(gen.TEMP, exist_ok=True)
         rpdf = folder / f"{file_stem}_Resume.pdf"
-        cpdf = folder / f"{file_stem}_CoverLetter.pdf"
+        cpdf = folder / f"{file_stem}_Cover_Letter.pdf"
         temp_rpdf = Path(gen.TEMP) / f"resume_{key}.pdf"
         temp_cpdf = Path(gen.TEMP) / f"cover_{key}.pdf"
 
@@ -92,12 +95,8 @@ def main():
                 return result.returncode
             publish_file(temp_rpdf, rpdf)
             publish_file(temp_cpdf, cpdf)
-            generated_rpdf = generated_resumes() / cfg["folder"] / rpdf.name
-            generated_cpdf = generated_cover_letters() / cfg["folder"] / cpdf.name
-            generated_rpdf.parent.mkdir(parents=True, exist_ok=True)
-            generated_cpdf.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(rpdf, generated_rpdf)
-            shutil.copyfile(cpdf, generated_cpdf)
+            # Tailored PDFs live only in the job folder (named by the
+            # builder); there is no generated/ mirror copy.
             print("-" * 80)
         finally:
             rh.unlink(missing_ok=True)

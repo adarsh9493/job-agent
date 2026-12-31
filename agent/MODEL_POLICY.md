@@ -19,7 +19,7 @@ Deterministic work. A script does the real work; the model only calls it and rea
 | Archive, checkpoint | `scripts/runtime/archive.py`, `checkpoint.py` |
 | Workflow orchestration/review | `scripts/runtime/workflow.py` |
 | Mail watch | `scripts/runtime/mail.py` |
-| URL allowlist, pre-submit gate | `scripts/runtime/guard.py`, `presubmit.py` |
+| Submission gate (both mandatory checks) | `scripts/runtime/workflow.py` (`submission-review`), `scripts/runtime/auto_apply.py` |
 
 ## Heavy tier - stronger model
 
@@ -38,6 +38,6 @@ Judgement that cannot be reduced to a script. Never guess: if the answer is not 
 
 1. Try the free tier first. Move to a paid model only when the free quota is exhausted or the task
    is in the heavy table.
-2. Never let a model decide a hard rule. `guard.py` and `presubmit.py` enforce them in code.
+2. Never let a model decide a hard rule. Workflow `submission-review` blockers/mandatory checks and the browser runner's final mandatory checks enforce them in code.
 3. A model switch mid-job is safe: `boot.py` reports the current phase, and the run resumes there.
 4. Log the model tier used for heavy decisions in the job folder notes.

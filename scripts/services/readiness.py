@@ -15,6 +15,7 @@ from . import (  # noqa: E402
     privacy,
     profile_service,
     resume_service,
+    scanning_service,
     storage,
     tracker_service,
 )
@@ -70,7 +71,6 @@ def build_readiness_report(root=None) -> dict:
     }
     preference_data = preferences_service.load_preferences(root) if profile else {}
     preference_validation = preferences_service.validate_preferences(preference_data)
-    companies = preferences_service.companies_status(root)
     resume = resume_service.resume_status(root)
     answers = answer_bank_service.summary(root=root)
     tracker = tracker_service.validate_tracker(root)
@@ -99,7 +99,7 @@ def build_readiness_report(root=None) -> dict:
     elif resume.get("unconfirmed_review"):
         profile_op = _operation(
             NEEDS_REVIEW, "resume extraction is awaiting user confirmation",
-            "review career/resume/resume-review.json and run onboarding confirm-resume --approve",
+            "review secrets/resume/resume-review.json and run onboarding confirm-resume --approve",
         )
     elif not identity_ready:
         profile_op = _operation(
@@ -142,20 +142,31 @@ def build_readiness_report(root=None) -> dict:
                 READY, "master resume and profile identity are ready for tailoring",
             )
 
-    # Job scanning depends on an approved company list only; missing answer bank/tracker/
-    # preferences do not block it.
-    if companies["status"] == INVALID:
-        scanning_op = _operation(INVALID, companies.get("error", "approved company list invalid"),
-                                 "fix career/preferences/companies.md")
-    elif companies["status"] != READY:
-        scanning_op = _operation(
-            MISSING, companies.get("message", "no approved companies yet"),
-            "add target companies in career/preferences/companies.md or run company research",
-        )
+    # Job scanning prerequisites: usable job-board sources (built-in registry or
+    # profile-defined boards) and valid preferences. There is no company
+    # whitelist — legacy company files never block scanning — and missing
+    # answer bank/tracker do not block scanning.
+    if preference_validation.get("status") == INVALID:
+        scanning_op = _operation(INVALID, "job preferences are invalid",
+                                 "fix invalid preference value types")
     else:
-        scanning_op = _operation(
-            READY, f"{companies['company_count']} approved companies available for scanning",
-        )
+        try:
+            source_count = len(scanning_service.available_board_keys(root))
+        except Exception:
+            source_count = 0
+        if not source_count:
+            scanning_op = _operation(
+                MISSING,
+                "no usable job-board sources (no built-in adapters and no "
+                "profile-defined boards)",
+                "register a job board in secrets/preferences/job-boards.json "
+                "or restore the built-in board adapters",
+            )
+        else:
+            scanning_op = _operation(
+                READY, f"{source_count} scanning sources available "
+                       "(built-in and profile-defined boards; nationwide US discovery)",
+            )
 
     # Answer Bank automatic reuse readiness.
     if answers["status"] == MISSING:
@@ -295,12 +306,6 @@ def build_readiness_report(root=None) -> dict:
                 "errors": preference_validation["errors"],
                 "warnings": preference_validation["warnings"],
                 "empty": preference_validation["empty"],
-            },
-            "approved_companies": {
-                "status": companies["status"],
-                "company_count": companies["company_count"],
-                "valid": companies["valid"],
-                "message": companies.get("message", ""),
             },
             "tracker": {
                 "status": tracker["status"],

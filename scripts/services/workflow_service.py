@@ -182,6 +182,9 @@ def _valid_resume_data(resume) -> bool:
             return False
     if "generated_files" in resume and not _valid_string_list(resume.get("generated_files")):
         return False
+    if "tailoring_brief" in resume and resume.get("tailoring_brief") is not None \
+            and not isinstance(resume.get("tailoring_brief"), dict):
+        return False
     if "previous_versions" in resume:
         versions = resume.get("previous_versions")
         if not isinstance(versions, list):
@@ -222,6 +225,22 @@ def _valid_legal_confirmations(legal) -> bool:
             if field in record and not isinstance(record.get(field), str):
                 return False
     return True
+
+
+def _answer_display_text(value) -> str:
+    """Form-display text for structured Answer Bank values.
+
+    The txt Answer Bank stores typed values (bool/number/list/dict); workflow
+    question records persist display strings only. Booleans map to the
+    Yes/No form options they represent.
+    """
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, (list, tuple)):
+        return ", ".join(_answer_display_text(item) for item in value)
+    if isinstance(value, dict):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return str(value)
 
 
 def _valid_question_record(record) -> bool:
@@ -422,8 +441,6 @@ def _valid_last_discovery_data(last) -> bool:
     if "filters" in last:
         filters = last.get("filters")
         if not isinstance(filters, dict):
-            return False
-        if "include_adjacent" in filters and not isinstance(filters.get("include_adjacent"), bool):
             return False
         if "require_fresh" in filters and not isinstance(filters.get("require_fresh"), bool):
             return False
@@ -738,6 +755,15 @@ def load_workflow_state(root=None) -> dict:
     valid_opportunities = {}
     salvaged = not top_level_valid
     for key, entry in opportunities.items():
+        # Salvage structured (bool/list/dict) legacy answers into display
+        # text instead of dropping the whole entry over one record field.
+        if isinstance(entry, dict) and isinstance(entry.get("questions"), list):
+            for record in entry["questions"]:
+                if isinstance(record, dict):
+                    for _field in ("proposed_answer", "answer"):
+                        _v = record.get(_field)
+                        if _v is not None and not isinstance(_v, str):
+                            record[_field] = _answer_display_text(_v)
         if isinstance(key, str) and _valid_opportunity_entry(entry):
             valid_opportunities[key] = entry
         else:
@@ -861,6 +887,207 @@ def _folder_name(job: dict, today: date, root=None) -> str:
     return "_".join(parts)
 
 
+def _job_search_roots(root=None, *, include_legacy: bool = True) -> list[Path]:
+    """Folder roots in resolution priority order (new roots first, legacy last)."""
+    roots = [
+        profile_paths.job_search_current_dir(root),
+        profile_paths.job_search_rejected_dir(root),
+        profile_paths.job_search_archive_dir(root),
+    ]
+    if include_legacy:
+        roots += [profile_paths.current_dir(root), profile_paths.archive_dir(root)]
+    return roots
+
+
+def _ensure_job_search_roots(root=None) -> list[Path]:
+    roots = [
+        profile_paths.job_search_current_dir(root),
+        profile_paths.job_search_rejected_dir(root),
+        profile_paths.job_search_archive_dir(root),
+    ]
+    for directory in roots:
+        directory.mkdir(parents=True, exist_ok=True)
+    return roots
+
+
+def _find_folder_by_name(folder_name: str, root=None) -> Path | None:
+    if not folder_name:
+        return None
+    for base in _job_search_roots(root):
+        candidate = base / folder_name
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def _find_folder_by_key(key, root=None) -> Path | None:
+    """Legacy fallback: locate a folder by opportunity_key via a pre-existing
+    ``job.json`` manifest. Minimal folders carry no manifest; primary
+    resolution is by stored pointer / deterministic folder name in state."""
+    wanted = str(key or "").strip()
+    if not wanted:
+        return None
+    for base in _job_search_roots(root):
+        if not base.is_dir():
+            continue
+        for folder in sorted(base.iterdir()):
+            if not folder.is_dir():
+                continue
+            manifest = storage.read_json(folder / "job.json", default=None)
+            if isinstance(manifest, dict) and str(manifest.get("opportunity_key") or "") == wanted:
+                return folder
+    return None
+
+
+def _application_url_for(job: dict):
+    """Best-known direct application URL for a posting, or None (never invented)."""
+    url = str(job.get("url") or "").strip()
+    if not url:
+        return None
+    try:
+        from . import browser_application_service as _browser  # lazy: avoids import cycle
+
+        derived = _browser.application_form_url(url)
+    except Exception:
+        derived = url
+    if derived != url:
+        return derived
+    try:
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        path = (parts.path or "").lower()
+    except Exception:
+        return None
+    if "/apply" in path:
+        return url
+    if "greenhouse" in host and "/jobs/" in path:
+        return url  # Greenhouse form is embedded on the posting page
+    return None
+
+
+def _in_rejected_root(folder: Path, root=None) -> bool:
+    try:
+        return Path(folder).resolve().parent == profile_paths.job_search_rejected_dir(root).resolve()
+    except OSError:
+        return Path(folder).parent == profile_paths.job_search_rejected_dir(root)
+
+
+def _possible_repost(job: dict, root=None):
+    """Flag a new requisition resembling a rejected one (same company/title/location).
+
+    Primary source is centralized workflow state (minimal folders carry no
+    manifest); legacy rejected-folder ``job.json`` manifests remain a
+    read-only fallback for folders predating minimal folders.
+    """
+    company = _company_key(job.get("company") or "")
+    title = job_normalization.normalized_title(job.get("title") or "")
+    location = job_normalization.normalized_location(job.get("location") or "")
+    job_id = job_normalization.normalized_job_id(job.get("job_id") or "")
+    if not company or not title or not job_id:
+        return None
+    rejected_root = profile_paths.job_search_rejected_dir(root)
+    try:
+        known_state = load_workflow_state(root)
+    except Exception:
+        known_state = {}
+    for other in (known_state.get("opportunities") or {}).values():
+        if not isinstance(other, dict):
+            continue
+        other_job = other.get("job") if isinstance(other.get("job"), dict) else {}
+        other_id = job_normalization.normalized_job_id(other_job.get("job_id") or "")
+        if not other_id or other_id == job_id:
+            continue
+        if _company_key(other_job.get("company") or "") != company:
+            continue
+        if job_normalization.normalized_title(other_job.get("title") or "") != title:
+            continue
+        other_loc = job_normalization.normalized_location(other_job.get("location") or "")
+        if location and other_loc and other_loc != location:
+            continue
+        stored = str(other.get("folder") or "")
+        resolved = _find_folder_by_name(Path(stored).name, root) if stored else None
+        target = resolved or (Path(stored) if stored else None)
+        if target is None or not _in_rejected_root(target, root):
+            continue
+        return {
+            "rejected_job_id": other_job.get("job_id"),
+            "rejected_folder": str(target),
+            "reason": "same employer/title/location as a rejected job with a different requisition ID",
+        }
+    if not rejected_root.is_dir():
+        return None
+    for folder in sorted(rejected_root.iterdir()):
+        if not folder.is_dir():
+            continue
+        manifest = storage.read_json(folder / "job.json", default=None)
+        if not isinstance(manifest, dict):
+            continue
+        other_id = job_normalization.normalized_job_id(manifest.get("job_id") or "")
+        if not other_id or other_id == job_id:
+            continue  # same requisition (handled by dedupe) or unidentifiable
+        if _company_key(manifest.get("company") or "") != company:
+            continue
+        if job_normalization.normalized_title(manifest.get("title") or "") != title:
+            continue
+        other_loc = job_normalization.normalized_location(manifest.get("location") or "")
+        if location and other_loc and other_loc != location:
+            continue
+        return {
+            "rejected_job_id": manifest.get("job_id"),
+            "rejected_folder": str(folder),
+            "reason": "same employer/title/location as a rejected job with a different requisition ID",
+        }
+    return None
+
+
+def _ensure_discovery_folder(state: dict, entry: dict, root=None, today=None,
+                             *, is_new: bool = False) -> Path:
+    """Create/reuse the review folder for a freshly discovered entry (no documents).
+
+    Folders already in rejected/archive are left untouched; a first-seen job
+    resembling a rejected one is flagged ``possible_repost`` on the entry.
+    """
+    today = today or date.today()
+    folder = _resolve_folder(entry, root, today)
+    rejected_root = profile_paths.job_search_rejected_dir(root)
+    archive_roots = {profile_paths.job_search_archive_dir(root).resolve(),
+                     profile_paths.archive_dir(root).resolve()}
+    try:
+        folder_resolved = folder.resolve()
+    except OSError:
+        folder_resolved = folder
+    in_rejected = False
+    in_archive = False
+    try:
+        in_rejected = folder_resolved.is_relative_to(rejected_root.resolve())
+    except Exception:
+        in_rejected = str(folder).startswith(str(rejected_root))
+    try:
+        in_archive = any(folder_resolved.is_relative_to(p) for p in archive_roots)
+    except Exception:
+        in_archive = str(folder).startswith(str(profile_paths.job_search_archive_dir(root)))
+    if folder.exists():
+        if in_rejected or in_archive:
+            entry["folder"] = str(folder)
+            return folder
+        # Minimal folders refresh their two files; legacy folders are left
+        # byte-for-byte untouched (no report/manifest files are added).
+        _refresh_minimal_job_files(entry, folder, root)
+        entry["folder"] = str(folder)
+        return folder
+    if is_new and not entry.get("possible_repost"):
+        repost = _possible_repost(entry.get("job") or {}, root)
+        if repost:
+            entry["possible_repost"] = repost
+    _ensure_job_search_roots(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    _write_job_artifacts(entry, folder, root)
+    entry["folder"] = str(folder)
+    return folder
+
+
 def _company_key(name: str) -> str:
     try:
         from sweep import key as sweep_key
@@ -923,6 +1150,11 @@ def _duplicate_info(job: dict, root=None, ignore_folder=None) -> dict:
             match_kind = job_normalization.identity_match_kind(job, row_job)
             if not match_kind:
                 continue
+            # Only genuine post-submission statuses count as already applied;
+            # manual/blocked/failed/review rows remain discoverable/retryable.
+            if str(row.get("status") or "").strip() not in (
+                    "Applied", "Interview", "Offer", "Rejected"):
+                continue
             return {
                 "duplicate": True,
                 "source": "tracker",
@@ -938,13 +1170,33 @@ def _duplicate_info(job: dict, root=None, ignore_folder=None) -> dict:
             }
     except Exception:
         pass
+    # Centralized state (minimal folders have no manifest): a known job whose
+    # folder currently sits in rejected/ was user-rejected and must not be
+    # rediscovered into current/.
+    try:
+        known_state = load_workflow_state(root)
+    except Exception:
+        known_state = {}
+    for other in (known_state.get("opportunities") or {}).values():
+        if not isinstance(other, dict):
+            continue
+        other_job = other.get("job") if isinstance(other.get("job"), dict) else {}
+        if not job_normalization.jobs_identity_match(job, other_job):
+            continue
+        stored = str(other.get("folder") or "")
+        if not stored:
+            continue
+        resolved = _find_folder_by_name(Path(stored).name, root)
+        target = resolved or Path(stored)
+        if _in_rejected_root(target, root):
+            return {"duplicate": True, "source": "job_folder", "folder": str(target)}
     ignore_path = None
     if ignore_folder:
         try:
             ignore_path = Path(ignore_folder).resolve()
         except OSError:
             ignore_path = Path(ignore_folder)
-    for directory in (profile_paths.current_dir(root), profile_paths.archive_dir(root)):
+    for directory in _job_search_roots(root):
         if not directory.is_dir():
             continue
         for folder in directory.iterdir():
@@ -964,11 +1216,24 @@ def _duplicate_info(job: dict, root=None, ignore_folder=None) -> dict:
                     "company": meta.get("company", ""),
                     "title": meta.get("title") or meta.get("job_title") or "",
                     "job_id": meta.get("job_id", ""),
-                    "url": meta.get("url") or meta.get("job_url") or "",
+                    "url": (meta.get("url") or meta.get("job_url")
+                            or meta.get("posting_url") or ""),
                     "location": meta.get("location", ""),
                     "posted": meta.get("posted", ""),
                 }
                 if job_normalization.jobs_identity_match(job, meta_job):
+                    # Recovery: a folder whose key is absent from workflow
+                    # state (e.g. after state corruption/loss) is not a
+                    # duplicate — rediscovery recreates the entry (same
+                    # deterministic key) and reuses this folder.
+                    man_key = str(meta.get("opportunity_key") or "")
+                    if man_key:
+                        try:
+                            known = load_workflow_state(root).get("opportunities", {})
+                        except Exception:
+                            known = {}
+                        if man_key not in known:
+                            continue
                     return {"duplicate": True, "source": "job_folder", "folder": str(folder)}
     return {"duplicate": False, "tracker_missing": tracker_missing}
 
@@ -986,24 +1251,25 @@ def _excluded_by_preferences(job: dict, preferences: dict, jd_text: str) -> str 
     return None
 
 
-def _title_filter(title: str, include_adjacent: bool):
+def _title_filter(title: str, target_titles=None):
+    """Approved-target-titles-only filter (no generic fallback)."""
     from fresh_scan import classify_title
-    info = classify_title(title)
+
+    info = classify_title(title, target_titles=target_titles)
     if info["scope"] == "excluded":
         return f"title excluded ({info['reason']})"
-    if info["scope"] == "adjacent" and not include_adjacent:
-        return "adjacent-title (enable --include-adjacent for full-JD review)"
     return None
 
 
-def _approval_matches(job: dict, approved_companies: list[str]) -> bool:
-    if not approved_companies:
+def _job_location_excluded(job: dict, preferences: dict) -> bool:
+    """Nationwide-US gate: clearly non-US locations are excluded."""
+    try:
+        from fresh_scan import _location_excluded
+
+        return bool(_location_excluded(job.get("location") or "",
+                                       preferences.get("locations") or []))
+    except Exception:
         return False
-    wanted = _company_key(job.get("company", ""))
-    if not wanted:
-        return False
-    return any(_company_key(name) == wanted or wanted in _company_key(name) or
-               _company_key(name) in wanted for name in approved_companies)
 
 
 def _initial_stage(match_result: dict) -> tuple[str, list[str]]:
@@ -1073,7 +1339,7 @@ def _jd_meta_record(existing: dict | None, text: str, incoming: dict | None = No
     now = _now()
     meta = dict(existing) if isinstance(existing, dict) else {}
     incoming = incoming if isinstance(incoming, dict) else {}
-    source = incoming.get("source") or meta.get("source") or ("scanner" if text else "none")
+    source = incoming.get("source") or meta.get("source") or ("unknown" if text else "none")
     result = {
         "source": source,
         "updated_at": now if text else meta.get("updated_at", ""),
@@ -1400,7 +1666,7 @@ def _upsert_entry(state: dict, job: dict, jd_text: str, match_result: dict,
 
 
 @_serialized_workflow_mutation
-def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=7,
+def discover_jobs(root=None, postings=None, *, max_days=7,
                   today=None, require_fresh=True, jd_fetcher=None, scanner=None,
                   companies=None, profile=None, preferences=None,
                   candidate_evidence=None, scan_report=None) -> dict:
@@ -1418,6 +1684,9 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
         return {"ok": False, "error": "postings must be a list", "opportunities": [],
                 "filtered": [], "omitted": []}
     today = _parse_date(today) or date.today()
+    # Establish job_search roots and migrate any legacy history folders first
+    # (idempotent; core form runs under discover's existing mutation lock).
+    _migrate_legacy_job_folders(root)
     if isinstance(scan_report, dict):
         scan_report = privacy.redact_sensitive(scan_report, root=root)
     read = profile_service.read_profile(root)
@@ -1427,16 +1696,24 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
     if preferences is None:
         preferences = preferences_service.load_preferences(root) if profile_valid else {}
     preferences = preferences if isinstance(preferences, dict) else {}
-    approved = list(companies) if companies is not None else \
-        preferences_service.approved_companies(root)
+    # Definitive behavior: no company whitelist. The legacy `companies`
+    # parameter is accepted for caller compatibility and ignored.
+    target_titles = [
+        str(item).strip() for item in (preferences.get("target_titles") or [])
+        if str(item).strip()
+    ]
+    if not target_titles:
+        return {"ok": False,
+                "error": "target_titles is empty; configure the approved position "
+                         "titles in profile preferences before discovery",
+                "opportunities": [], "ranked": [], "omitted": [], "filtered": [],
+                "warnings": ["target_titles is empty; discovery was not run"]}
     if candidate_evidence is None:
         candidate_evidence = evidence_service.load_candidate_evidence(root)
     warnings = []
     if not profile_valid:
         warnings.append("profile.json is missing or invalid; complete onboarding before relying "
                         "on match results")
-    if not approved:
-        warnings.append("no approved companies configured; all postings are filtered out")
     if candidate_evidence.get("warnings"):
         for warning in candidate_evidence["warnings"]:
             text = privacy.redact_text(str(warning).strip(), root=root)
@@ -1486,7 +1763,8 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
         )
         if record_incomplete:
             quality["incomplete"] += 1
-        job["source"] = job.get("source") or "scanner"
+        # Postings without provenance are imports, not verified scanner results.
+        job["source"] = job.get("source") or "imported"
         title = str(job.get("title") or "")
         existing_key, existing_entry = _existing_state_entry(state, job)
         incoming_jd = str(job.get("jd_text") or job.get("description") or "")
@@ -1519,9 +1797,6 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
                 )
         job["jd_text"] = jd_text
 
-        if not _approval_matches(job, approved):
-            filtered.append({"job": job, "reason": "company not in approved list"})
-            continue
         exclusion = _excluded_by_preferences(job, preferences, jd_text)
         if exclusion:
             filtered.append({"job": job, "reason": exclusion})
@@ -1535,9 +1810,13 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
             filtered.append({"job": job,
                              "reason": f"older than {max_days} days (posted {posted.isoformat()})"})
             continue
-        title_reason = _title_filter(title, include_adjacent)
+        title_reason = _title_filter(title, target_titles=target_titles)
         if title_reason:
             filtered.append({"job": job, "reason": title_reason})
+            continue
+        if _job_location_excluded(job, preferences):
+            filtered.append({"job": job,
+                             "reason": "non-US location (nationwide US search)"})
             continue
         if any(job_normalization.jobs_identity_match(job, seen) for seen in seen_jobs):
             quality["duplicates"] += 1
@@ -1549,7 +1828,8 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
                 job["key"] = existing_key
             entry = _upsert_entry(
                 state, job, jd_text, {}, root=root, today=today,
-                jd_meta={"source": "scanner"} if jd_text and not reuse_existing_jd else None,
+                jd_meta={"source": job.get("source") or "imported"}
+                if jd_text and not reuse_existing_jd else None,
             )
             protected_keys.add(existing_key or entry.get("key")
                                or opportunity_key(job, root=root))
@@ -1582,9 +1862,25 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
             match_result["job"]["url"] = job["url"]
         jd_meta = None
         if jd_text and not reuse_existing_jd:
-            jd_meta = {"source": "scanner"}
+            jd_meta = {"source": job.get("source") or "imported"}
         entry = _upsert_entry(state, job, jd_text, match_result, root=root, today=today,
                               jd_meta=jd_meta)
+        # Review-folder lifecycle: every eligible discovery gets/reuses exactly
+        # one folder under job_search/current containing only
+        # job_description.txt + job_posting.url (identity/state is centralized
+        # in runtime/workflow.json; legacy job.json manifests are read-only
+        # compatibility). Discovery only — no documents are started here.
+        folder = _ensure_discovery_folder(
+            state, entry, root, today, is_new=existing_entry is None)
+        if entry.get("possible_repost"):
+            repost = entry["possible_repost"]
+            warnings.append(
+                "possible repost: " + str(job.get("company") or "")
+                + " / " + str(job.get("title") or "")
+                + " resembles rejected requisition "
+                + str(repost.get("rejected_job_id") or "unknown")
+                + " (new requisition " + str(job.get("job_id") or "unknown")
+                + "); flagged for review, not auto-rejected or approved")
         results.append(copy.deepcopy(entry["match"]))
         state["opportunities"][entry["key"]]["match"]["workflow_state"] = entry["state"]
 
@@ -1610,8 +1906,9 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
         "warnings": warnings,
         "tracker_missing": tracker_missing,
         "quality": quality,
-        "filters": {"include_adjacent": include_adjacent, "max_days": max_days,
-                    "require_fresh": require_fresh},
+        "filters": {"max_days": max_days,
+                    "require_fresh": require_fresh,
+                    "target_titles_count": len(target_titles)},
     }
     if isinstance(scan_report, dict):
         state["last_discovery"]["scan_report"] = copy.deepcopy(scan_report)
@@ -1624,6 +1921,10 @@ def discover_jobs(root=None, postings=None, *, include_adjacent=False, max_days=
         item = copy.deepcopy(result)
         item["workflow_key"] = key
         item["workflow_state"] = entry.get("state", STAGE_DISCOVERED)
+        if entry.get("folder"):
+            item["folder"] = entry["folder"]
+        if entry.get("possible_repost"):
+            item["possible_repost"] = copy.deepcopy(entry["possible_repost"])
         if not item.get("freshness"):
             item["freshness"] = _freshness_for(item.get("job", {}), max_days=max_days,
                                                today=today)
@@ -1772,6 +2073,10 @@ def attach_job_description(root=None, key=None, *, jd_text=None, jd_path=None,
                 state["opportunities"][job_key]["state"]
     state["omitted"] = omitted
     save_workflow_state(state, root)
+    try:
+        _refresh_minimal_job_files(entry, _resolve_folder(entry, root, today), root)
+    except Exception:
+        pass  # state is authoritative; a stale minimal copy must not fail attach
     ranked_item = next((item for item in ranked if item.get("workflow_key") == key), result)
     return {
         "ok": True,
@@ -1972,33 +2277,85 @@ def inspect_opportunity(root=None, key=None) -> dict:
 
 
 def _resolve_folder(entry: dict, root=None, today=None) -> Path:
+    """Resolve a job's folder by stored pointer, then by identity search.
+
+    A stored pointer that exists wins. A stale absolute pointer never wins
+    blindly: the actual folder is located by folder name, then by manifest
+    opportunity_key, across current/rejected/archive (new and legacy roots).
+    Only when nothing is found does a new folder under job_search/current
+    get derived from the stable folder name.
+    """
     today = today or date.today()
-    existing = entry.get("folder")
-    if existing:
-        path = Path(existing)
-        if path.is_absolute() or path.exists():
-            return path
-        return profile_paths.current_dir(root) / path
     job = entry.get("job") if isinstance(entry.get("job"), dict) else {}
-    if job.get("folder"):
-        path = Path(job["folder"])
-        if path.is_absolute() or path.exists():
+    stored = entry.get("folder") or job.get("folder")
+    if stored:
+        path = Path(stored)
+        if path.exists():
             return path
-        return profile_paths.current_dir(root) / path
-    return profile_paths.current_dir(root) / _folder_name(job, today, root=root)
+        if path.is_absolute():
+            found = _find_folder_by_name(path.name, root) or _find_folder_by_key(
+                entry.get("key") or job.get("key"), root)
+            if found is not None:
+                return found
+        else:
+            for base in _job_search_roots(root):
+                candidate = base / path
+                if candidate.exists():
+                    return candidate
+            found = _find_folder_by_name(path.name, root)
+            if found is not None:
+                return found
+    found = _find_folder_by_name(_folder_name(job, today, root=root), root) \
+        or _find_folder_by_key(entry.get("key") or job.get("key"), root)
+    if found is not None:
+        return found
+    return profile_paths.job_search_current_dir(root) / _folder_name(job, today, root=root)
+
 
 
 def _write_job_artifacts(entry: dict, folder: Path, root=None) -> dict:
+    """Write only the minimal visible job-folder files: JD text + posting URL.
+
+    All internal identity/match/question state lives in centralized
+    ``runtime/workflow.json``, never as per-job metadata files. Existing legacy report files
+    in a folder are left untouched (never deleted here). The single
+    documented builder dependency is ``tailoring.json``, written by
+    ``prepare_resume``/``save_tailoring_config`` because the build_all/gen
+    subprocess reads it from the job folder — the smallest safe exception;
+    every other preparation output is ``resume.pdf``/``cover_letter.pdf``.
+    """
+    folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     written = {}
-    if entry.get("jd_text"):
-        path = folder / "job-description.md"
-        path.write_text(entry["jd_text"], encoding="utf-8", newline="\n")
-        written["job_description"] = str(path)
-    analysis_path = folder / "match-analysis.json"
-    storage.write_json(analysis_path, entry.get("match", {}))
-    written["match_analysis"] = str(analysis_path)
+    jd_path = folder / "job_description.txt"
+    jd_path.write_text(str(entry.get("jd_text") or ""), encoding="utf-8", newline="\n")
+    written["job_description"] = str(jd_path)
+    url_path = folder / "job_posting.url"
+    url = str((entry.get("job") or {}).get("url") or "")
+    # Valid Windows Internet Shortcut format (plain URL text is rejected by
+    # Explorer as "shortcut is not valid").
+    shortcut = f"[InternetShortcut]\r\nURL={url}\r\n" if url else ""
+    url_path.write_text(shortcut, encoding="utf-8", newline="")
+    written["job_posting_url"] = str(url_path)
     return written
+
+
+def _refresh_minimal_job_files(entry: dict, folder: Path, root=None) -> bool:
+    """Refresh minimal files only on minimal-style folders.
+
+    Legacy folders (identified by a pre-existing ``job-description.md`` and
+    no minimal files) are left untouched so user-created work is never
+    overwritten by discovery/attach refreshes.
+    """
+    folder = Path(folder)
+    if not folder.is_dir():
+        return False
+    if ((folder / "job_description.txt").is_file()
+            or (folder / "job_posting.url").is_file()
+            or not (folder / "job-description.md").is_file()):
+        _write_job_artifacts(entry, folder, root)
+        return True
+    return False
 
 
 @_serialized_workflow_mutation
@@ -2045,10 +2402,46 @@ def _tailoring_brief(entry: dict, evidence: dict) -> dict:
         *result.get("mandatory_requirement_gaps", []),
         *result.get("preferred_qualification_gaps", []),
     ]))
+    job_for_analysis = entry.get("job", {}) if isinstance(entry.get("job"), dict) else {}
+    try:
+        _analysis = jd_analysis_service.analyze_job_description(
+            entry.get("jd_text") or "",
+            title=str(job_for_analysis.get("title") or ""),
+            company=str(job_for_analysis.get("company") or ""),
+            location=str(job_for_analysis.get("location") or ""),
+            url=str(job_for_analysis.get("url") or ""),
+            job_id=str(job_for_analysis.get("job_id") or ""),
+        )
+    except Exception:
+        _analysis = {}
+
+    def _bounded_texts(section, limit=12):
+        items = (section or {}).get("items") or [] if isinstance(section, dict) else []
+        return [
+            str(item.get("text")) for item in items[:limit]
+            if isinstance(item, dict) and item.get("text")
+        ]
+
+    _required = _analysis.get("required") or {}
+    _preferred = _analysis.get("preferred") or {}
+    job_analysis = {
+        "completeness": _analysis.get("analysis_completeness"),
+        "notes": list(_analysis.get("analysis_notes") or []),
+        "required_skills": list(_required.get("skills") or []),
+        "required_tools": list(_required.get("tools") or []),
+        "required_domain": list(_required.get("domain_knowledge") or []),
+        "required_experience": list(_required.get("experience") or []),
+        "preferred_skills": list(_preferred.get("skills") or []),
+        "preferred_domain": list(_preferred.get("domain_knowledge") or []),
+        "responsibilities": list(_analysis.get("responsibilities") or [])[:12],
+        "required_items": _bounded_texts(_required),
+        "preferred_items": _bounded_texts(_preferred),
+    }
     return {
         "schema_version": 1,
         "workflow_key": entry.get("key"),
         "job": copy.deepcopy(entry.get("job", {})),
+        "job_analysis": job_analysis,
         "verified_evidence": {
             "skills": list(evidence.get("skills", [])),
             "titles": list(evidence.get("titles", [])),
@@ -2151,6 +2544,286 @@ def validate_tailoring_config(config: dict, evidence: dict) -> dict:
     return result
 
 
+_SKILL_CATEGORY_KEYWORDS = (
+    ("Validation", ("valid", "regression", "hil", "sil", "v&v", "traceab", "defect",
+                    "triage", "hld", "poc", "stability", "test case", "scenario",
+                    "camera", "perception", "sensor fusion")),
+    ("Vehicle Networks & Protocols", ("can", "lin", "ethernet", "some/ip", "uds",
+                                      "doip", "autosar", "dds")),
+    ("Automation & Programming", ("python", "matlab", "simulink", "labview",
+                                  "automation", "script", "gherkin", "appium")),
+    ("Validation Tools", ("canoe", "canalyzer", "vehicle spy", "jenkins", "jira",
+                          "git", "doors", "testrail", "confluence", "nexus", "jfrog",
+                          "mx-suite", "mxvdev", "radmoon", "rad-galaxy", "valuecan",
+                          "pycharm")),
+    ("Embedded Platforms", ("qnx", "android", "aosp", "embedded", "ecu", "multi-os",
+                            "vhal", "ivi", "infotainment", "connectivity")),
+    ("Systems & Quality", ("requirement", "rca", "fault", "fishbone", "iso 26262",
+                            "fmvss", "signal monitoring", "sensor")),
+)
+_SKILL_FRAGMENT_PREFIXES = (
+    "validation tools:", "engineering tools:", "automation & programming:",
+    "automation and programming:", "vehicle networks & protocols:",
+    "embedded platforms:", "systems & quality:", "automotive validation:",
+    "ai-assisted engineering:",
+)
+_TERM_DISPLAY = {
+    "hil": "HIL", "sil": "SIL", "adas": "ADAS", "ecu": "ECU", "ivI": "IVI",
+    "iso 26262": "ISO 26262", "v&v": "V&V",
+}
+
+
+def _clean_skill_fragment(fragment) -> str:
+    text = " ".join(str(fragment or "").split()).strip(" ,")
+    lowered = text.casefold()
+    for prefix in _SKILL_FRAGMENT_PREFIXES:
+        if lowered.startswith(prefix):
+            return text[len(prefix):].strip(" :")
+    return text
+
+
+def _jd_overlap(text, jd_tokens: set) -> int:
+    return len(experience_model.relevance_tokens(str(text or "")) & jd_tokens)
+
+
+def _detail_sentence(detail, limit: int = 260) -> str:
+    text = " ".join(str(detail or "").replace("\u2022", " ").split()).strip()
+    if len(text) > limit:
+        cut = text[:limit]
+        boundary = max(cut.rfind(". "), cut.rfind(", "))
+        text = cut[:boundary + 1] if boundary > 80 else cut.rstrip()
+    if text and not text.endswith("."):
+        text += "."
+    return text
+
+
+def build_tailoring_config(entry: dict, evidence: dict) -> dict:
+    """Build a JD-driven tailoring config from verified evidence only.
+
+    Analyzes the stored job description, maps its requirements to verified
+    skills/projects, and produces a job-specific summary, grouped skills,
+    cover letter, and relevance-ordered project list. Every technical term
+    is drawn from evidence-supported vocabulary (enforced again by
+    ``validate_tailoring_config``); no facts are invented.
+    """
+    job = entry.get("job", {}) if isinstance(entry.get("job"), dict) else {}
+    jd_text = str(entry.get("jd_text") or "")
+    jd_tokens = experience_model.relevance_tokens(jd_text)
+    titles = [t for t in (evidence.get("titles") or []) if isinstance(t, str) and t.strip()]
+    title0 = titles[0] if titles else "Candidate"
+
+    supported_terms: list[str] = []
+    for term in (
+        jd_analysis_service.terms_in(jd_text, jd_analysis_service.DOMAIN_TERMS)
+        + jd_analysis_service.terms_in(jd_text, jd_analysis_service.TECH_TERMS)
+    ):
+        if term not in supported_terms and matching_service._has_term(evidence, term):
+            supported_terms.append(term)
+    supported_terms.sort(key=lambda t: -jd_text.casefold().count(t.casefold()))
+    jd_low = jd_text.casefold()
+    supported_folded = {t.casefold() for t in supported_terms}
+
+    def _supported(term: str) -> bool:
+        return term in supported_folded or matching_service._has_term(evidence, term)
+
+    display_terms = []
+    if _supported("adas") and "adas" in jd_low:
+        display_terms.append("ADAS validation")
+    if _supported("infotainment") and "infotainment" in jd_low:
+        display_terms.append("infotainment validation")
+    if "validation" in supported_folded and not any(
+        "validation" in phrase for phrase in display_terms
+    ):
+        display_terms.append(
+            "automotive validation" if "automotive" in supported_folded else "validation"
+        )
+    if _supported("integration") and "integration" in jd_low:
+        display_terms.append("vehicle integration")
+    if _supported("hil") and "hil" in jd_low:
+        display_terms.append("HIL testing")
+    if _supported("simulation") and "simulation" in jd_low:
+        display_terms.append("simulation")
+    if _supported("camera") and "camera" in jd_low:
+        display_terms.append("camera systems")
+    display_terms = display_terms[:3]
+    master_summary = " ".join(str(evidence.get("professional_summary") or "").split()).strip()
+    if master_summary:
+        # Preserve the confirmed master-resume summary substance verbatim;
+        # tailoring emphasis lives in skills/experience ordering and cover.
+        summary = master_summary
+    elif display_terms:
+        joined = (
+            display_terms[0] if len(display_terms) == 1
+            else ", ".join(display_terms[:-1]) + f" and {display_terms[-1]}"
+        )
+        subject = titles[0] if titles else "Professional"
+        summary = f"{subject} with experience in {joined}."
+    else:
+        summary = "Professional summary to be completed from confirmed profile evidence."
+
+    # Preserve the full confirmed skill inventory: use the master-resume
+    # category groups as stored (evidence.skill_groups / parse_skill_groups)
+    # and only reorder categories/items by JD relevance. Nothing is dropped
+    # for low keyword overlap. Flat ungrouped inventories fall back to
+    # keyword categories, still preserving every item.
+    skill_groups = evidence.get("skill_groups")
+    if not (isinstance(skill_groups, list) and skill_groups):
+        try:
+            skill_groups = evidence_service.parse_skill_groups(evidence.get("skills") or [])
+        except Exception:
+            skill_groups = []
+    group_rows = []
+    for group_index, group in enumerate(skill_groups or []):
+        if isinstance(group, (list, tuple)) and len(group) == 2:
+            label, items = str(group[0]), list(group[1] or [])
+        elif isinstance(group, dict):
+            label = str(group.get("label") or group.get("name") or "Skills")
+            items = list(group.get("items") or group.get("skills") or [])
+        else:
+            continue
+        scored = [
+            (_jd_overlap(str(item), jd_tokens), order, _clean_skill_fragment(item))
+            for order, item in enumerate(items) if _clean_skill_fragment(item)
+        ]
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        if scored:
+            group_rows.append((label, sum(i[0] for i in scored), group_index, scored))
+    if len(group_rows) == 1 and group_rows[0][0] == "Skills":
+        grouped: dict[str, list[tuple[int, int, str]]] = {
+            name: [] for name, _ in _SKILL_CATEGORY_KEYWORDS
+        }
+        extras: list[tuple[int, int, str]] = []
+        for _score, order, cleaned in group_rows[0][3]:
+            lowered = cleaned.casefold()
+            category = None
+            for name, keywords in _SKILL_CATEGORY_KEYWORDS:
+                if any(
+                    re.search(rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", lowered)
+                    if len(kw) <= 4 else kw in lowered
+                    for kw in keywords
+                ):
+                    category = name
+                    break
+            score = _jd_overlap(cleaned, jd_tokens)
+            item = (score, order, cleaned)
+            (grouped[category] if category else extras).append(item)
+        fallback_rows = []
+        for name, items in grouped.items():
+            items.sort(key=lambda item: (-item[0], item[1]))
+            if items:
+                fallback_rows.append((name, sum(i[0] for i in items), items))
+        fallback_rows.sort(key=lambda row: -row[1])
+        group_rows = [
+            (name, score, index, items)
+            for index, (name, score, items) in enumerate(fallback_rows)
+        ]
+        if extras:
+            extras.sort(key=lambda item: (-item[0], item[1]))
+            group_rows.append((
+                "Additional Relevant Skills", sum(i[0] for i in extras),
+                len(group_rows), extras,
+            ))
+    group_rows.sort(key=lambda row: (-row[1], row[2]))
+    skills_pairs = [
+        [name, ", ".join(text for _, _, text in items)]
+        for name, _score, _index, items in group_rows if items
+    ]
+
+    roles = experience_model.normalize_experience_records(evidence.get("experience") or [])
+    project_rows = []
+    for role in roles:
+        for project in role.get("projects", []) or []:
+            overlap = _jd_overlap(
+                " ".join([str(project.get("name", "")), *(project.get("details") or [])]),
+                jd_tokens,
+            )
+            project_rows.append((overlap, role, project))
+    project_rows.sort(key=lambda row: -row[0])
+    experience_project_order = [
+        str(project.get("name")) for _, _, project in project_rows if project.get("name")
+    ]
+
+    company = str(job.get("company") or "the company")
+    company = company.title() if company.islower() else company
+    job_title = str(job.get("title") or "the open role")
+    top_terms = display_terms[:2]
+    if top_terms:
+        focus_joined = top_terms[0] if len(top_terms) == 1 else " and ".join(top_terms)
+        focus_verb = "aligns" if len(top_terms) == 1 else "align"
+        if titles:
+            intro = (
+                f"I am applying for the {job_title} role at {company}. "
+                f"I currently work as a {title0}, and I am drawn to this role because "
+                f"{focus_joined} {focus_verb} closely with my professional background."
+            )
+        else:
+            intro = (
+                f"I am applying for the {job_title} role at {company}. "
+                f"I am drawn to this role because {focus_joined} {focus_verb} "
+                f"closely with my professional background."
+            )
+    else:
+        intro = (
+            f"I am applying for the {job_title} role at {company}. "
+            f"I would welcome the opportunity to bring my confirmed background "
+            f"to this role."
+        )
+    cover_paras = [intro]
+    used_projects = set()
+    for _overlap, role, project in project_rows:
+        if len(cover_paras) >= 3:
+            break
+        details = project.get("details") or []
+        if not details:
+            continue
+        best_detail = max(details, key=lambda d: _jd_overlap(d, jd_tokens))
+        sentence = _detail_sentence(best_detail)
+        if not sentence:
+            continue
+        name = project.get("name")
+        used_projects.add(name)
+        employer = str(role.get("employer") or "").strip()
+        dates = str(project.get("dates") or "").strip()
+        where = f"{name} ({dates})" if dates else str(name)
+        lowered = sentence[0].lower() + sentence[1:] if len(sentence) > 1 else sentence
+        opener = f"At {employer} on {where}," if employer else f"On {where},"
+        if lowered[:2].casefold() == "i ":
+            body = lowered
+        else:
+            body = f"I {lowered}"
+        cover_paras.append(f"{opener} {body}")
+    if len(cover_paras) < 3:
+        for role in roles:
+            if len(cover_paras) >= 3:
+                break
+            for detail in role.get("details", []) or []:
+                sentence = _detail_sentence(detail)
+                if sentence:
+                    cover_paras.append(f"My background also includes this work: {sentence}")
+                    break
+    if top_terms:
+        closing_top = " and ".join(top_terms)
+        cover_paras.append(
+            f"I would welcome the opportunity to discuss how my experience with "
+            f"{closing_top} could contribute to {company}. Thank you for your consideration."
+        )
+    else:
+        cover_paras.append(
+            f"I would welcome the opportunity to discuss how my background could "
+            f"contribute to {company}. Thank you for your consideration."
+        )
+
+    return {
+        "summary": summary,
+        "cover_company": company,
+        "cover_addr": "",
+        "skills": skills_pairs,
+        "project_order": [],
+        "experience_project_order": experience_project_order,
+        "cover_paras": cover_paras,
+    }
+
+
 def _default_build_documents(folder: Path, root=None) -> dict:
     env = dict(os.environ)
     env["JOB_AGENT_PROFILE_DIR"] = str(profile_paths.profile_root(root))
@@ -2179,6 +2852,82 @@ def _default_build_documents(folder: Path, root=None) -> dict:
             "stdout": completed.stdout.strip()[-400:]}
 
 
+def _document_name_stem(root=None) -> str:
+    """Title-cased ``First_Last`` stem for tailored document filenames."""
+    legal = ""
+    try:
+        from . import profile_service as _profile_service
+        profile = _profile_service.load_profile(root, default={}) or {}
+        legal = str((profile.get("identity") or {}).get("legal_name") or "").strip()
+    except Exception:
+        legal = ""
+    parts = legal.split()
+    if len(parts) >= 2:
+        return f"{parts[0].title()}_{parts[-1].title()}"
+    return "Applicant"
+
+
+def _normalize_generated_pdfs(folder: Path, generated, root=None) -> list[str]:
+    """Expose builder outputs in the job folder with the applicant's name.
+
+    Tailored PDFs in the job folder are named
+    ``<First>_<Last>_Resume.pdf`` / ``<First>_<Last>_Cover_Letter.pdf``
+    (the user's chosen convention); legacy plain names are renamed to the
+    named pattern. There is no generated/ mirror.
+    """
+    stem = _document_name_stem(root)
+    resume_name = f"{stem}_Resume.pdf"
+    cover_name = f"{stem}_Cover_Letter.pdf"
+    folder = Path(folder)
+    try:
+        folder_resolved = folder.resolve()
+    except OSError:
+        folder_resolved = folder
+    normalized: list[str] = []
+    produced_kinds = set()
+    for raw in generated or []:
+        path = Path(str(raw))
+        try:
+            in_folder = path.is_file() and path.resolve().parent == folder_resolved
+        except OSError:
+            in_folder = False
+        if not in_folder:
+            # A builder file renamed above no longer exists at its old path;
+            # its normalized target already represents that document.
+            if not path.is_file():
+                lname = path.name.casefold()
+                kind = ("cover" if "cover" in lname else
+                        "resume" if ("resume" in lname or "cv" in lname) else None)
+                if kind is not None and kind in produced_kinds:
+                    continue
+            if str(raw) not in normalized:
+                normalized.append(str(raw))
+            continue
+        name = path.name.casefold()
+        if name == resume_name.casefold() or name == "resume.pdf":
+            target = folder / resume_name
+        elif "cover" in name:
+            target = folder / cover_name
+        elif "resume" in name or "cv" in name:
+            target = folder / resume_name
+        else:
+            if str(path) not in normalized:
+                normalized.append(str(path))
+            continue
+        if target != path:
+            try:
+                shutil.copyfile(str(path), str(target))
+                path.unlink(missing_ok=True)
+            except OSError:
+                if str(path) not in normalized:
+                    normalized.append(str(path))
+                continue
+        produced_kinds.add("cover" if target.name == cover_name else "resume")
+        if str(target) not in normalized:
+            normalized.append(str(target))
+    return normalized
+
+
 def _snapshot_generated_documents(entry: dict, folder: Path, root=None):
     """Preserve every distinct valid generated PDF path before regeneration."""
     roots = _allowed_document_roots(root)
@@ -2202,7 +2951,9 @@ def _snapshot_generated_documents(entry: dict, folder: Path, root=None):
     existing_paths = set(seen)
     if not unique:
         return None, [], existing_paths
-    versions_dir = folder / "versions"
+    # Prior-version snapshots are centralized runtime state, never visible
+    # job-folder files.
+    versions_dir = profile_paths.runtime_dir(root) / "document_versions" / folder.name
     try:
         versions_dir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
@@ -2318,27 +3069,42 @@ def prepare_resume(root=None, key=None, *, builder=None, render=True,
     folder = _resolve_folder(entry, root, today)
     entry["folder"] = str(folder)
     artifacts = _write_job_artifacts(entry, folder, root)
-    brief_path = folder / "tailoring-brief.json"
-    storage.write_json(brief_path, _tailoring_brief(entry, evidence))
-    artifacts["tailoring_brief"] = str(brief_path)
-    entry["resume"]["brief"] = str(brief_path)
+    # The brief is centralized workflow state, not a per-job folder file.
+    entry["resume"]["tailoring_brief"] = _tailoring_brief(entry, evidence)
+    entry["resume"]["brief"] = ""
+    artifacts["tailoring_brief"] = ""
     config_path = folder / "tailoring.json"
     config = storage.read_json(config_path, default=None)
     if not isinstance(config, dict):
-        state["opportunities"][key] = entry
-        save_workflow_state(state, root)
-        return {
-            "ok": False,
-            "status": "Needs tailoring config",
-            "workflow_key": key,
-            "workflow_state": entry.get("state"),
-            "folder": str(folder),
-            "artifacts": artifacts,
-            "error": "no tailoring.json found in the job folder; create it from the verified "
-                     "tailoring brief/master resume, then retry",
-            "recovery": "Write tailoring.json from confirmed master-resume content only, then "
-                        "rerun prepare-resume. No PDFs were generated and workflow state is kept.",
-        }
+        # JD-driven auto-tailoring: build a grounded config from the stored
+        # JD + verified evidence instead of requiring a hand-authored file.
+        built = build_tailoring_config(entry, evidence)
+        cleaned, clean_error = _clean_tailoring_config(built)
+        built_validation = (
+            validate_tailoring_config(cleaned, evidence) if cleaned is not None else {"valid": False}
+        )
+        if cleaned is None or not built_validation.get("valid"):
+            state["opportunities"][key] = entry
+            save_workflow_state(state, root)
+            return {
+                "ok": False,
+                "status": "Needs tailoring config",
+                "workflow_key": key,
+                "workflow_state": entry.get("state"),
+                "folder": str(folder),
+                "artifacts": artifacts,
+                "error": clean_error or "auto-generated tailoring config failed validation",
+                "unsupported_terms": built_validation.get("unsupported_terms", []),
+                "recovery": "Write tailoring.json from confirmed master-resume content only, "
+                            "then rerun prepare-resume. No PDFs were generated and workflow "
+                            "state is kept.",
+            }
+        payload = dict(cleaned)
+        payload["key"] = folder.name
+        payload["folder"] = folder.name
+        storage.write_json(config_path, payload)
+        artifacts["tailoring_config"] = str(config_path)
+        config = payload
     validation = validate_tailoring_config(config, evidence)
     if not validation["valid"]:
         if validation.get("invalid_project_names"):
@@ -2462,13 +3228,31 @@ def prepare_resume(root=None, key=None, *, builder=None, render=True,
             "recovery": "Check the tailoring config/renderer and rerun prepare-resume; previous "
                         "workflow state was preserved.",
         }
+    generated = _normalize_generated_pdfs(folder, generated, root=root)
+    if not generated:
+        if snapshot_pairs:
+            _restore_snapshot(snapshot_pairs, root=root)
+        entry["resume"]["last_error"] = "document builder reported success but generated no files"
+        state["opportunities"][key] = entry
+        save_workflow_state(state, root)
+        return {
+            "ok": False,
+            "status": "Resume generation failed",
+            "workflow_key": key,
+            "workflow_state": entry.get("state"),
+            "folder": str(folder),
+            "artifacts": artifacts,
+            "error": entry["resume"]["last_error"],
+            "recovery": "Check the tailoring config/renderer and rerun prepare-resume; previous "
+                        "workflow state was preserved.",
+        }
     entry["resume"].update({
         "prepared": True,
         "reviewed": False,
         "generated_files": list(generated),
         "last_error": "",
         "prepared_at": _now(),
-        "brief": str(brief_path),
+        "brief": "",
         "rejected_at": "",
         "reject_note": "",
     })
@@ -2600,11 +3384,10 @@ def ensure_tailoring_brief(root=None, key=None, today=None) -> dict:
     entry["folder"] = str(folder)
     artifacts = _write_job_artifacts(entry, folder, root)
     brief = _tailoring_brief(entry, evidence)
-    brief_path = folder / "tailoring-brief.json"
-    storage.write_json(brief_path, brief)
-    artifacts["tailoring_brief"] = str(brief_path)
+    artifacts["tailoring_brief"] = ""
     resume = entry.setdefault("resume", {})
-    resume["brief"] = str(brief_path)
+    resume["tailoring_brief"] = brief
+    resume["brief"] = ""
     entry["updated_at"] = _now()
     state["opportunities"][key] = entry
     save_workflow_state(state, root)
@@ -2658,6 +3441,9 @@ def save_tailoring_config(root=None, key=None, config=None, today=None) -> dict:
     payload = dict(cleaned)
     payload["key"] = folder.name
     payload["folder"] = folder.name
+    # Documented dependency (smallest safe exception to minimal folders):
+    # the build_all/gen subprocess reads <folder>/tailoring.json, so this one
+    # intermediate must live in the job folder for rendering to work.
     storage.write_json(folder / "tailoring.json", payload)
     entry["folder"] = str(folder)
     entry["updated_at"] = _now()
@@ -2729,6 +3515,10 @@ def _inside_roots(path: Path, roots: list[Path]) -> bool:
 
 def _allowed_document_roots(root=None) -> list[Path]:
     return [
+        profile_paths.runtime_dir(root) / "document_versions",
+        profile_paths.job_search_current_dir(root),
+        profile_paths.job_search_rejected_dir(root),
+        profile_paths.job_search_archive_dir(root),
         profile_paths.current_dir(root),
         profile_paths.archive_dir(root),
         profile_paths.generated_resumes(root),
@@ -2799,7 +3589,8 @@ def generated_documents(root=None, key=None, today=None) -> dict:
             "previous_versions": copy.deepcopy(resume.get("previous_versions", [])),
             "last_error": str(resume.get("last_error") or ""),
             "requires_review": bool(resume.get("prepared") and not resume.get("reviewed")),
-            "has_brief": bool((folder / "tailoring-brief.json").is_file()),
+            "has_brief": bool(resume.get("tailoring_brief")
+                              or (folder / "tailoring-brief.json").is_file()),
             "has_config": bool((folder / "tailoring.json").is_file()),
         },
     }
@@ -2836,7 +3627,9 @@ def tailoring_workspace(root=None, key=None, today=None) -> dict:
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
     folder = _resolve_folder(entry, root, today)
-    brief = storage.read_json(folder / "tailoring-brief.json", default=None)
+    brief = (entry.get("resume") or {}).get("tailoring_brief")
+    if not isinstance(brief, dict):
+        brief = storage.read_json(folder / "tailoring-brief.json", default=None)
     if not isinstance(brief, dict):
         brief = None
     config = storage.read_json(folder / "tailoring.json", default=None)
@@ -2898,16 +3691,24 @@ def _upsert_question(entry: dict, question: str, update: dict) -> dict:
         record = {"question": question, "created_at": _now()}
         entry["questions"].append(record)
     update = dict(update)
+    for _field in ("proposed_answer", "answer"):
+        if _field in update and update[_field] is not None \
+                and not isinstance(update[_field], str):
+            update[_field] = _answer_display_text(update[_field])
     confirming_for_job = update.get("confirmed_for_job") is True
     approved_reuse = (
         update.get("status") == "approved"
         and update.get("requires_user_confirmation") is False
         and update.get("auto_reusable") is True
-        and update.get("sensitive") is not True
+        and (update.get("sensitive") is not True or update.get("global_approval") is True)
     )
     if not confirming_for_job and not approved_reuse:
         update["requires_user_confirmation"] = True
         update["auto_reusable"] = False
+    _before = {f: record.get(f) for f in (
+        "proposed_answer", "answer", "status", "confirmed_for_job",
+        "requires_user_confirmation", "auto_reusable", "sensitive")}
+    _was_reviewed = entry.get("questions_reviewed")
     record.update(update)
     if not isinstance(update.get("approval"), dict):
         record.pop("approval", None)
@@ -2922,7 +3723,11 @@ def _upsert_question(entry: dict, question: str, update: dict) -> dict:
         else:
             record["jd_fingerprint"] = ""
     record["updated_at"] = _now()
-    entry["questions_reviewed"] = False
+    # A substantively identical refresh (e.g. re-reviewing an already
+    # approved bank answer during a fill) does not invalidate the user's
+    # completed questions review; any real change still resets it.
+    _after = {f: record.get(f) for f in _before}
+    entry["questions_reviewed"] = _was_reviewed if _before == _after else False
     return record
 
 
@@ -2934,6 +3739,10 @@ def _question_answer_text(record) -> str | None:
         value = record.get(field)
         if isinstance(value, str) and value.strip():
             return value
+        if value is not None and not isinstance(value, str):
+            text = _answer_display_text(value)
+            if text.strip():
+                return text
     return None
 
 
@@ -3114,6 +3923,7 @@ def _unified_candidate_source(candidate: dict) -> dict:
         "score": candidate.get("score"),
         "reuse_authorized": bool(candidate.get("reuse_authorized")),
         "exact_match": bool(candidate.get("exact_match")),
+        "verified_semantic": bool(candidate.get("verified_semantic")),
         "match_classification": candidate.get("match_classification", ""),
         "approval_fingerprint": candidate.get("approval_fingerprint", ""),
         "approval_id": candidate.get("approval_id", ""),
@@ -3195,7 +4005,8 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
     authorized_relevant = [
         candidate for candidate in candidates
         if candidate.get("reuse_authorized") is True
-        and candidate.get("exact_match") is True
+        and (candidate.get("exact_match") is True
+             or candidate.get("verified_semantic") is True)
         and candidate.get("approval_valid") is True
     ]
     suggestion = _review_answer_bank_suggestion(candidates, sensitive)
@@ -3231,6 +4042,34 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
                 "record": copy.deepcopy(existing),
                 "message": "this question already has explicit per-job confirmation; any "
                            "Answer Bank suggestion is read-only and separate",
+            }
+            response.update(suggestion_fields)
+            response["application_answer_present"] = True
+            response["existing_application_answer"] = True
+            return response
+
+        # Globally approved reuse stays valid across reviews while the same
+        # content-bound approval still verifies against current candidates.
+        matching_authorized = next(
+            (c for c in authorized_relevant if c.get("answer") == existing_answer),
+            None,
+        )
+        if matching_authorized is not None:
+            response = {
+                "ok": True,
+                "job_key": key,
+                "question": question,
+                "sensitive": bool(sensitive or existing.get("sensitive")),
+                "min_relevance": min_relevance,
+                "status": "approved",
+                "proposed_answer": existing_answer,
+                "source": existing_source,
+                "requires_user_confirmation": False,
+                "auto_reusable": True,
+                "confirmed_for_job": bool(existing.get("confirmed_for_job")),
+                "record": copy.deepcopy(existing),
+                "message": "globally approved answer still verified; reusable without "
+                           "per-application confirmation",
             }
             response.update(suggestion_fields)
             response["application_answer_present"] = True
@@ -3308,7 +4147,7 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
         "auto_reusable": False,
     }
     response.update(suggestion_fields)
-    if sensitive:
+    if sensitive and not authorized_relevant:
         restricted = [c for c in candidates if c.get("status") == "restricted"]
         proposed = restricted[0] if restricted else (
             authorized_relevant[0] if authorized_relevant else None
@@ -3342,17 +4181,27 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
     elif authorized_relevant:
         match = authorized_relevant[0]
         status = "approved"
+        match_sensitive = bool(
+            sensitive
+            or match.get("sensitivity") in catalog_service.SENSITIVE_SENSITIVITIES
+            or match.get("status") == "restricted"
+        )
+        match_kind = (
+            "exact matching" if match.get("exact_match") is True
+            else "verified semantic equivalent matching"
+        )
         update = {
             "status": status,
             "proposed_answer": match.get("answer"),
             "source": _unified_candidate_source(match),
             "requires_user_confirmation": False,
             "auto_reusable": True,
-            "sensitive": False,
+            "sensitive": match_sensitive,
+            "global_approval": True,
             APPLICATION_ANSWER_MARKER: False,
-            "reason": "exact matching explicitly approved answer",
+            "reason": f"{match_kind} globally approved answer",
         }
-        message = "exact approved answer found; show this answer and source to the user"
+        message = "globally approved answer found; shows answer and source to the user"
     else:
         candidate = candidates[0] if candidates else None
         preserve_existing = bool(
@@ -3369,7 +4218,7 @@ def review_question(root=None, key=None, question="", min_relevance=0.75) -> dic
             answer_marker = True
         elif candidate:
             status = "needs_confirmation"
-            if candidate.get("exact_match") is not True:
+            if candidate.get("exact_match") is not True and candidate.get("verified_semantic") is not True:
                 reason = ("no exact trusted question match; candidate is informational "
                           "only and requires user confirmation")
             elif candidate.get("approval_valid") is not True or not candidate.get("approved"):
@@ -3470,6 +4319,34 @@ def save_question_answer(root=None, key=None, question="", answer="", approve=Fa
         "auto_reusable": update["auto_reusable"],
         "record": copy.deepcopy(record),
     }
+
+
+@_serialized_workflow_mutation
+def discard_question_record(root=None, key=None, question=""):
+    """Remove one spurious question record (a non-question label).
+
+    Only the question record is removed; application records and history
+    are never touched.
+    """
+    question = str(question or "").strip()
+    if not question:
+        return {"ok": False, "error": "question is required"}
+    state = load_workflow_state(root)
+    entry = state["opportunities"].get(key)
+    if not entry:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    blocked = _protected_mutation_blocked(entry, key, "discard a question record")
+    if blocked:
+        return blocked
+    records = entry.get("questions") or []
+    kept = [r for r in records if str(r.get("question") or "").strip() != question]
+    if len(kept) == len(records):
+        return {"ok": False, "error": f"question record not found: {question}"}
+    entry["questions"] = kept
+    state["opportunities"][key] = entry
+    save_workflow_state(state, root)
+    return {"ok": True, "job_key": key, "question": question,
+            "discarded": len(records) - len(kept)}
 
 
 @_serialized_workflow_mutation
@@ -3739,6 +4616,65 @@ def confirm_legal_constraint(root=None, key=None, category="", approve=False, no
             "confirmed": True, "state": entry["state"]}
 
 
+def _session_blocker(root=None) -> str | None:
+    """Migrated guard session/lock protection (Phase 2).
+
+    When a checkpoint session state file exists for this profile, submission
+    requires mode ``running`` and a held run lock. Standalone CLI/test use
+    without a session state file is unaffected (no session exists to violate).
+    """
+    path = profile_paths.state_path(root)
+    if not path.is_file():
+        return None
+    session_state = storage.read_json(path, default=None)
+    if not isinstance(session_state, dict) or session_state.get("mode") != "running":
+        return "session is not running; start a session before submitting"
+    try:
+        import checkpoint
+
+        status = checkpoint.lock_status(profile_paths.lock_path(root))
+        if not status.get("held"):
+            return "run lock is not held; start a session before submitting"
+    except Exception:
+        return None
+    return None
+
+
+def _legal_blocker_pending(entry: dict, root=None):
+    """Migrated guard legal-blocker protection: pending ``legal-blockers.json``
+    entries (logged per AGENTS rule 4) matched by company + job ID/title."""
+    path = profile_paths.legal_blockers(root)
+    if not path.is_file():
+        return None
+    payload = storage.read_json(path, default=None)
+    blockers = payload.get("blockers") if isinstance(payload, dict) else payload
+    if not isinstance(blockers, list):
+        return None
+
+    def _norm(value) -> str:
+        return re.sub(r"[^a-z0-9]", "", str(value or "").lower())
+
+    job = entry.get("job") if isinstance(entry.get("job"), dict) else {}
+    company = _norm(job.get("company"))
+    if not company:
+        return None
+    job_id = job.get("job_id")
+    title = job.get("title")
+    for blocker in blockers:
+        if not isinstance(blocker, dict):
+            continue
+        if _norm(blocker.get("company")) != company:
+            continue
+        blocker_id = blocker.get("job_id")
+        blocker_title = blocker.get("job_title") or blocker.get("title")
+        if job_id and blocker_id and _norm(blocker_id) != _norm(job_id):
+            continue
+        if not job_id and title and blocker_title and _norm(blocker_title) != _norm(title):
+            continue
+        return blocker
+    return None
+
+
 def _submission_blockers(entry: dict, root=None) -> list[str]:
     blockers = []
     match = entry.get("match") or {}
@@ -3778,6 +4714,40 @@ def _submission_blockers(entry: dict, root=None) -> list[str]:
                 # Only block on explicit legal constraints above; other items are advisory in
                 # the summary unless they are legal constraints.
                 pass
+    session_blocker = _session_blocker(root)
+    if session_blocker:
+        blockers.append(session_blocker)
+    # Migrated guard manager-title protection: target-title matches keep the
+    # discovery-policy override; manager/director titles are otherwise blocked.
+    try:
+        from fresh_scan import classify_title
+
+        _job = entry.get("job") if isinstance(entry.get("job"), dict) else {}
+        _targets = [
+            str(item).strip()
+            for item in (preferences_service.load_preferences(root).get("target_titles") or [])
+            if str(item).strip()
+        ]
+        _title_info = classify_title(str(_job.get("title") or ""), target_titles=_targets)
+        if _title_info.get("reason") == "manager":
+            blockers.append(
+                f"manager/director title is excluded: {_job.get('title')}")
+    except Exception:
+        pass
+    pending_legal = _legal_blocker_pending(entry, root)
+    if pending_legal:
+        question = str(pending_legal.get("question_text") or "").strip()
+        blockers.append("legal/eligibility blocker pending: "
+                        + (question[:160] or "see legal-blockers.json"))
+    # Migrated guard folder protection, narrowed to prepared applications with
+    # a stored folder pointer (standalone entries without folders unaffected).
+    if resume.get("prepared") and str(entry.get("folder") or ""):
+        try:
+            resolved_folder = _resolve_folder(entry, root)
+        except Exception:
+            resolved_folder = None
+        if resolved_folder is not None and not resolved_folder.is_dir():
+            blockers.append("job folder is missing; prepared documents cannot be verified")
     try:
         duplicate = _duplicate_info(entry.get("job", {}), root,
                                     ignore_folder=entry.get("folder"))
@@ -3788,6 +4758,35 @@ def _submission_blockers(entry: dict, root=None) -> list[str]:
     return blockers
 
 
+def _mandatory_checks(entry: dict, root=None) -> dict:
+    """The two mandatory pre-submission checks, derived from submission blockers.
+
+    Check 1 (completeness): JD/match analysis present, resume prepared and
+    reviewed, questions marked reviewed. Check 2 (accuracy): every question
+    answer is content-bound approved for this job/JD, legal confirmations are
+    fingerprint-valid, no hard constraint, and the job is not already applied.
+    Both must pass before any Submit click (enforced again at form level by
+    ``browser_application_service``).
+    """
+    blockers = _submission_blockers(entry, root)
+    completeness: list[str] = []
+    accuracy: list[str] = []
+    for blocker in blockers:
+        if (blocker.startswith("question requires")
+                or blocker.startswith("legal/eligibility")
+                or blocker.startswith("manager/director")
+                or "hard constraint" in blocker
+                or blocker.startswith("already recorded")):
+            accuracy.append(blocker)
+        else:
+            completeness.append(blocker)
+    return {
+        "check1_completeness": {"pass": not completeness, "failures": completeness},
+        "check2_accuracy": {"pass": not accuracy, "failures": accuracy},
+        "pass": not completeness and not accuracy,
+    }
+
+
 @_serialized_workflow_mutation
 def submission_review(root=None, key=None) -> dict:
     state = load_workflow_state(root)
@@ -3795,7 +4794,8 @@ def submission_review(root=None, key=None) -> dict:
     if not entry:
         return {"ok": False, "error": f"unknown opportunity: {key}"}
     blockers = _submission_blockers(entry, root)
-    ready = not blockers
+    mandatory_checks = _mandatory_checks(entry, root)
+    ready = not blockers and mandatory_checks["pass"]
     if ready and not is_submission_protected(entry):
         if entry.get("state") != STAGE_READY_SUBMISSION:
             _transition(entry, STAGE_READY_SUBMISSION, "submission review passed")
@@ -3808,11 +4808,11 @@ def submission_review(root=None, key=None) -> dict:
         "workflow_state": entry.get("state"),
         "ready_for_submission": ready,
         "blockers": blockers,
+        "mandatory_checks": mandatory_checks,
         "requires_human_approval": True,
         "human_approved": bool(submission.get("approved")),
         "approved_at": submission.get("approved_at", ""),
         "automatic_submission": False,
-        "presubmit_required": True,
         "submit_allowed": bool(ready and submission.get("approved")),
         "job": copy.deepcopy(entry.get("job", {})),
         "folder": entry.get("folder", ""),
@@ -3832,8 +4832,8 @@ def submission_review(root=None, key=None) -> dict:
         "next_steps": (["show this summary to the user and obtain explicit approval with "
                         "approve-submission --approve"] if ready and not submission.get("approved")
                        else ["resolve blockers before requesting approval"] if not ready
-                       else ["user submits in the visible browser only after existing presubmit "
-                             "guards pass, then record-submission --confirm"]),
+                       else ["submit only after both mandatory checks pass in the visible "
+                             "browser, then record-submission --confirm"]),
     }
 
 
@@ -3873,8 +4873,8 @@ def approve_submission(root=None, key=None, approve=False, note="") -> dict:
         "human_approved": True,
         "approved_at": submission["approved_at"],
         "automatic_submission": False,
-        "next_steps": ["user completes submission manually in the visible browser after "
-                       "existing presubmit/guard checks pass; then record-submission --confirm"],
+        "next_steps": ["submit in the visible browser only after both mandatory checks "
+                       "pass; then record-submission --confirm"],
     }
 
 
@@ -3934,9 +4934,25 @@ def record_submission(root=None, key=None, confirm=False, confirmation_file=None
         return {"ok": False, "error": f"unknown opportunity: {key}"}
     submission = entry.setdefault("submission", {})
     if not submission.get("approved"):
-        return {"ok": False,
-                "error": "human approval is required before submission can be recorded",
-                "requires_human_approval": True, "workflow_state": entry.get("state")}
+        # Standing authorization (explicitly enabled by the user in
+        # preferences) substitutes for per-application human approval; when
+        # it is inactive the manual-approval gate is unchanged.
+        try:
+            from . import preferences_service as _prefs
+            _standing = _prefs.standing_authorization(root)
+        except Exception:
+            _standing = {"enabled": False}
+        if _standing.get("enabled") is True:
+            submission.update({
+                "approved": True,
+                "approved_at": _now(),
+                "approval_note": "standing submission authorization",
+                "standing_authorization_used": True,
+            })
+        else:
+            return {"ok": False,
+                    "error": "human approval is required before submission can be recorded",
+                    "requires_human_approval": True, "workflow_state": entry.get("state")}
     if is_submission_protected(entry):
         tracker_result = _sync_tracker_for_submission(entry, root, note)
         tracker_warning = privacy.redact_text(
@@ -3998,6 +5014,1281 @@ def follow_up(root=None, key=None, note="") -> dict:
     save_workflow_state(state, root)
     return {"ok": True, "workflow_key": key, "workflow_state": entry["state"],
             "note": str(note or "")}
+
+
+def _migrate_legacy_job_folders(root=None) -> dict:
+    """Move legacy history/current+archive folders into job_search roots (idempotent).
+
+    Each folder is moved only when its destination does not exist; conflicts
+    are reported and left intact. Workflow folder pointers are rewritten for
+    moved folders and saved only after the move is verified. Source folders
+    are never deleted except by the verified move itself.
+    """
+    _ensure_job_search_roots(root)
+    state = load_workflow_state(root)
+    moved = []
+    conflicts = []
+    pointers_updated = 0
+    pairs = [
+        (profile_paths.current_dir(root), profile_paths.job_search_current_dir(root)),
+        (profile_paths.archive_dir(root), profile_paths.job_search_archive_dir(root)),
+    ]
+    for source_root, dest_root in pairs:
+        if not source_root.is_dir():
+            continue
+        for folder in sorted(source_root.iterdir()):
+            if not folder.is_dir():
+                continue
+            destination = dest_root / folder.name
+            if destination.exists():
+                conflicts.append({"name": folder.name, "source": str(folder),
+                                  "destination": str(destination),
+                                  "reason": "destination_exists"})
+                continue
+            shutil.move(str(folder), str(destination))
+            if not destination.is_dir() or folder.exists():
+                conflicts.append({"name": folder.name, "source": str(folder),
+                                  "destination": str(destination),
+                                  "reason": "move_unverified"})
+                continue
+            moved.append({"name": folder.name, "from": str(folder), "to": str(destination)})
+            for entry in state.get("opportunities", {}).values():
+                stored = str(entry.get("folder") or "")
+                if stored == str(folder) or (stored and Path(stored).name == folder.name):
+                    entry["folder"] = str(destination)
+                    pointers_updated += 1
+    if pointers_updated:
+        save_workflow_state(state, root)
+    return {"ok": True, "moved": moved, "conflicts": conflicts,
+            "pointers_updated": pointers_updated}
+
+
+@_serialized_workflow_mutation
+def migrate_legacy_job_folders(root=None) -> dict:
+    """Public migration entry point (see `_migrate_legacy_job_folders`)."""
+    return _migrate_legacy_job_folders(root)
+
+
+@_serialized_workflow_mutation
+def approved_batch_from_folders(root=None) -> dict:
+    """Rescan job_search/current from disk and return the approved batch input.
+
+    This is the human-review checkpoint: only folders still present in
+    current/ at scan time can be valid. Identity comes from centralized
+    workflow state (minimal folders carry no manifest), matched by stored
+    folder pointer or deterministic folder name; legacy ``job.json``
+    manifests, when present, are reconciled by opportunity_key as a
+    read-only compatibility path. Unknown/malformed/incomplete items are
+    reported in needs_review (never guessed, never processed from memory).
+    Stale-but-unambiguous folder pointers are repaired in place.
+    """
+    _migrate_legacy_job_folders(root)
+    _ensure_job_search_roots(root)
+    state = load_workflow_state(root)
+    current = profile_paths.job_search_current_dir(root)
+    folders = [p for p in sorted(current.iterdir()) if p.is_dir()] if current.is_dir() else []
+
+    manifests: dict[Path, dict | None] = {}
+    load_errors: dict[Path, str] = {}
+    by_key: dict[str, list[Path]] = {}
+    for folder in folders:
+        manifest_path = folder / "job.json"
+        if not manifest_path.is_file():
+            continue  # minimal folder: identity resolves from workflow state below
+        manifest = storage.read_json(manifest_path, default=None)
+        if not isinstance(manifest, dict):
+            load_errors[folder] = "malformed_manifest"
+            continue
+        manifests[folder] = manifest
+        key = str(manifest.get("opportunity_key") or "").strip()
+        if key:
+            by_key.setdefault(key, []).append(folder)
+
+    by_name: dict[str, list[tuple[str, dict]]] = {}
+    for entry_key, entry in (state.get("opportunities") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        names = set()
+        stored = str(entry.get("folder") or "")
+        if stored:
+            names.add(Path(stored).name)
+        entry_job = entry.get("job") if isinstance(entry.get("job"), dict) else {}
+        try:
+            names.add(_folder_name(entry_job, date.today(), root=root))
+        except Exception:
+            pass
+        for name in names:
+            if name:
+                by_name.setdefault(name, []).append((str(entry_key), entry))
+
+    valid: list[dict] = []
+    needs_review: list[dict] = []
+    repaired = 0
+    duplicate_keys = {k for k, v in by_key.items() if len(v) > 1}
+    for folder in folders:
+        if folder in load_errors:
+            needs_review.append({"folder": str(folder), "key": None,
+                                 "reason": load_errors[folder]})
+            continue
+        manifest = manifests.get(folder) or {}
+        key = str(manifest.get("opportunity_key") or "").strip() or None
+        if key and key in duplicate_keys:
+            needs_review.append({"folder": str(folder), "key": key,
+                                 "reason": "duplicate_identity"})
+            continue
+        entry = state.get("opportunities", {}).get(key) if key else None
+        if entry is None and key:
+            needs_review.append({"folder": str(folder), "key": key,
+                                 "reason": "unknown_folder"})
+            continue
+        if entry is None:
+            candidates = by_name.get(folder.name, [])
+            # Dedupe by key (stored-pointer name and derived name can coincide).
+            seen_keys: dict[str, dict] = {}
+            for cand_key, cand_entry in candidates:
+                seen_keys[cand_key] = cand_entry
+            if not seen_keys:
+                needs_review.append({"folder": str(folder), "key": None,
+                                     "reason": "unknown_folder"})
+                continue
+            if len(seen_keys) > 1:
+                needs_review.append({"folder": str(folder),
+                                     "key": next(iter(seen_keys)),
+                                     "reason": "duplicate_identity"})
+                continue
+            key, entry = next(iter(seen_keys.items()))
+        job = entry.get("job") if isinstance(entry.get("job"), dict) else {}
+        identity_mismatch = False
+        man_id = job_normalization.normalized_job_id(manifest.get("job_id") or "")
+        job_id = job_normalization.normalized_job_id(job.get("job_id") or "")
+        if man_id and job_id and man_id != job_id:
+            identity_mismatch = True
+        man_url = job_normalization.canonical_url(manifest.get("posting_url") or "")
+        job_url = job_normalization.canonical_url(job.get("url") or "")
+        if man_url and job_url and man_url != job_url:
+            identity_mismatch = True
+        if identity_mismatch:
+            needs_review.append({"folder": str(folder), "key": key,
+                                 "reason": "identity_mismatch"})
+            continue
+        submission = entry.get("submission") or {}
+        if submission.get("submitted") or entry.get("state") in (
+                STAGE_SUBMITTED, STAGE_FOLLOW_UP):
+            needs_review.append({"folder": str(folder), "key": key,
+                                 "reason": "already_submitted"})
+            continue
+        jd_text = str(entry.get("jd_text") or "")
+        completeness = (entry.get("match") or {}).get("analysis_completeness")
+        if not jd_text.strip() or completeness != "complete":
+            needs_review.append({"folder": str(folder), "key": key,
+                                 "reason": "incomplete_jd",
+                                 "detail": f"completeness={completeness or 'missing'}"})
+            continue
+        posting_url = str(job.get("url") or "").strip()
+        try:
+            from urllib.parse import urlsplit
+
+            parsed = urlsplit(posting_url)
+            url_ok = parsed.scheme in ("http", "https") and bool(parsed.netloc)
+        except Exception:
+            url_ok = False
+        if not url_ok:
+            needs_review.append({"folder": str(folder), "key": key,
+                                 "reason": "missing_url"})
+            continue
+        stored = str(entry.get("folder") or "")
+        if stored and stored != str(folder) and Path(stored).exists():
+            needs_review.append({"folder": str(folder), "key": key,
+                                 "reason": "stale_pointer",
+                                 "detail": f"pointer={stored}"})
+            continue
+        if stored != str(folder):
+            entry["folder"] = str(folder)
+            repaired += 1
+        match = entry.get("match") or {}
+        valid.append({
+            "key": key,
+            "folder": str(folder),
+            "job_id": manifest.get("job_id") or job.get("job_id"),
+            "company": manifest.get("company") or job.get("company"),
+            "title": manifest.get("title") or job.get("title"),
+            "location": manifest.get("location") or job.get("location"),
+            "posted": manifest.get("posted") or job.get("posted"),
+            "posting_url": posting_url,
+            "application_url": manifest.get("application_url") or _application_url_for(job),
+            "tier": match.get("tier_label") or match.get("tier"),
+            "match_score": match.get("match_score"),
+            "possible_repost": bool(manifest.get("possible_repost")),
+        })
+    if repaired:
+        save_workflow_state(state, root)
+    return {
+        "ok": True,
+        "valid": valid,
+        "needs_review": needs_review,
+        "counts": {"folders": len(folders), "valid": len(valid),
+                   "needs_review": len(needs_review)},
+        "repaired_pointers": repaired,
+        "current_dir": str(current),
+    }
+
+
+def _archive_entry_locked(state: dict, entry: dict, root=None) -> dict:
+    """Archive one entry's folder after genuine Applied evidence; core (locked) form."""
+    job = entry.get("job") if isinstance(entry.get("job"), dict) else {}
+    evidence = bool((entry.get("submission") or {}).get("submitted"))
+    if not evidence:
+        try:
+            existing = tracker_service.has_applied(
+                job.get("company", ""), job_id=job.get("job_id"), url=job.get("url"),
+                title=job.get("title"), root=root)
+            evidence = bool(existing.get("applied"))
+        except Exception:
+            evidence = False
+    if not evidence:
+        return {"ok": False, "status": "not_applied",
+                "error": "no genuine Applied evidence; refusing to archive"}
+    folder = _resolve_folder(entry, root)
+    if not folder.is_dir():
+        return {"ok": False, "status": "folder_not_found", "folder": str(folder),
+                "error": "job folder not found at resolved location"}
+    archive_root = profile_paths.job_search_archive_dir(root)
+    try:
+        already = folder.resolve().parent == archive_root.resolve()
+    except OSError:
+        already = folder.parent == archive_root
+    if already:
+        entry["folder"] = str(folder)
+        return {"ok": True, "status": "already_archived", "folder": str(folder)}
+    _ensure_job_search_roots(root)
+    destination = archive_root / folder.name
+    if destination.exists():
+        return {"ok": False, "status": "conflict", "folder": str(folder),
+                "destination": str(destination), "error": "destination already exists"}
+    shutil.move(str(folder), str(destination))
+    if not destination.is_dir() or folder.exists():
+        return {"ok": False, "status": "move_unverified", "folder": str(folder),
+                "destination": str(destination), "error": "move could not be verified"}
+    entry["folder"] = str(destination)
+    return {"ok": True, "status": "moved", "folder": str(folder),
+            "destination": str(destination)}
+
+
+@_serialized_workflow_mutation
+def archive_opportunity(root=None, key=None) -> dict:
+    """Explicitly archive one Applied job's folder and update its workflow pointer."""
+    state = load_workflow_state(root)
+    entry = state.get("opportunities", {}).get(key)
+    if entry is None:
+        return {"ok": False, "error": f"unknown opportunity: {key}"}
+    result = _archive_entry_locked(state, entry, root)
+    result["workflow_key"] = key
+    if result.get("status") in ("moved", "already_archived"):
+        save_workflow_state(state, root)
+    return result
+
+
+@_serialized_workflow_mutation
+def archive_applied_opportunities(root=None) -> dict:
+    """Archive every genuinely-Applied job folder (explicit operation, no heuristic)."""
+    _migrate_legacy_job_folders(root)
+    state = load_workflow_state(root)
+    moved: list[dict] = []
+    conflicts: list[dict] = []
+    already: list[dict] = []
+    changed = False
+    for key, entry in list(state.get("opportunities", {}).items()):
+        job = entry.get("job") if isinstance(entry.get("job"), dict) else {}
+        folder = _resolve_folder(entry, root)
+        if not folder.is_dir():
+            continue
+        result = _archive_entry_locked(state, entry, root)
+        record = {"key": key, "name": folder.name, **result}
+        if result.get("status") == "moved":
+            moved.append(record)
+            changed = True
+        elif result.get("status") == "already_archived":
+            already.append(record)
+        elif result.get("status") in ("conflict", "move_unverified"):
+            conflicts.append(record)
+    if changed:
+        save_workflow_state(state, root)
+    current = profile_paths.job_search_current_dir(root)
+    left = sorted(p.name for p in current.iterdir() if p.is_dir()) if current.is_dir() else []
+    return {"ok": True, "moved": moved, "conflicts": conflicts,
+            "already_archived": already, "left": left}
+
+
+def _fetch_jd_text(job: dict):
+    """Best-effort JD retrieval for Lever/Greenhouse postings; None when unavailable."""
+    import html as _html
+    import urllib.request
+    from urllib.parse import parse_qs, urlsplit
+
+    url = str(job.get("url") or "").strip()
+    if not url:
+        return None
+
+    def _strip(raw) -> str:
+        text = re.sub(r"<br\s*/?>", "\n", raw or "")
+        text = re.sub(r"</(p|li|h[1-6]|div|ul|ol)>", "\n", text)
+        text = re.sub(r"<li>", "- ", text)
+        text = re.sub(r"<[^>]+>", "", text)
+        text = _html.unescape(text)
+        text = re.sub(r"[ \t]+\n", "\n", text)
+        return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        segments = [s for s in parts.path.split("/") if s]
+        if host == "jobs.lever.co" and len(segments) >= 2:
+            api = f"https://api.lever.co/v0/postings/{segments[0]}/{segments[1]}"
+            data = json.loads(urllib.request.urlopen(api, timeout=30).read().decode("utf-8-sig"))
+            pieces = [_strip(data.get("description", ""))]
+            for section in data.get("lists") or []:
+                pieces.append(str(section.get("text") or ""))
+                pieces.append(_strip(section.get("content", "")))
+            body = "\n\n".join(p.strip() for p in pieces if p and p.strip())
+            return body or None
+        if "greenhouse" in host:
+            token = segments[0] if segments else ""
+            job_id = ""
+            if "jobs" in segments:
+                idx = segments.index("jobs")
+                job_id = segments[idx + 1] if idx + 1 < len(segments) else ""
+            if not job_id:
+                job_id = (parse_qs(parts.query).get("gh_jid") or [""])[0]
+            if token and job_id:
+                api = f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs/{job_id}"
+                data = json.loads(urllib.request.urlopen(api, timeout=30).read().decode("utf-8-sig"))
+                return _strip(data.get("content", "")) or None
+    except Exception:
+        return None
+    return None
+
+
+def _batch_portal_label(job: dict):
+    url = str(job.get("url") or "").lower()
+    if "lever.co" in url:
+        return "Lever"
+    if "greenhouse" in url:
+        return "Greenhouse"
+    if "workday" in url:
+        return "Workday"
+    source = str(job.get("source") or "")
+    return source.split(":")[-1] or None
+
+
+def _batch_tracker_upsert(root, entry: dict, status: str, note: str) -> dict:
+    job = entry.get("job") or {}
+    score = (entry.get("match") or {}).get("match_score")
+    return tracker_service.add_application(
+        job.get("company", ""), job.get("title", ""), root=root,
+        job_id=job.get("job_id") or None, url=job.get("url") or None,
+        location=job.get("location") or None, posted=job.get("posted") or None,
+        fit=str(score) if score is not None else None,
+        portal=_batch_portal_label(job), status=status, notes=note,
+        match=score)
+
+
+def _batch_persist_outcome(root, key, outcome: dict) -> None:
+    state = load_workflow_state(root)
+    entry = state.get("opportunities", {}).get(key)
+    if entry is None:
+        return
+    entry["batch_outcome"] = outcome
+    save_workflow_state(state, root)
+
+
+def _batch_identity_answers(profile: dict) -> dict:
+    identity = profile.get("identity") if isinstance(profile.get("identity"), dict) else {}
+    linkedin = str(identity.get("linkedin") or "").strip()
+    if linkedin and not linkedin.lower().startswith(("http://", "https://")):
+        linkedin = "https://" + linkedin
+    employer = ""
+    experience = profile.get("experience") if isinstance(profile.get("experience"), list) else []
+    if experience:
+        first = experience[0] if isinstance(experience[0], dict) else {}
+        employer = str(first.get("employer") or "")
+    return {
+        "Full name": str(identity.get("legal_name") or ""),
+        "Email": str(identity.get("email") or ""),
+        "Phone": str(identity.get("phone") or ""),
+        "Current location": str(identity.get("location") or ""),
+        "Current company": employer,
+        "LinkedIn URL": linkedin,
+    }
+
+
+@_serialized_workflow_mutation
+def process_approved_batch(root=None, *, page=None, page_factory=None, builder=None,
+                           jd_fetcher=None, progress=None) -> dict:
+    """Process the approved current/ batch sequentially, one job at a time.
+
+    Per job: JD validate/attach -> tailored documents -> question resolution
+    (identity fields pre-confirmed from profile; sensitive/unapproved answers
+    are never fabricated and block that job only) -> fill+verify via
+    run_application with Submit permanently off. CAPTCHA and other blockers
+    are classified to tracker statuses, persisted as per-job batch_outcomes,
+    and processing continues with the next job. Already-completed jobs
+    (Ready-for-Manual or CAPTCHA-classified in a prior run) are skipped on
+    rerun; prepared documents/questions are reused from checkpoint.
+    """
+    def _progress(message: str) -> None:
+        if callable(progress):
+            try:
+                progress(message)
+            except Exception:
+                pass
+
+    fetch_jd = jd_fetcher or _fetch_jd_text
+    try:
+        scan = approved_batch_from_folders(root)
+    except Exception as error:  # system-level failure before any job runs
+        return {"ok": False, "error": f"approved-batch scan failed: {error}",
+                "processed": [], "counts": {}}
+    valid = list(scan.get("valid") or [])
+    needs_before = list(scan.get("needs_review") or [])
+    _progress(f"Approved batch: {len(valid)} valid, {len(needs_before)} need review")
+
+    # Recover incomplete-JD items via ATS retrieval, then rescan from disk.
+    recovered: list[str] = []
+    for item in needs_before:
+        if item.get("reason") != "incomplete_jd" or not item.get("key"):
+            continue
+        try:
+            state0 = load_workflow_state(root)
+            entry0 = state0.get("opportunities", {}).get(item["key"]) or {}
+            text = fetch_jd(entry0.get("job") or {})
+            if text:
+                attached = attach_job_description(root, item["key"], jd_text=text)
+                if attached.get("ok"):
+                    recovered.append(item["key"])
+        except Exception:
+            continue
+    if recovered:
+        scan = approved_batch_from_folders(root)
+        valid = list(scan.get("valid") or [])
+        needs_before = list(scan.get("needs_review") or [])
+        _progress(f"Recovered {len(recovered)} job(s) via JD retrieval")
+
+    state0 = load_workflow_state(root)
+    scan_keys = {v.get("key") for v in valid} | {n.get("key") for n in needs_before if n.get("key")}
+    prior_outcome_keys = {k for k, e in state0.get("opportunities", {}).items()
+                           if isinstance(e, dict) and e.get("batch_outcome")}
+    moved_out = len(prior_outcome_keys - scan_keys)
+
+    counts = {
+        "documents_prepared": 0, "documents_reused": 0, "forms_verified": 0,
+        "ready_manual": 0, "captcha_blocked": 0, "needs_review": 0,
+        "skipped_blocked": 0, "failed": 0, "already_completed": 0,
+        "skipped_needs_review_before": 0,
+    }
+    processed: list[dict] = []
+
+    def _finish(outcome: dict) -> dict:
+        status = outcome.get("status")
+        if status in counts:
+            counts[status] += 1
+        processed.append(outcome)
+        _progress(f"  -> {outcome.get('tracker_status') or outcome.get('status')}: "
+                  f"{outcome.get('reason') or ''}")
+        return outcome
+
+    # Pre-processing needs-review items: already-submitted counts as completed;
+    # items with workflow entries get a Needs Review tracker record; unknown
+    # folders are only reported (nothing safe to record against).
+    for item in needs_before:
+        if item.get("reason") == "already_submitted":
+            counts["already_completed"] += 1
+            continue
+        key = item.get("key")
+        entry = state0.get("opportunities", {}).get(key) if key else None
+        if not key or entry is None:
+            counts["skipped_needs_review_before"] += 1
+            continue
+        reason = f"pre-batch review: {item.get('reason')}" \
+            + (f" ({item.get('detail')})" if item.get("detail") else "")
+        outcome = {"key": key, "company": (entry.get("job") or {}).get("company"),
+                   "title": (entry.get("job") or {}).get("title"),
+                   "status": "needs_review", "tracker_status": "Needs Review",
+                   "reason": reason, "stage": "scan"}
+        _batch_tracker_upsert(root, entry, "Needs Review",
+                              f"Batch skipped before processing: {reason}.")
+        _batch_persist_outcome(root, key, outcome)
+        _finish(outcome)
+
+    profile_read = profile_service.read_profile(root)
+    profile = profile_read.get("profile") if profile_read.get("valid") else {}
+    identity_answers = _batch_identity_answers(profile if isinstance(profile, dict) else {})
+
+    for index, item in enumerate(valid, start=1):
+        key = item.get("key")
+        company = item.get("company") or ""
+        title = item.get("title") or ""
+        _progress(f"[{index}/{len(valid)}] {company} — {title}")
+        try:
+            outcome = _process_one_approved_job(
+                root, item, identity_answers=identity_answers, page=page,
+                page_factory=page_factory, builder=builder, fetch_jd=fetch_jd)
+        except Exception as error:  # per-job isolation: never abort the batch
+            outcome = {"key": key, "company": company, "title": title,
+                       "status": "failed", "tracker_status": "Failed",
+                       "reason": f"unexpected error: {type(error).__name__}: {error}",
+                       "stage": "batch"}
+        if outcome.get("status") == "already_completed":
+            counts["already_completed"] += 1
+            processed.append(outcome)
+            _progress("  -> already completed in a previous run; skipped")
+            continue
+        _batch_persist_outcome(root, key, {
+            "status": outcome.get("status"), "reason": outcome.get("reason"),
+            "tracker_status": outcome.get("tracker_status"),
+            "stage": outcome.get("stage"), "at": date.today().isoformat(),
+        })
+        try:
+            fresh = load_workflow_state(root).get("opportunities", {}).get(key) or {}
+            _batch_tracker_upsert(root, fresh, outcome.get("tracker_status") or "Needs Review",
+                                  outcome.get("note") or outcome.get("reason") or "")
+        except Exception as error:
+            outcome["tracker_error"] = f"{type(error).__name__}: {error}"
+        if outcome.get("documents_prepared"):
+            counts["documents_prepared"] += 1
+        if outcome.get("documents_reused"):
+            counts["documents_reused"] += 1
+        if outcome.get("status") == "ready_manual":
+            counts["forms_verified"] += 1
+        _finish(outcome)
+
+    report = {
+        "ok": True,
+        "total_folders": (scan.get("counts") or {}).get("folders", 0),
+        "valid_approved": len(valid),
+        "needs_review_before": len(needs_before),
+        "recovered_jd": recovered,
+        "moved_out_of_current": moved_out,
+        "counts": counts,
+        "processed": processed,
+        "needs_review_before_list": needs_before,
+    }
+    _progress(
+        "Batch complete: "
+        f"ready={counts['ready_manual']} captcha={counts['captcha_blocked']} "
+        f"needs_review={counts['needs_review']} skipped_blocked={counts['skipped_blocked']} "
+        f"failed={counts['failed']} already_completed={counts['already_completed']}")
+    return report
+
+
+def _process_one_approved_job(root, item: dict, *, identity_answers: dict, page=None,
+                              page_factory=None, builder=None, fetch_jd=None) -> dict:
+    """One job through JD -> documents -> questions -> fill+verify (never submits)."""
+    from . import browser_application_service as _browser  # lazy: avoids import cycle
+
+    key = item.get("key")
+    base = {"key": key, "company": item.get("company"), "title": item.get("title")}
+
+    def _outcome(status, tracker_status, reason, stage, **extra):
+        outcome = {**base, "status": status, "tracker_status": tracker_status,
+                   "reason": reason, "stage": stage}
+        outcome.update(extra)
+        return outcome
+
+    state = load_workflow_state(root)
+    entry = state.get("opportunities", {}).get(key)
+    if entry is None:
+        return _outcome("needs_review", "Needs Review", "workflow entry missing", "scan")
+    prior = entry.get("batch_outcome") or {}
+    if prior.get("status") in ("ready_manual", "captcha_blocked"):
+        return {**base, "status": "already_completed",
+                "tracker_status": prior.get("tracker_status"),
+                "reason": f"completed in previous batch run ({prior.get('status')})",
+                "stage": "checkpoint"}
+
+    # A. JD validate / retrieve+attach
+    match = entry.get("match") or {}
+    if not str(entry.get("jd_text") or "").strip() \
+            or match.get("analysis_completeness") == "missing":
+        text = None
+        try:
+            text = (fetch_jd or _fetch_jd_text)(entry.get("job") or {})
+        except Exception:
+            text = None
+        if text:
+            attach_job_description(root, key, jd_text=text)
+            state = load_workflow_state(root)
+            entry = state.get("opportunities", {}).get(key) or entry
+            match = entry.get("match") or {}
+        if not str(entry.get("jd_text") or "").strip() \
+                or match.get("analysis_completeness") == "missing":
+            return _outcome("needs_review", "Needs Review",
+                            "incomplete JD; retrieval unavailable or failed", "jd")
+
+    # B. Documents (reuse checkpoint when already prepared+reviewed with files)
+    folder = _resolve_folder(entry, root)
+    resume_info = entry.get("resume") or {}
+    def _folder_doc(exact_name: str, *patterns: str):
+        if not folder.is_dir():
+            return None
+        exact = folder / exact_name
+        if exact.is_file():
+            return exact
+        for pattern in patterns:
+            found = next(iter(sorted(folder.glob(pattern))), None)
+            if found is not None:
+                return found
+        return None
+
+    resume_pdf = next((Path(p) for p in (resume_info.get("generated_files") or [])
+                       if (str(p).endswith("_Resume.pdf") or Path(str(p)).name == "resume.pdf")
+                       and Path(p).is_file()), None)
+    if resume_pdf is None:
+        resume_pdf = _folder_doc("resume.pdf", "*_Resume.pdf")
+    cover_pdf = next((Path(p) for p in (resume_info.get("generated_files") or [])
+                      if (str(p).endswith("_CoverLetter.pdf")
+                          or str(p).endswith("_Cover_Letter.pdf")
+                          or Path(str(p)).name == "cover_letter.pdf")
+                      and Path(p).is_file()), None)
+    if cover_pdf is None:
+        cover_pdf = _folder_doc("cover_letter.pdf", "*_Cover_Letter.pdf", "*_CoverLetter.pdf")
+    documents_reused = bool(resume_info.get("prepared") and resume_info.get("reviewed")
+                            and resume_pdf is not None)
+    documents_prepared = False
+    if not documents_reused:
+        prepared = prepare_resume(root, key, builder=builder)
+        if not prepared.get("ok"):
+            status = "failed" if prepared.get("status") == "Resume generation failed" \
+                else "needs_review"
+            tracker_status = "Failed" if status == "failed" else "Needs Review"
+            return _outcome(status, tracker_status,
+                            f"document preparation failed: {prepared.get('error') or prepared.get('status')}",
+                            "documents")
+        documents_prepared = True
+        # The explicit process-approved invocation is the user's approval to
+        # prepare and use these generated documents for this batch run.
+        approve_resume(root, key, approve=True,
+                       note="Approved via explicit process-approved batch invocation.")
+        state = load_workflow_state(root)
+        entry = state.get("opportunities", {}).get(key) or entry
+        folder = _resolve_folder(entry, root)
+        resume_pdf = _folder_doc("resume.pdf", "*_Resume.pdf")
+        cover_pdf = _folder_doc("cover_letter.pdf", "*_Cover_Letter.pdf", "*_CoverLetter.pdf")
+        if resume_pdf is None:
+            return _outcome("failed", "Failed",
+                            "document preparation reported success but no resume PDF found",
+                            "documents", documents_prepared=True)
+    else:
+        _batch_tracker_upsert(root, entry, "Application In Progress",
+                              "Batch resumed from checkpoint; prepared documents reused.")
+
+    # C. Questions: pre-confirm deterministic identity fields only; anything
+    # sensitive/unapproved stays unresolved and blocks only this job.
+    if not entry.get("questions_reviewed"):
+        for label, value in (identity_answers or {}).items():
+            if not str(value or "").strip():
+                continue
+            try:
+                save_question_answer(root, key, label, value)
+                confirm_question_for_job(root, key, label, approve=True)
+            except Exception:
+                continue
+        # Records invalidated by a JD attach (or otherwise unresolved) may be
+        # resolved only when review finds a genuinely auto-reusable approved
+        # answer; anything else stays unresolved -> Needs Review below.
+        state = load_workflow_state(root)
+        entry = state.get("opportunities", {}).get(key) or entry
+        for record in list(entry.get("questions") or []):
+            if not question_record_unresolved(entry, record):
+                continue
+            question_text = str(record.get("question") or "")
+            if not question_text:
+                continue
+            try:
+                reviewed = review_question(root, key, question_text)
+                if reviewed.get("auto_reusable") and reviewed.get("proposed_answer"):
+                    confirm_question_for_job(
+                        root, key, question_text, approve=True,
+                        answer=reviewed.get("proposed_answer"))
+            except Exception:
+                continue
+        marked = mark_questions_reviewed(root, key, confirm=True)
+        if not marked.get("ok"):
+            blockers = "; ".join(str(b)[:80] for b in (marked.get("blockers") or []))
+            return _outcome("needs_review", "Needs Review",
+                            f"unresolved questions: {blockers or marked.get('error')}",
+                            "questions", documents_prepared=documents_prepared,
+                            documents_reused=documents_reused)
+        state = load_workflow_state(root)
+        entry = state.get("opportunities", {}).get(key) or entry
+        folder = _resolve_folder(entry, root)
+
+    # D. Fill + verify (Submit is never clicked in this phase)
+    application_url = item.get("application_url") or _application_url_for(entry.get("job") or {}) \
+        or (entry.get("job") or {}).get("url") or ""
+    page_obj = page_factory(item) if callable(page_factory) else page
+    result = _browser.run_application(
+        application_url, {}, key=key, root=root, submit=False, page=page_obj,
+        resume_path=str(resume_pdf) if resume_pdf else None,
+        cover_path=str(cover_pdf) if cover_pdf else None)
+    verification = result.get("verification") or {}
+    uploads = verification.get("uploads") or []
+    upload_ok = sum(1 for u in uploads if u.get("ok"))
+    verified_fields = verification.get("successful_assignments")
+    attempted = verification.get("attempted_assignments", len(result.get("filled") or []))
+    doc_refs = (f"Resume: {resume_pdf.name if resume_pdf else 'none'}; "
+                f"Cover: {cover_pdf.name if cover_pdf else 'none (no cover field used)'}; "
+                f"Application URL: {application_url}; "
+                f"Verified fields: {verified_fields}/{attempted}; "
+                f"Uploads verified: {upload_ok}/{len(uploads)}.")
+    status = result.get("status")
+    reasons = list(result.get("reasons") or [])
+    if status == "filled_verified":
+        return _outcome(
+            "ready_manual", "Ready for Manual Submission",
+            "form filled and verified; ready for manual submission by user",
+            "fill", documents_prepared=documents_prepared,
+            documents_reused=documents_reused,
+            note=f"Fill verified ({verified_fields}/{attempted} fields, uploads {upload_ok}/{len(uploads)}). {doc_refs} "
+                 "Next action: user reviews the filled form and submits manually. Not submitted by agent.")
+    if status == "paused" and "captcha" in reasons:
+        return _outcome(
+            "captcha_blocked", "Manual Submission Required — CAPTCHA",
+            "CAPTCHA detected on application form; agent cannot solve or bypass it",
+            "fill", documents_prepared=documents_prepared,
+            documents_reused=documents_reused,
+            note=f"CAPTCHA blocker. {doc_refs} Next action: user opens the application URL in their own browser, "
+                 "attaches the resume, completes CAPTCHA, and submits manually.")
+    if status == "paused" and "mfa_or_verification_code" in reasons:
+        return _outcome(
+            "needs_review", "Needs Review",
+            "MFA/OTP verification required; no code was retrieved or stored (OTP entry is manual)",
+            "fill", documents_prepared=documents_prepared,
+            documents_reused=documents_reused,
+            note=f"MFA verification blocker. {doc_refs} Next action: user completes verification manually.")
+    if status == "paused" and any(str(r).startswith("legal_declaration") for r in reasons):
+        return _outcome(
+            "needs_review", "Needs Review",
+            f"legal declaration requires explicit user confirmation: {reasons}",
+            "fill", documents_prepared=documents_prepared,
+            documents_reused=documents_reused,
+            note=f"Legal declaration blocker. {doc_refs} Next action: user reviews/confirms manually.")
+    if status == "paused" and ("login_password_field" in reasons or "payment_or_fee" in reasons):
+        return _outcome(
+            "skipped_blocked", "Skipped — Blocked",
+            f"manual-action blocker: {', '.join(reasons)}",
+            "fill", documents_prepared=documents_prepared,
+            documents_reused=documents_reused,
+            note=f"Blocked ({', '.join(reasons)}). {doc_refs} Next action: user action required before this can proceed.")
+    if status == "blocked_no_application_form":
+        return _outcome(
+            "skipped_blocked", "Skipped — Blocked",
+            "application form not found at destination",
+            "fill", documents_prepared=documents_prepared,
+            documents_reused=documents_reused,
+            note=f"Application form not found. {doc_refs} Next action: verify the posting/application URL manually.")
+    if status == "blocked_mismatch":
+        return _outcome(
+            "needs_review", "Needs Review",
+            f"fill verification failed: {', '.join(reasons) or 'mismatch'}",
+            "fill", documents_prepared=documents_prepared,
+            documents_reused=documents_reused,
+            note=f"Verification failed ({', '.join(reasons)}). {doc_refs} Next action: review form/documents and retry.")
+    if status == "paused":
+        return _outcome(
+            "needs_review", "Needs Review",
+            f"unresolved: {', '.join(reasons) or result.get('unresolved')}",
+            "fill", documents_prepared=documents_prepared,
+            documents_reused=documents_reused,
+            note=f"{doc_refs} Next action: resolve the listed items, then rerun the batch.")
+    if status == "blocked_workflow":
+        return _outcome(
+            "needs_review", "Needs Review",
+            f"workflow blockers: {', '.join(reasons)}",
+            "fill", documents_prepared=documents_prepared,
+            documents_reused=documents_reused,
+            note=f"{doc_refs} Next action: resolve workflow blockers, then rerun.")
+    return _outcome(
+        "failed", "Failed",
+        f"application fill failed: {status} {', '.join(reasons)}".strip(),
+        "fill", documents_prepared=documents_prepared,
+        documents_reused=documents_reused,
+        note=f"{doc_refs} Next action: investigate failure reason, then rerun.")
+
+
+# ------------------------------------------------- Gmail evidence reconciliation
+
+_GMAIL_EVIDENCE_SCHEMA_VERSION = 1
+_GMAIL_EVIDENCE_MAX_BYTES = 1_000_000
+_GMAIL_EVIDENCE_MAX_RECORDS = 500
+_GMAIL_ELIGIBLE_STATUSES = {
+    "Ready for Manual Submission",
+    "Manual Submission Required — CAPTCHA",
+    "Manual Application Submission Needed",  # legacy spelling
+    "Application In Progress",
+}
+_GMAIL_APPLIED_STATUSES = {"Applied", "Interview", "Offer", "Rejected"}
+_GMAIL_ATS_DOMAINS = {
+    "lever.co", "hire.lever.co", "greenhouse.io", "myworkday.com", "workday.com",
+    "ashbyhq.com", "smartrecruiters.com", "icims.com", "taleo.net",
+    "jobs.lever.co", "boards.greenhouse.io", "job-boards.greenhouse.io",
+}
+_GMAIL_DISQUALIFIER_RE = re.compile(
+    r"interview|schedule a call|job alert|jobs matching|new jobs matching|"
+    r"account created|verify your account|complete your application|"
+    r"incomplete application|unfinished application|newsletter|webinar", re.I)
+_GMAIL_CONFIRM_SIGNAL_RE = re.compile(
+    r"application (was |has been )?(submitted|received)|thank you for applying|"
+    r"thanks for applying|thank you for your application|successfully applied|"
+    r"we received your application|application confirmation|"
+    r"your application is (complete|submitted)", re.I)
+
+
+def _gmail_message_parts(record: dict) -> tuple[str, str, str, str]:
+    """(mailbox, uid_validity, uid, message_id) from an evidence record.
+
+    Accepts both the evidence schema's ``mailbox``/``uid``/``message_id`` keys
+    and the Gmail MCP summary field names (``sourceMailbox``/``uidValidity``).
+    """
+    mailbox = str(record.get("mailbox") or record.get("sourceMailbox")
+                  or record.get("source_mailbox") or "").strip()
+    uid_validity = str(record.get("uidValidity") or record.get("uid_validity") or "").strip()
+    uid = str(record.get("uid") or "").strip()
+    message_id = str(record.get("message_id") or record.get("messageId") or "").strip()
+    if message_id.startswith("<") and message_id.endswith(">"):
+        message_id = message_id[1:-1].strip()
+    return mailbox, uid_validity, uid, message_id
+
+
+def _gmail_stable_message_id(record: dict) -> str:
+    """Preferred stable identity: mailbox:uidValidity:uid, else mailbox:uid,
+    else mid:<Message-ID>. The mailbox:uid legacy form is preserved when
+    UIDVALIDITY is unavailable so pre-existing sidecars remain comparable."""
+    mailbox, uid_validity, uid, message_id = _gmail_message_parts(record)
+    if mailbox and uid_validity and uid:
+        return f"{mailbox}:{uid_validity}:{uid}"
+    if mailbox and uid:
+        return f"{mailbox}:{uid}"
+    if message_id:
+        return f"mid:{message_id}"
+    return ""
+
+
+def _gmail_stable_id_variants(record: dict) -> set[str]:
+    """All comparable identity forms of a message (for duplicate detection
+    across formats/mailboxes, e.g. INBOX copy vs Sent Mail copy by Message-ID)."""
+    mailbox, uid_validity, uid, message_id = _gmail_message_parts(record)
+    variants: set[str] = set()
+    if mailbox and uid_validity and uid:
+        variants.add(f"{mailbox}:{uid_validity}:{uid}")
+    if mailbox and uid:
+        variants.add(f"{mailbox}:{uid}")
+    if message_id:
+        variants.add(f"mid:{message_id}")
+    return variants
+
+
+def _gmail_parse_date(value):
+    """Parse an evidence/entry timestamp to a UTC ISO date, or None.
+
+    Timezone-aware values are converted to UTC first, so a message sent just
+    after midnight in a positive-offset zone correctly dates to the prior
+    UTC day when compared against discovery timestamps.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return None
+    parsed = None
+    try:
+        from datetime import datetime
+
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except Exception:
+        try:
+            from email.utils import parsedate_to_datetime
+
+            parsed = parsedate_to_datetime(text)
+        except Exception:
+            return None
+    if parsed is None:
+        return None
+    try:
+        if parsed.tzinfo is not None:
+            from datetime import timezone
+
+            parsed = parsed.astimezone(timezone.utc)
+        return parsed.date().isoformat()
+    except Exception:
+        return None
+
+
+def _gmail_reference_date(entry: dict, row: dict):
+    """Earliest reliable job timestamp (discovery/posted/tracker date), or None."""
+    job = entry.get("job") or {}
+    candidates = []
+    for raw in (entry.get("created_at"), job.get("posted"), row.get("date")):
+        parsed = _gmail_parse_date(raw)
+        if parsed:
+            candidates.append(parsed)
+    return min(candidates) if candidates else None
+
+
+def _gmail_date_check(conf_date: str, entry: dict, row: dict) -> tuple[bool, str]:
+    """Freshness gate: evidence must not materially predate the job or be future-dated.
+
+    A 2-day tolerance absorbs timezone/date-line and processing-delay effects.
+    Without any reliable reference timestamp the evidence is ambiguous rather
+    than assumed fresh.
+    """
+    from datetime import date as _date
+    from datetime import timedelta
+
+    reference = _gmail_reference_date(entry, row)
+    if reference is None:
+        return False, "missing_reference_timestamp"
+    try:
+        evidence_d = _date.fromisoformat(conf_date)
+        reference_d = _date.fromisoformat(reference)
+    except Exception:
+        return False, "missing_reference_timestamp"
+    if evidence_d < reference_d - timedelta(days=2):
+        return False, "stale_evidence_predates_job"
+    if evidence_d > _date.today() + timedelta(days=2):
+        return False, "future_dated_evidence"
+    return True, ""
+
+
+def _gmail_sender_matches(sender: str, employer: str, company: str, posting_url: str) -> bool:
+    domain = str(sender or "").rsplit("@", 1)[-1].strip().strip(">").lower()
+    if not domain:
+        return False
+    if domain in _GMAIL_ATS_DOMAINS:
+        return True
+    try:
+        from urllib.parse import urlsplit
+
+        host = (urlsplit(str(posting_url or "")).hostname or "").lower()
+    except Exception:
+        host = ""
+    if host and (domain == host or host.endswith("." + domain) or domain.endswith("." + host)):
+        return True
+    compact_domain = re.sub(r"[^a-z0-9]", "", domain)
+    for source in (employer, company):
+        for token in re.findall(r"[a-z0-9]{4,}", str(source or "").lower()):
+            if token in compact_domain:
+                return True
+    return False
+
+
+def _gmail_policy_verdict(record: dict, entry: dict) -> tuple[str, str]:
+    """Conservative confirmation policy beyond the evidence verdict itself.
+
+    Returns ("ok", "") or ("ambiguous", reason). A `confirmed` verdict alone
+    is never sufficient: sender must plausibly match the employer/ATS, the
+    message must carry a genuine submission signal, and no disqualifying
+    category (interview/alert/account/incomplete reminder) may be present.
+    """
+    job = entry.get("job") or {}
+    subject = str(record.get("subject") or "")
+    excerpt = str(record.get("excerpt") or "")
+    blob = f"{subject}\n{excerpt}"
+    if _GMAIL_DISQUALIFIER_RE.search(blob):
+        return "ambiguous", "disqualifying message category (interview/alert/account/incomplete)"
+    if not _GMAIL_CONFIRM_SIGNAL_RE.search(blob):
+        return "ambiguous", "no application-submission signal in subject/excerpt"
+    # Identity-in-message: an ATS sender domain is only supporting evidence.
+    # The message itself must identify this employer, role, or requisition.
+    blob_norm = re.sub(r"[^a-z0-9]", "", blob.lower())
+    job_id_norm = re.sub(r"[^a-z0-9]", "", str(job.get("job_id") or "").lower())
+    company_tokens = re.findall(r"[a-z0-9]{4,}", str(job.get("company") or "").lower())
+    title_tokens = re.findall(r"[a-z0-9]{4,}", str(job.get("title") or "").lower())
+    mentioned = bool(
+        (job_id_norm and job_id_norm in blob_norm)
+        or any(t in blob_norm for t in company_tokens)
+        or any(t in blob_norm for t in title_tokens))
+    if not mentioned:
+        return "ambiguous", "message does not identify the employer, role, or requisition"
+    req_tokens = {re.sub(r"[^a-z0-9]", "", t.lower())
+                  for t in re.findall(r"\b[a-z]{2,}[-_]?\d{3,}\b", blob.lower())}
+    other_reqs = {t for t in req_tokens if job_id_norm and t != job_id_norm}
+    if other_reqs and job_id_norm not in req_tokens:
+        return "ambiguous", "message references a different requisition"
+    if not str(record.get("rationale") or "").strip():
+        return "ambiguous", "missing classification rationale"
+    if not _gmail_sender_matches(str(record.get("sender") or ""),
+                                  str(record.get("employer") or ""),
+                                  str(job.get("company") or ""),
+                                  str(job.get("url") or "")):
+        return "ambiguous", "sender domain does not match employer/ATS/posting host"
+    return "ok", ""
+
+
+@_serialized_workflow_mutation
+def reconcile_gmail_evidence(root=None, evidence_path=None) -> dict:
+    """Apply operator-supplied Gmail confirmation evidence to tracker/workflow.
+
+    Evidence files are untrusted input: schema/size/date/identity validation
+    and a conservative sender+signal policy gate every update. Only strong
+    confirmations for eligible tracker rows transition to Applied; ambiguous
+    or conflicting records are reported without changes. Idempotent by
+    stable message identity recorded in each job folder's gmail-evidence.json
+    sidecar. No mailbox is accessed by this function.
+    """
+    report: dict = {"ok": True, "confirmed": [], "ambiguous": [], "rejected": [],
+                    "duplicate": [], "unmatched": []}
+    path = Path(evidence_path or "")
+    try:
+        size = path.stat().st_size
+    except OSError:
+        report.update(ok=False, error="evidence file not found")
+        return report
+    if size > _GMAIL_EVIDENCE_MAX_BYTES:
+        report.update(ok=False, error="evidence file exceeds size limit")
+        return report
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        report.update(ok=False, error="evidence file is not valid JSON")
+        return report
+    if not isinstance(payload, dict) or payload.get("schema_version") != _GMAIL_EVIDENCE_SCHEMA_VERSION:
+        report.update(ok=False, error="unsupported evidence schema version")
+        return report
+    records = payload.get("records")
+    if not isinstance(records, list) or len(records) > _GMAIL_EVIDENCE_MAX_RECORDS:
+        report.update(ok=False, error="evidence records must be a list (max 500)")
+        return report
+
+    caps = {"sender": 320, "subject": 300, "excerpt": 500, "rationale": 500,
+            "employer": 200, "job_title": 200, "message_id": 500, "mailbox": 100}
+    capped: dict[str, list] = {k: [] for k in report if k != "ok"}
+    seen_in_file: set[str] = set()
+
+    def _bucket(name: str, record: dict, reason: str, key=None) -> None:
+        capped[name].append({
+            "key": key, "job_id": record.get("job_id"),
+            "message_id": _gmail_stable_message_id(record) or record.get("message_id"),
+            "reason": reason,
+        })
+
+    state = load_workflow_state(root)
+    opportunities = state.get("opportunities", {})
+
+    for record in records:
+        if not isinstance(record, dict):
+            capped["rejected"].append({"key": None, "job_id": None,
+                                        "message_id": None, "reason": "malformed_record"})
+            continue
+        # --- validation (untrusted input) ---
+        sizes_ok = all(
+            len(str(record.get(field) or "")) <= cap for field, cap in caps.items())
+        verdict = str(record.get("verdict") or "").strip().lower()
+        conf_date = _gmail_parse_date(record.get("date"))
+        opp_key = str(record.get("opportunity_key") or "").strip()
+        job_id = str(record.get("job_id") or "").strip()
+        stable_id = _gmail_stable_message_id(record)
+        if not sizes_ok:
+            _bucket("rejected", record, "oversized_field", opp_key or None)
+            continue
+        if verdict not in ("confirmed", "ambiguous", "rejected"):
+            _bucket("rejected", record, "invalid_verdict", opp_key or None)
+            continue
+        if conf_date is None:
+            _bucket("rejected", record, "malformed_date", opp_key or None)
+            continue
+        if not str(record.get("sender") or "").strip() \
+                or not str(record.get("subject") or "").strip():
+            _bucket("rejected", record, "missing_sender_or_subject", opp_key or None)
+            continue
+        if not opp_key and not job_id:
+            _bucket("rejected", record, "missing_identity", None)
+            continue
+        if stable_id and stable_id in seen_in_file:
+            _bucket("duplicate", record, "duplicate_in_file", opp_key or None)
+            continue
+        if stable_id:
+            seen_in_file.add(stable_id)
+
+        # --- identity matching ---
+        entry = None
+        entry_key = None
+        if opp_key:
+            entry = opportunities.get(opp_key)
+            entry_key = opp_key if entry is not None else None
+            job = (entry or {}).get("job") or {}
+            entry_job_id = job_normalization.normalized_job_id(job.get("job_id") or "")
+            if entry is not None and job_id and entry_job_id \
+                    and job_normalization.normalized_job_id(job_id) != entry_job_id:
+                _bucket("rejected", record, "conflicting_job_ids", opp_key)
+                continue
+        else:
+            want_id = job_normalization.normalized_job_id(job_id)
+            candidates = [
+                (k, e) for k, e in opportunities.items()
+                if job_normalization.normalized_job_id((e.get("job") or {}).get("job_id") or "") == want_id
+            ]
+            employer = str(record.get("employer") or "").strip()
+            if employer:
+                narrowed = [
+                    (k, e) for k, e in candidates
+                    if job_normalization.clean_text(employer).casefold()
+                    in job_normalization.clean_text((e.get("job") or {}).get("company") or "").casefold()
+                    or job_normalization.clean_text((e.get("job") or {}).get("company") or "").casefold()
+                    in job_normalization.clean_text(employer).casefold()
+                ]
+                if candidates and not narrowed:
+                    _bucket("rejected", record, "wrong_employer", None)
+                    continue
+                candidates = narrowed
+            if not candidates:
+                _bucket("unmatched", record, "no_matching_job", None)
+                continue
+            if len(candidates) > 1:
+                _bucket("rejected", record, "ambiguous_match", None)
+                continue
+            entry_key, entry = candidates[0]
+        if entry is None:
+            _bucket("unmatched", record, "unknown_opportunity_key", opp_key or None)
+            continue
+        job = entry.get("job") or {}
+        # Cross-checks against the matched entry when evidence provides them.
+        employer = str(record.get("employer") or "").strip()
+        if employer and job_normalization.clean_text(employer).casefold() \
+                not in job_normalization.clean_text(job.get("company") or "").casefold() \
+                and job_normalization.clean_text(job.get("company") or "").casefold() \
+                not in job_normalization.clean_text(employer).casefold():
+            _bucket("rejected", record, "wrong_employer", entry_key)
+            continue
+        ev_title = job_normalization.normalized_title(record.get("job_title") or "")
+        job_title = job_normalization.normalized_title(job.get("title") or "")
+        if ev_title and job_title and ev_title != job_title \
+                and ev_title not in job_title and job_title not in ev_title:
+            _bucket("rejected", record, "wrong_job", entry_key)
+            continue
+
+        # --- verdict + conservative policy ---
+        if verdict == "rejected":
+            _bucket("rejected", record, "verdict_rejected", entry_key)
+            continue
+        if verdict == "ambiguous":
+            _bucket("ambiguous", record, "verdict_ambiguous", entry_key)
+            continue
+        policy, policy_reason = _gmail_policy_verdict(record, entry)
+        if policy != "ok":
+            _bucket("ambiguous", record, policy_reason, entry_key)
+            continue
+
+        # --- tracker row, date freshness, eligibility, then ordered persistence ---
+        # Order matters: tracker update first (authoritative), sidecar second
+        # (atomic write via storage.write_json temp+replace). If the process
+        # dies between them, a retry backfills the sidecar from the
+        # already-Applied tracker row instead of duplicating anything.
+        folder = _resolve_folder(entry, root)
+        sidecar_path = folder / "gmail-evidence.json"
+        prior = storage.read_json(sidecar_path, default=[]) if sidecar_path.is_file() else []
+        if not isinstance(prior, list):
+            prior = []
+        prior_ids: set[str] = set()
+        for p in prior:
+            if not isinstance(p, dict):
+                continue
+            if p.get("stable_message_id"):
+                prior_ids.add(str(p["stable_message_id"]))
+            prior_ids |= _gmail_stable_id_variants(p)
+        stable_variants = _gmail_stable_id_variants(record)
+        already_recorded = bool(stable_variants & prior_ids)
+        mailbox_val, uid_validity_val, uid_val, _mid_val = _gmail_message_parts(record)
+
+        def _sidecar_record(tracker_row_value):
+            return {
+                "stable_message_id": stable_id,
+                "message_id": record.get("message_id") or record.get("messageId"),
+                "mailbox": mailbox_val or record.get("mailbox"),
+                "uid_validity": uid_validity_val or None,
+                "uid": uid_val or record.get("uid"),
+                "sender": record.get("sender"),
+                "subject": record.get("subject"),
+                "date": conf_date,
+                "verdict": verdict,
+                "rationale": record.get("rationale"),
+                "excerpt": str(record.get("excerpt") or "")[:300],
+                "applied_at": date.today().isoformat(),
+                "tracker_row": tracker_row_value,
+            }
+
+        def _append_sidecar(tracker_row_value) -> bool:
+            if not folder.is_dir() or already_recorded:
+                return already_recorded or not folder.is_dir()
+            prior.append(_sidecar_record(tracker_row_value))
+            storage.write_json(sidecar_path, prior)  # atomic temp+replace
+            return True
+
+        row = tracker_service.has_applied(
+            job.get("company", ""), job_id=job.get("job_id"), url=job.get("url"),
+            title=job.get("title"), root=root)
+        if not row.get("recorded"):
+            _bucket("unmatched", record, "no_tracker_row", entry_key)
+            continue
+        date_ok, date_reason = _gmail_date_check(conf_date, entry, row)
+        if not date_ok:
+            _bucket("ambiguous", record, date_reason, entry_key)
+            continue
+        if row.get("applied"):
+            # Already Applied (possibly by an earlier partially-failed run):
+            # backfill a missing sidecar, then report as duplicate.
+            backfilled = False
+            if stable_variants and not already_recorded and folder.is_dir():
+                try:
+                    backfilled = _append_sidecar(row.get("row"))
+                except Exception:
+                    backfilled = False
+            capped["duplicate"].append({
+                "key": entry_key, "job_id": job.get("job_id"),
+                "message_id": stable_id or record.get("message_id"),
+                "reason": "already_applied", "sidecar_backfilled": backfilled,
+            })
+            continue
+        current_status = str(row.get("status") or "").strip()
+        canonical = current_status
+        if canonical == "Manual Application Submission Needed":
+            canonical = "Manual Submission Required — CAPTCHA"
+        if canonical not in _GMAIL_ELIGIBLE_STATUSES:
+            _bucket("rejected", record, f"not_eligible_status:{current_status}", entry_key)
+            continue
+        if already_recorded:
+            _bucket("duplicate", record, "already_recorded", entry_key)
+            continue
+
+        note = (
+            f"Confirmed via Gmail evidence {conf_date}: "
+            f"from {record.get('sender')} subject \"{record.get('subject')}\" "
+            f"msg {stable_id or 'n/a'}. {str(record.get('rationale') or '').strip()}"
+        )
+        updated = tracker_service.update_application(
+            job.get("company", ""), job_id=job.get("job_id"), url=job.get("url"),
+            title=job.get("title"), status="Applied", note=note, root=root)
+        if not updated.get("ok"):
+            # No sidecar is written: tracker remains authoritative, and a
+            # retry can safely re-apply the same evidence.
+            _bucket("rejected", record, f"tracker_update_failed:{updated.get('error')}", entry_key)
+            continue
+        sidecar_error = None
+        sidecar_ok = True
+        try:
+            sidecar_ok = _append_sidecar(updated.get("row"))
+        except Exception as error:
+            sidecar_ok = False
+            sidecar_error = f"{type(error).__name__}: {error}"
+        capped["confirmed"].append({
+            "key": entry_key, "job_id": job.get("job_id"),
+            "message_id": stable_id or record.get("message_id"),
+            "reason": "applied_with_gmail_evidence",
+            "confirmation_date": conf_date, "tracker_row": updated.get("row"),
+            **({"sidecar_error": sidecar_error} if sidecar_error else {}),
+            **({} if sidecar_ok else {"sidecar_missing": True}),
+        })
+
+    report.update(capped)
+    report["counts"] = {name: len(capped[name]) for name in capped}
+    return report
 
 
 def workflow_status(root=None) -> dict:

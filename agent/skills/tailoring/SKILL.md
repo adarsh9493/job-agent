@@ -9,13 +9,13 @@ description: Use when preparing documents for a specific job. Create an ATS-frie
 
 ## Inputs
 
-- `my_profile/career/resume/` — master resume (the **only** source of truth) and master cover letter.
-- The job description (`job-description.md`) and `my_profile/profile.json`.
+- `my_profile/secrets/resume/` — master resume (the **only** source of truth) and master cover letter.
+- The job description (`job_description.txt` in the minimal job folder; legacy folders may use
+  `job-description.md`) and `my_profile/profile.json`.
 - `templates/resume.html`, `templates/cover-letter.html`.
-- Optional workflow artifacts: `match-analysis.json` and `tailoring-brief.json` from
-  `workflow.py prepare-resume <key>` contain verified evidence and gaps; use only verified
-  evidence, never invent claims or insert missing JD keywords to inflate the match.
-- Optional shortcut: `my_profile/career/resume/tailoring-base.json` plus the job's
+- Optional workflow artifacts: brief/match evidence is centralized in `runtime/workflow.json`
+  (no per-job report files); use only verified evidence, never invent claims to inflate the match.
+- Optional shortcut: `my_profile/secrets/resume/tailoring-base.json` plus the job's
   `<job folder>/tailoring.json`; render with `python scripts/tailoring/gen.py <job folder>` or
   `build_all.py`. A fresh setup may not have these files — that never blocks the manual workflow.
   Confirmed profile employment (flat/nested/mixed) overrides legacy `EXPERIENCE` HTML,
@@ -59,7 +59,7 @@ Project presentation and ATS rules: `reference/resume-structure.md`.
 Score with `scripts/tailoring/match_score.py` **after rendering, before uploading**:
 
 ```
-python scripts/tailoring/match_score.py --jd <job folder>/job-description.md --resume <job folder>/<First>_<Last>_Resume.pdf
+python scripts/tailoring/match_score.py --jd <job folder>/job_description.txt --resume <job folder>/<First>_<Last>_Resume.pdf
 ```
 
 1. **Target ≥70%.** Under 70%, do another pass — the `JD terms not in the resume:` line is the

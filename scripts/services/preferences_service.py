@@ -1,4 +1,11 @@
-"""Job preference services stored in profile.json plus the approved-company list."""
+"""Job preference services stored in profile.json.
+
+There is no approved-company whitelist: discovery scans every registered
+automotive board and filters only by configured target titles, nationwide
+US location, freshness, exclusions, and duplicates. A legacy
+``companies.md``/``companies.json`` file in a profile is left untouched and
+ignored by runtime discovery.
+"""
 from __future__ import annotations
 
 import copy
@@ -22,6 +29,8 @@ STRING_KEYS = ("notice_period", "start_date", "cover_letter_tone")
 BOOL_OR_NULL_KEYS = ("relocation", "willing_to_relocate")
 SCALAR_OR_NULL_KEYS = ("salary_floor", "salary_expectations")
 SINGLE_SELECT_KEYS = ("employment_type_preference",)
+STANDING_AUTH_KEY = "standing_submission_authorization"
+STANDING_AUTH_STATUSES = ("disabled", "enabled", "paused", "revoked")
 EMPLOYMENT_TYPE_PREFERENCE_VALUES = ("full_time", "contract", "either")
 _CANONICAL_EMPLOYMENT_TYPES = frozenset({
     "full_time", "part_time", "contract", "temporary", "internship",
@@ -142,13 +151,6 @@ def _normalized_write_preferences(preferences: dict, *, keys=None) -> dict:
     )
     return cleaned
 
-COMPANIES_TEMPLATE = (
-    "# Target Companies\n\n"
-    "| # | Company | Sector | Careers URL | ATS |\n"
-    "|---|---|---|---|---|\n"
-)
-
-
 def _load_profile_required(root=None) -> tuple[dict | None, dict | None]:
     """Return (profile, error_result); validates existing files without rewriting them."""
     read = profile_service.read_profile(root)
@@ -161,10 +163,11 @@ def _load_profile_required(root=None) -> tuple[dict | None, dict | None]:
 
 
 def initialize_preferences(root=None) -> dict:
-    """Idempotently add an empty preferences object and header-only company list if missing.
+    """Idempotently ensure a profile exists; never creates a company list.
 
     Existing profile.json content is never modified here; preferences become editable only
-    through explicit ``save_preferences``/``update_preferences`` calls.
+    through explicit ``save_preferences``/``update_preferences`` calls. A legacy
+    ``companies.md`` is preserved untouched and is not a discovery filter.
     """
     preferences_created = False
     if not profile_service.profile_exists(root):
@@ -182,15 +185,10 @@ def initialize_preferences(root=None) -> dict:
         preferences_created = False
 
     companies_file = profile_paths.companies_md(root)
-    companies_created = False
-    if not companies_file.exists():
-        companies_file.parent.mkdir(parents=True, exist_ok=True)
-        companies_file.write_text(COMPANIES_TEMPLATE, encoding="utf-8", newline="\n")
-        companies_created = True
     return {
         "ok": True,
         "preferences_created": preferences_created,
-        "companies_md_created": companies_created,
+        "companies_md_created": False,
         "preferences_path": str(profile_paths.profile_json(root)),
         "companies_md": str(companies_file),
     }
@@ -232,6 +230,18 @@ def validate_preferences(preferences=None, root=None) -> dict:
             if value is not None and (isinstance(value, bool)
                                       or not isinstance(value, (int, float, str))):
                 errors.append(f"preferences.{key} must be a number, string, or null")
+        elif key == STANDING_AUTH_KEY:
+            if value is not None and not isinstance(value, dict):
+                errors.append(f"preferences.{key} must be an object or null")
+            elif isinstance(value, dict):
+                if "enabled" in value and not isinstance(value.get("enabled"), bool):
+                    errors.append(f"preferences.{key}.enabled must be true or false")
+                if ("status" in value
+                        and value.get("status") not in STANDING_AUTH_STATUSES):
+                    errors.append(
+                        f"preferences.{key}.status must be one of "
+                        + ", ".join(STANDING_AUTH_STATUSES)
+                    )
         else:
             warnings.append(f"unknown preference key preserved: {key}")
     warnings.extend(employment_type_review_warnings(preferences))
@@ -339,190 +349,42 @@ def update_preferences(patch: dict, root=None) -> dict:
             "preferences": dict(written), "warnings": validation["warnings"]}
 
 
-def approved_companies(root=None) -> list[str]:
-    """Return approved company names in list order from companies.json or companies.md."""
-    md = profile_paths.companies_md(root)
-    js = profile_paths.companies_json(root)
-    names: list[str] = []
-    if js.is_file():
-        data = storage.read_json(js, default=None)
-        if isinstance(data, dict) and isinstance(data.get("companies"), list):
-            for row in data["companies"]:
-                if isinstance(row, dict) and row.get("name"):
-                    names.append(str(row["name"]).strip())
-    if not names and md.is_file():
-        try:
-            with open(md, encoding="utf-8-sig") as handle:
-                for line in handle:
-                    stripped = line.strip()
-                    if not stripped.startswith("|"):
-                        continue
-                    cells = [cell.strip() for cell in stripped.strip("|").split("|")]
-                    if (len(cells) >= 2 and re.fullmatch(r"\d+", cells[0]) and cells[1]
-                            and set(cells[1]) != {"-"}):
-                        names.append(cells[1])
-        except OSError:
-            return []
-    out = []
-    seen = set()
-    for name in names:
-        key = re.sub(r"[^a-z0-9]", "", name.lower())
-        if key and key not in seen:
-            seen.add(key)
-            out.append(name)
-    return out
+def standing_authorization(root=None) -> dict:
+    """Persistent standing submission authorization (disabled by default).
+
+    Separate from Answer Bank answer approval: this only governs whether the
+    agent may click Submit on the user's behalf. Anything malformed fails
+    closed to disabled.
+    """
+    raw = load_preferences(root).get(STANDING_AUTH_KEY)
+    if not isinstance(raw, dict):
+        return {"enabled": False, "status": "disabled"}
+    enabled = raw.get("enabled") is True and raw.get("status", "enabled") == "enabled"
+    status = raw.get("status") if raw.get("status") in STANDING_AUTH_STATUSES else (
+        "enabled" if enabled else "disabled")
+    return {"enabled": bool(enabled), "status": status}
 
 
-def _company_norm(name: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", str(name or "").lower())
+def _set_standing_authorization(status: str, root=None) -> dict:
+    result = update_preferences(
+        {STANDING_AUTH_KEY: {"enabled": status == "enabled", "status": status}},
+        root=root,
+    )
+    if not result.get("ok"):
+        return {"ok": False, "error": result.get("error") or "authorization update failed",
+                "authorization": standing_authorization(root)}
+    return {"ok": True, "authorization": standing_authorization(root)}
 
 
-def _companies_md_rows(md: Path) -> list[list[str]]:
-    rows = []
-    if not md.is_file():
-        return rows
-    try:
-        text = md.read_text(encoding="utf-8-sig")
-    except OSError:
-        return rows
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped.startswith("|"):
-            continue
-        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
-        if (len(cells) >= 2 and re.fullmatch(r"\d+", cells[0]) and cells[1]
-                and set(cells[1]) != {"-"}):
-            rows.append(cells)
-    return rows
+def enable_standing_authorization(root=None) -> dict:
+    return _set_standing_authorization("enabled", root=root)
 
 
-def _write_companies_md(md: Path, rows: list[list[str]]) -> None:
-    lines = [
-        "# Target Companies",
-        "",
-        "| # | Company | Sector | Careers URL | ATS |",
-        "|---|---|---|---|---|",
-    ]
-    for index, cells in enumerate(rows, start=1):
-        padded = (list(cells) + ["", "", "", "", ""])[:5]
-        padded[0] = str(index)
-        lines.append("| " + " | ".join(padded) + " |")
-    storage.write_text(md, "\n".join(lines) + "\n")
+def pause_standing_authorization(root=None) -> dict:
+    return _set_standing_authorization("paused", root=root)
 
 
-def _validate_company_name(name) -> str:
-    if not isinstance(name, str):
-        raise ValueError("company name must be a string")
-    cleaned = " ".join(name.strip().split())
-    if not cleaned:
-        raise ValueError("company name is required")
-    if len(cleaned) > 120:
-        raise ValueError("company name is too long (maximum 120 characters)")
-    if any(ord(character) < 32 for character in cleaned):
-        raise ValueError("company name contains invalid control characters")
-    return cleaned
+def revoke_standing_authorization(root=None) -> dict:
+    return _set_standing_authorization("revoked", root=root)
 
 
-def add_approved_company(name: str, root=None) -> dict:
-    """Explicitly add one company to the approved list; never duplicates an existing name."""
-    try:
-        cleaned = _validate_company_name(name)
-    except ValueError as error:
-        return {"ok": False, "error": str(error)}
-    target = _company_norm(cleaned)
-    current = approved_companies(root)
-    if target and any(_company_norm(existing) == target for existing in current):
-        return {"ok": True, "added": False, "duplicate": True, "companies": current}
-    js = profile_paths.companies_json(root)
-    data = storage.read_json(js, default=None) if js.is_file() else None
-    rows = None
-    if (isinstance(data, dict) and isinstance(data.get("companies"), list)
-            and any(isinstance(row, dict) and row.get("name") for row in data["companies"])):
-        rows = [dict(row) for row in data["companies"]
-                if isinstance(row, dict) and row.get("name")]
-    if rows is not None:
-        rows.append({"name": cleaned})
-        payload = dict(data)
-        payload["companies"] = rows
-        storage.write_json(js, payload)
-    else:
-        md = profile_paths.companies_md(root)
-        md_rows = _companies_md_rows(md)
-        md_rows.append([str(len(md_rows) + 1), cleaned, "", "", ""])
-        _write_companies_md(md, md_rows)
-    return {"ok": True, "added": True, "duplicate": False,
-            "companies": approved_companies(root)}
-
-
-def remove_approved_company(name: str, root=None) -> dict:
-    """Explicitly remove one company from the approved list; validates exact normalized match."""
-    try:
-        cleaned = _validate_company_name(name)
-    except ValueError as error:
-        return {"ok": False, "error": str(error)}
-    target = _company_norm(cleaned)
-    js = profile_paths.companies_json(root)
-    data = storage.read_json(js, default=None) if js.is_file() else None
-    if (isinstance(data, dict) and isinstance(data.get("companies"), list)
-            and any(isinstance(row, dict) and row.get("name") for row in data["companies"])):
-        existing = [row for row in data["companies"]
-                    if isinstance(row, dict) and row.get("name")]
-        remaining = [row for row in existing if _company_norm(row.get("name")) != target]
-        if len(remaining) == len(existing):
-            return {"ok": False, "error": "company not found in approved list"}
-        payload = dict(data)
-        payload["companies"] = remaining
-        storage.write_json(js, payload)
-        return {"ok": True, "removed": True, "companies": approved_companies(root)}
-    md = profile_paths.companies_md(root)
-    md_rows = _companies_md_rows(md)
-    remaining = [cells for cells in md_rows if _company_norm(cells[1]) != target]
-    if len(remaining) == len(md_rows):
-        return {"ok": False, "error": "company not found in approved list"}
-    _write_companies_md(md, remaining)
-    return {"ok": True, "removed": True, "companies": approved_companies(root)}
-
-
-def companies_status(root=None) -> dict:
-    """Inspect the approved-company preference list without exposing personal data."""
-    md = profile_paths.companies_md(root)
-    js = profile_paths.companies_json(root)
-    count = 0
-    source = None
-    if js.is_file():
-        data = storage.read_json(js, default=None)
-        if isinstance(data, dict) and isinstance(data.get("companies"), list):
-            count = sum(1 for row in data["companies"]
-                        if isinstance(row, dict) and row.get("name"))
-            if count:
-                source = str(js)
-        elif data is None:
-            return {"status": "Invalid", "exists": True, "valid": False,
-                    "company_count": 0, "path": str(js),
-                    "error": "companies.json is not a readable JSON object"}
-    if not count and md.is_file():
-        names = []
-        try:
-            with open(md, encoding="utf-8-sig") as handle:
-                for line in handle:
-                    stripped = line.strip()
-                    if not stripped.startswith("|"):
-                        continue
-                    cells = [cell.strip() for cell in stripped.strip("|").split("|")]
-                    if (len(cells) >= 2 and re.fullmatch(r"\d+", cells[0]) and cells[1]
-                            and set(cells[1]) != {"-"}):
-                        names.append(cells[1])
-        except OSError:
-            return {"status": "Invalid", "exists": True, "valid": False,
-                    "company_count": 0, "path": str(md),
-                    "error": "companies.md could not be read"}
-        count = len(names)
-        if count:
-            source = str(md)
-    if not count:
-        return {"status": "Missing", "exists": md.exists() or js.exists(), "valid": True,
-                "company_count": 0, "path": str(md),
-                "message": "no approved companies yet; complete company research or add entries "
-                           "to career/preferences/companies.md"}
-    return {"status": "Ready", "exists": True, "valid": True, "company_count": count,
-            "path": source}
