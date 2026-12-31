@@ -4,11 +4,10 @@
     python scripts/tailoring/build_all.py <job key> ...    # specific jobs (current or archive)
 
 Each job's configuration is read from `<job folder>/tailoring.json`; the shared master-derived
-content comes from `my_profile/secrets/resume/tailoring-base.json`. Nothing is invented: `gen.py`
+content comes from `my_profile/resume/tailoring-base.json`. Nothing is invented: `gen.py`
 renders only the content in those two files.
 """
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path

@@ -9,13 +9,14 @@ description: Use when preparing documents for a specific job. Create an ATS-frie
 
 ## Inputs
 
-- `my_profile/secrets/resume/` — master resume (the **only** source of truth) and master cover letter.
+- `my_profile/resume/` — original resume located via `my_profile/user_preferences/user_preferences.md`
+  (exact filename preserved; session-preconditions owns discovery/review) and master cover letter.
 - The job description (`job_description.txt` in the minimal job folder; legacy folders may use
   `job-description.md`) and `my_profile/profile.json`.
 - `templates/resume.html`, `templates/cover-letter.html`.
-- Optional workflow artifacts: brief/match evidence is centralized in `runtime/workflow.json`
+- Optional workflow artifacts: brief/match evidence is centralized in `secrets/runtime/workflow.json`
   (no per-job report files); use only verified evidence, never invent claims to inflate the match.
-- Optional shortcut: `my_profile/secrets/resume/tailoring-base.json` plus the job's
+- Optional shortcut: `my_profile/resume/tailoring-base.json` plus the job's
   `<job folder>/tailoring.json`; render with `python scripts/tailoring/gen.py <job folder>` or
   `build_all.py`. A fresh setup may not have these files — that never blocks the manual workflow.
   Confirmed profile employment (flat/nested/mixed) overrides legacy `EXPERIENCE` HTML,
