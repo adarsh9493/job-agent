@@ -1,7 +1,11 @@
-# Runtime dependencies - exact pins, install with:
-#   python -m venv .venv
-#   .venv\Scripts\python -m pip install -r requirements.txt
-#   .venv\Scripts\python -m playwright install chromium
+# Runtime dependencies - exact pins, install into the project virtual environment:
+#   Windows:      py -3.12 -m venv .venv
+#                 .venv\Scripts\python -m pip install -r requirements.txt
+#                 .venv\Scripts\python -m playwright install chromium
+#   macOS/Linux:  python3.12 -m venv .venv
+#                 .venv/bin/python -m pip install -r requirements.txt
+#                 .venv/bin/python -m playwright install chromium
+# Do not install these globally; use the venv interpreter for every script.
 playwright==1.64.1
 openpyxl==3.1.5
 pypdf==6.21.4

@@ -1,62 +1,66 @@
-# Pre-submit review checklist
+# Pre-submit review checklist — the two mandatory checks
 
-Run **both** passes on every application before clicking Submit. Never submit a flagged form.
+Run **both** mandatory checks on every application before clicking Submit. Never submit when
+either check fails. The production gate is `workflow.py submission-review <key>` (state-level
+blockers + `mandatory_checks`) re-evaluated on the live form by the browser runner — there is
+no folder-level `review.json` and no separate presubmit script.
+
 Resolve gaps from known profile data; log legal/eligibility blockers and continue to the next role.
 
-## Pass 1 — Truth & eligibility
+## Check 1 — Completeness
 
-1. **No invented facts.** Every work/education/skill claim matches `profile.json` and the master
-   resume. A JD skill the user lacks is noted in the tracker/notes; tailoring stays honest and the
-   application proceeds (partial matches are fine, goal = interviews).
-2. **Legal/eligibility answers are known and consistent.** Work authorization, sponsorship
-   (profile = "Yes, need now"), and the role is eligible per profile exclusions (no
-   defense/contract/staffing, and **not a manager/people-manager role** — Manager / Director /
-   Head of / VP / Chief / Supervisor in the title). Location, salary floor, and freshness were
-   checked at search time. A manager title means **abort — do not submit**.
-3. **No SSN, government ID, bank, or card numbers** entered; pause for manual entry if asked.
+Every required field and document is present and finished:
 
-## Pass 2 — Completeness & accuracy
+1. **Full JD and match analysis complete**; resume prepared and explicitly reviewed; application
+   questions reviewed. The job folder exists when documents were prepared.
+2. **Every required form field is filled** (verified by browser read-back, not by assumption);
+   at least one field was actually filled and verified — a zero-fill form never passes.
+3. **Correct documents attached:** the named `<First>_<Last>_Resume.pdf` always attached; `<First>_<Last>_Cover_Letter.pdf` attached when
+   the portal offers or requires a cover-letter field. Uploads must be settled and associated —
+   the visible attachment filename matches the intended file and processing has finished.
+   If no cover-letter field exists, proceed and record the limitation in the tracker — an
+   unavailable optional upload is not a completeness failure.
+4. **No unresolved blockers:** no CAPTCHA/MFA/login/payment pause, no empty required field,
+   no validation error, no session/legal/duplicate blocker from `submission-review`.
 
-4. **Full form readback:** every required field is filled and each value matches the answers bank.
-5. **Select values use the exact observed option texts** from the per-field option dump, never a
-   paraphrase ("Master's Degree" not "Masters Degree"; "I don't wish to answer" not "Prefer not to
-   say").
-6. **Expected compensation is within the stated range.**
-7. **Education shows CSU Fullerton (2017) + JNTU (2014) only — never Trine University.**
-8. **Resume attached**, verified via the visible attachment filename text (not `.files.length`).
-   Attach and verify the cover letter if the portal offers or requires a cover-letter field; if no
-   such field exists, proceed and record the limitation in the tracker — an unavailable optional
-   upload is not a failed review.
-9. **EEO answers follow the profile's approved set** (or "I don't wish to answer") — nothing
-   invented.
-10. **A visible reCAPTCHA challenge** → stop and hand it to the user.
+## Check 2 — Accuracy
+
+Every entered value is true, approved, and belongs to the intended posting:
+
+5. **No invented facts.** Every work/education/skill claim matches `profile.json` and the master
+   resume. A JD skill the user lacks is noted in the tracker/notes; tailoring stays honest and
+   the application proceeds (partial matches are fine, goal = interviews).
+6. **Legal/eligibility answers are known, approved, and consistent.** Work authorization,
+   sponsorship, and the profile's exclusions come from `profile.json` / approved Answer Bank
+   answers with content-bound approval valid for this job/JD. The role must not be a
+   manager/people-manager role (Manager / Director / Head of / VP / Chief / Supervisor in the
+   title, unless a configured target title itself matches) — such a title means
+   **abort — do not submit**. Location, salary floor, and freshness were checked at search time.
+7. **Read-back matches intended answers exactly**, including select values using the exact
+   observed option texts (never a paraphrase), expected compensation within the stated range,
+   education matching `profile.json`/master resume, and EEO answers following the approved set
+   (or "I don't wish to answer") — nothing invented.
+8. **Employer and position identity match the intended posting** on the live form, and the form
+   is unchanged since verification (final re-read still matches).
+9. **No SSN, government ID, bank, or card numbers** entered; pause for manual entry if asked.
 
 ## Submit mechanics
 
-- Only when both passes are clean: **real-click** the Submit button (never keyboard Enter), wait for
-  the confirmation page, save `confirmation_screenshot.png`, archive the folder with
-  `python scripts/runtime/archive.py`, then update the tracker.
+- Click Submit only through the production browser runner (`auto_apply.py run --key <key>
+  --submit`) with standing authorization or explicit per-application approval recorded, and
+  only when **both** mandatory checks pass on the final form read. Authorization never
+  bypasses a failed check.
+- **Real-click** the Submit button (never keyboard Enter), wait for the employer's confirmation
+  page, save `confirmation_screenshot.png`, then record the submission
+  (`workflow.py record-submission <key> --confirm`) and archive the confirmed folder. An
+  application is recorded only after confirmation is observed; uncertain outcomes are reported
+  without recording or blind retry.
+- A visible reCAPTCHA challenge → stop and hand it to the user; never bypass it.
 
-## Machine-readable evidence
+## Evidence (no folder files)
 
-Before running `presubmit.py`, save `<job-folder>/review.json` with this shape:
-
-```json
-{
-  "pass1": true,
-  "pass2": true,
-  "legal_unknowns": [],
-  "required_empty": [],
-  "attachments": {
-    "resume": "Adarsh_Ramanujapuram_Resume.pdf",
-    "cover": "Adarsh_Ramanujapuram_CoverLetter.pdf"
-  },
-  "cover_field": "uploaded"
-}
-```
-
-Both pass values must be `true`; the unknown/empty lists must be empty. `attachments.resume` must
-be the visible resume PDF filename. When a cover-letter field is offered, attach the letter and
-record its filename with `cover_field: "uploaded"`; when the portal has no cover-letter field,
-record `cover: null` and `cover_field: "not_offered"`. The gate independently checks the PDF files
-for extractable text, the profile name, and unresolved template tokens.
+Evidence lives in centralized workflow state, not in the job folder:
+`submission-review` returns `mandatory_checks` (`check1_completeness`, `check2_accuracy`, each
+with `pass` and `failures`) plus `blockers`; the browser result returns its own final
+`mandatory_checks` computed from the live form (required-empty, upload settlement, read-back,
+identity, final re-read). Do not create `review.json` or any other per-job review file.

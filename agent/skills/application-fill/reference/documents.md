@@ -8,7 +8,7 @@ Extract and verify the text of each PDF **before** uploading:
 - Cover letter (when the portal offers or requires the upload): at least 100 characters, contains
   the profile's legal name, no `{{...}}` placeholder.
 
-Run `python scripts/tailoring/verify_pdf.py <resume.pdf> <cover.pdf>`. If a document the portal
+Run `python scripts/tailoring/verify_pdf.py <First>_<Last>_Resume.pdf <First>_<Last>_Cover_Letter.pdf`. If a document the portal
 requires fails, **do not submit** — regenerate it from filled HTML, re-verify, then continue. A
 cover letter that cannot be uploaded because the portal has no field does not block submission;
 record the limitation in the tracker.
@@ -18,21 +18,26 @@ document (Greenhouse replaces the file input, so `.files.length` is unreliable).
 
 ## Job folder
 
-`data/applications/current/<Company>_<Title>_<JobID>_<YYYY-MM-DD>/` keeps only:
+`my_profile/job_search/current/<Company>_<Title>_<JobID>_<YYYY-MM-DD>/` keeps only:
 
-- `<First>_<Last>_Resume.pdf`
-- `<First>_<Last>_CoverLetter.pdf`
-- `job-description.md`
-- `tailoring.json` (the job's tailoring configuration, when one exists)
+- `job_description.txt` (the JD; legacy folders may instead hold `job-description.md`)
+- `job_posting.url`
+- `<First>_<Last>_Resume.pdf` and `<First>_<Last>_Cover_Letter.pdf` after preparation
+- `tailoring.json` (the documented builder input the renderer reads from the folder, when one exists)
 - the confirmation screenshot after submission
+
+Identity, match, and question state live centrally in `secrets/runtime/workflow.json` — never add
+manifest/report/metadata files to the job folder.
 
 Keep a DOCX only if a portal requires it. Delete HTML, intermediate PDFs, downloads, and failed
 drafts after each application.
 
 ## Archive
 
-After a successful submit, run `python scripts/runtime/archive.py` once to move confirmed folders
-from `data/applications/current/` to `data/applications/history/`. A folder counts as applied when
-it holds `confirmation_screenshot.png`, any image file, or a file named with `confirm` / `applied`
-/ `success`. Run it again at stop to catch manually applied folders. Before ending a session,
+After a recorded submission, run `python scripts/runtime/archive.py` once. It delegates to
+`workflow_service.archive_applied_opportunities`, which moves only genuinely Applied folders
+(workflow submitted evidence or tracker Applied status) from `job_search/current/` to
+`job_search/archive/` and updates the workflow pointer. Screenshots, image files, and filename
+hints never trigger archiving — a confirmation screenshot is only a record in the folder.
+Run it again at stop to catch manually applied folders. Before ending a session,
 confirm the project folder is clean and organized.

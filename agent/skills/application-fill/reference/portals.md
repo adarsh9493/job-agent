@@ -6,8 +6,8 @@ you.
 ## Any Greenhouse form
 
 - **Never press Enter/Return inside a field.** In react-selects Enter triggers the implicit "Submit
-  application" and can submit mid-fill (Lucid #1). Close menus with Escape or by clicking elsewhere;
-  never "create" an autocomplete value with Enter.
+  application" and can submit mid-fill on a live form. Close menus with Escape or by clicking
+  elsewhere; never "create" an autocomplete value with Enter.
 - **Inspect each select's option list before picking.** Option texts differ from answers-bank
   paraphrases. Pick the exact observed text (exact match, then contains-match — never a blind
   click).
@@ -48,8 +48,9 @@ you.
 - Success text: **"Thank you for applying." / "Your application has been received. If there is a
   fit, someone will be getting back to you."** Confirmation email: `no-reply@lucidmotors.com`,
   subject "Thank you for applying to Lucid Motors".
-- Education **Discipline** has no "Mechanical Engineering" — the truthful closest option is
-  **"Engineering"**. Degree is **"Master's Degree"** (with apostrophe) while "highest level of
-  education completed" is **"Masters Degree"** (no apostrophe).
+- Education **Discipline** may not offer the profile's exact field. Read the option list and pick the
+  closest observed option that is truthful. Degree option texts differ between the degree question
+  and "highest level of education completed" — read each list instead of assuming.
 - After `Are you Hispanic/Latino? = No`, a conditional **"Please identify your race"** select
-  appears (not marked required) — answer **Asian** for consistency with profile EEO.
+  appears (not marked required) — answer with the profile's EEO selection, or "I don't wish to
+  answer".

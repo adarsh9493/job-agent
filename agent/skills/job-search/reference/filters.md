@@ -18,9 +18,10 @@ industry"*. Industry is checked before domain and before title.
   autonomy (mining haulage → Pronto was dropped for exactly this; quarry, agriculture,
   construction), warehouse/yard robotics, humanoid robotics (Agility, Figure, Apptronik, Boston
   Dynamics, Outrider), drones, maritime, rail, aerospace.
-- Record every verdict **+ evidence** in `data/profile/companies.md` → *Industry classification*;
-  `python scripts/runtime/companies.py show "<name>"` returns the cached verdict and flags a stale
-  one (older than 180 days) for re-check.
+- Base every verdict on that read of the company's own sources (+ evidence in your working
+  analysis). There is no company-notes workflow and no company whitelist: `companies.md` is a
+  legacy file only and is never maintained, queried, or used as a filter. To make a board
+  scannable, register it in `secrets/preferences/job-boards.json`.
 
 ## 2. Role function: the user is a tester, not a developer (2026-10-14)
 
@@ -48,21 +49,26 @@ cleaning systems, generic HW test).
 On ambiguity: if the JD's validation target is ambiguous, judge by whether ADAS/AD content
 (sensors, perception, planning, ADAS HIL/SIL rigs, driving validations) is the primary focus. A
 generic software QA role that could apply to anything is OUT. Re-grade folders in
-`data/applications/current/` against this rule at start and drop the ones outside it.
+`my_profile/job_search/current/` against this rule at start and drop the ones outside it.
 
 ## 4. Freshness and round-robin sweep
 
 - Prefer postings from the **last 24 hours**; allow up to **7 days** only when fresher results are
   exhausted. Never queue unknown or older dates.
-- **One fresh, eligible, nonduplicate role per company per round**, in `companies.md` list order
-  from the saved rotating cursor (`python scripts/runtime/sweep.py --next`).
+- **One fresh, eligible, nonduplicate role per company per round**, in board-registry order
+  from the saved rotating cursor (`python scripts/runtime/sweep.py --next`; legacy
+  `companies.md` order is ignored). If that JSON carries a
+  `tracker` field, no workbook exists yet and the order ignores application history.
 - **No per-company caps, no queue cap, no cooling period.** Only company-stated application limits
   and the active-interview blocklist apply. Stale spacing settings in `state.json` must not cool a
   company.
 - Within a round, prefer a company's never-applied-to state when picking among its fresh roles, but
   do not reorder the list.
-- `fresh_scan.py` is the only automated posting scanner. For unsupported boards or scan failures,
-  search the official career portal directly — **no scanner result is not proof of no jobs**.
+- `fresh_scan.py` is the only automated posting scanner. Discovery scope is solely
+  `preferences.target_titles` in `profile.json` (nationwide US): no generic tester/QA fallback,
+  no adjacent-title surfacing, and empty configured titles fail loudly.
+  For unsupported boards or scan failures, search the official career portal directly — **no scanner
+  result is not proof of no jobs**.
 - Sweep every session and apply immediately when an in-scope role is found.
 - Never add a daily application cap or cap reminder unless the user asks for one.
 
@@ -70,8 +76,8 @@ generic software QA role that could apply to anything is OUT. Re-grade folders i
 
 - Deduplicate against the tracker (`python scripts/runtime/tracker.py has-applied`), prior
   applications, and current/history folders using company, job ID, URL, and title + location.
-- **Source of truth for "applied" is the job folder confirmation screenshot**
-  (`confirmation_screenshot.png`), not the tracker count alone.
+- **Source of truth for "applied" is tracker Applied status backed by workflow submitted
+  evidence** — never a confirmation screenshot or filename hint.
 
 ## 6. Cadence
 

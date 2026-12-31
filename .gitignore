@@ -1,5 +1,9 @@
-# Personal and generated data (never commit)
+# Personal profile data - one profile per clone (never commit)
+my_profile/
+# Legacy local data root used before the profile migration
 data/
+
+# Personal documents and media
 *.xlsx
 *.docx
 *.pdf
@@ -10,7 +14,7 @@ data/
 *.mp4
 *.mov
 
-# Vault and credentials
+# Vault, credentials, and local secrets
 data/vault/
 *.txt
 !PREREQUISITES.md
@@ -18,6 +22,21 @@ data/vault/
 !SETUP.md
 !LICENSE
 !requirements.txt
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.kdbx
+credentials.json
+secrets/
+.ssh/
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
 
 # Python cache
 __pycache__/
@@ -34,10 +53,8 @@ venv/
 env/
 ENV/
 
-# IDE and editor
+# IDE and editor (local only)
 .vscode/
-!.vscode/
-!.vscode/mcp.json
 .idea/
 *.swp
 *.swo
@@ -51,11 +68,13 @@ Thumbs.db
 *.log
 logs/
 
-# Temporary files
-*.tmp
-*.temp
+# Local runtime state and temporary artifacts
+*.pid
+.runtime/
 temp/
 tmp/
+*.tmp
+*.temp
 
 # Test and debug scripts (local development, repo root only)
 /test_*.py

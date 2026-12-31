@@ -10,9 +10,11 @@ responses.
 
 ## File
 
-`data/tracker/applications.xlsx` — two sheets: `Applications` (the data) and `Legend` (the color
+`my_profile/applications/tracker/applications.xlsx` — two sheets: `Applications` (the data) and
+`Legend` (the color
 key). Initialize a fresh clone with `python scripts/runtime/tracker.py init`; it creates the exact
-schema if missing and leaves an existing workbook untouched.
+schema if missing and leaves an existing workbook untouched. If the workbook is missing, `summary`
+exits 3 with a message instead of raising or creating one.
 
 ## Columns (exactly these 12, in this order — do not add, remove, or reorder)
 
@@ -64,12 +66,10 @@ Keep a **list data-validation dropdown** on `J2:J1000` restricted to these value
 1. **Read before every search** (duplicate prevention) and in the job-search dedup check. Match on
    Company + Job ID / Job URL / Title+Location.
 2. **Update after every application** — one row per job.
-3. **Watch the mailbox continuously** (narrow queries — `AGENTS.md` rule 2: portal sender domain + `since`;
-   read **only** application responses, OTPs and confirmations from portals in use). Check at session
-   start, **after every application**, after every burst, and at least every ~15–20 min while the
-   session is running. Fold `Interview` / `Offer` / `Rejected` into `Status` **immediately**, add a
-   dated line to `Notes`, and report new responses at the next check-in. This keeps the sheet
-   ("the application page") current without the user asking.
+3. **Mailbox reconciliation is explicit-trigger only.** Search mail only when the user says
+   “Update the Excel sheet.” — follow `reference/email-reconciliation.md`. Never monitor
+   continuously or reconcile automatically after applying; fold responses into `Status`
+   only through that reconciliation.
 4. On every **start** and **stop** show a short summary: new responses (interviews and offers
    first), follow-ups due, totals applied / blocked. Do not send email unless the user explicitly
    requests it.
@@ -77,9 +77,10 @@ Keep a **list data-validation dropdown** on `J2:J1000` restricted to these value
 ## Rules
 
 - Never add a separate response or follow-up column; fold responses into `Status`.
-- **Source of truth for "applied" is the job folder confirmation screenshot**
-  (`confirmation_screenshot.png`), not the row count. Reconcile the sheet against
-  `data/applications/` at start and stop.
+- **Source of truth for "applied" is tracker Applied status backed by workflow submitted
+  evidence** — never a confirmation screenshot or filename hint (screenshots are records only
+  and never trigger archiving). Reconcile the sheet against `my_profile/job_search/` folders
+  at start and stop.
 - Read and write the sheet through `python scripts/runtime/tracker.py`
   (`has-applied`, `add`, `update`, `summary`) — never load the whole workbook into the conversation.
 - **Follow-up due** = `Date Applied` + 7 days while `Status` = `Applied` (compute it, don't store it).
@@ -88,6 +89,10 @@ Keep a **list data-validation dropdown** on `J2:J1000` restricted to these value
   the separate Fit Score in column H.
 - Pre-existing applications (from a prior agent) are recorded as normal rows with a `Notes` line
   marking them; they still block duplicates.
+
+## Email reconciliation
+
+Only on “Update the Excel sheet.” — follow `reference/email-reconciliation.md`. Read-only tools only; never mark read.
 
 ## Outputs
 
