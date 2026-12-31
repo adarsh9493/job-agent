@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Tailoring generator: builds a resume + cover letter HTML from the master resume content
-(`my_profile/secrets/resume/`). Only real, master-derived content is used; nothing invented.
+(`my_profile/resume/`). Only real, master-derived content is used; nothing invented.
 Usage:  python gen.py <job folder | job key>
 """
 import html

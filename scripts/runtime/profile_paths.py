@@ -36,7 +36,15 @@ def career_dir(root=None) -> Path:
 
 
 def resume_dir(root=None) -> Path:
-    return secrets_dir(root) / "resume"
+    return profile_root(root) / "resume"
+
+
+def user_preferences_dir(root=None) -> Path:
+    return profile_root(root) / "user_preferences"
+
+
+def user_preferences_path(root=None) -> Path:
+    return user_preferences_dir(root) / "user_preferences.md"
 
 
 def tailoring_base(root=None) -> Path:

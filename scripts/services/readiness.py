@@ -99,7 +99,7 @@ def build_readiness_report(root=None) -> dict:
     elif resume.get("unconfirmed_review"):
         profile_op = _operation(
             NEEDS_REVIEW, "resume extraction is awaiting user confirmation",
-            "review secrets/resume/resume-review.json and run onboarding confirm-resume --approve",
+            "review my_profile/resume/ and my_profile/user_preferences/user_preferences.md, then run onboarding confirm-resume --approve",
         )
     elif not identity_ready:
         profile_op = _operation(

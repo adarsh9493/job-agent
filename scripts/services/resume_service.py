@@ -761,6 +761,17 @@ def list_master_resumes(root=None) -> list[Path]:
         if path.name.startswith(".") or _is_cover_name(path.name) or _is_auxiliary_name(path.name):
             continue
         found.append(path)
+    # The resume referenced in user_preferences.md is current; list it first.
+    try:
+        prefs_path = profile_paths.user_preferences_path(root)
+        if prefs_path.is_file():
+            m = re.search(r"Current resume:\s*(.+)",
+                          prefs_path.read_text(encoding="utf-8"))
+            if m:
+                wanted = Path(m.group(1).strip()).name
+                found.sort(key=lambda p: 0 if p.name == wanted else 1)
+    except Exception:
+        pass
     return found
 
 
@@ -1201,9 +1212,9 @@ def confirm_review(root=None, approve: bool = False, review_path=None) -> dict:
     redaction_root = _redaction_root(root)
     extracted = artifact["extracted"]
     if not profile_service.profile_exists(root):
-        init = profile_service.initialize_profile(root)
-        if not init["ok"]:
-            return privacy.redact_sensitive(init, root=redaction_root)
+        profile_paths.resume_dir(root).mkdir(parents=True, exist_ok=True)
+        storage.write_json(profile_paths.profile_json(root),
+                           profile_service.empty_profile())
     current = profile_service.load_profile(root, default=None)
     if not isinstance(current, dict):
         return {"ok": False, "confirmed": False,

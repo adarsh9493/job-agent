@@ -1,4 +1,8 @@
-"""Job preference services stored in profile.json.
+"""Job preference services.
+
+Target job titles are authoritative in
+``my_profile/user_preferences/user_preferences.md`` (the single onboarding-managed
+preferences file); other preferences remain in ``profile.json``.
 
 There is no approved-company whitelist: discovery scans every registered
 automotive board and filters only by configured target titles, nationwide
@@ -35,6 +39,67 @@ EMPLOYMENT_TYPE_PREFERENCE_VALUES = ("full_time", "contract", "either")
 _CANONICAL_EMPLOYMENT_TYPES = frozenset({
     "full_time", "part_time", "contract", "temporary", "internship",
 })
+
+
+def _md_section_items(text: str, heading: str) -> list[str]:
+    items = []
+    in_section = False
+    for line in str(text or "").splitlines():
+        if re.match(r"^##\s+", line):
+            in_section = line[2:].strip().casefold() == heading.casefold()
+            continue
+        if in_section:
+            m = re.match(r"^\s*-\s+(.+?)\s*$", line)
+            if m:
+                items.append(m.group(1).strip())
+    return items
+
+
+def load_target_titles(root=None) -> list[str]:
+    """Approved target titles from user_preferences.md (authoritative).
+
+    Falls back to profile.json preferences only when the preferences file
+    does not exist yet (pre-onboarding transition).
+    """
+    path = profile_paths.user_preferences_path(root)
+    if path.is_file():
+        return _md_section_items(path.read_text(encoding="utf-8"),
+                                 "Target Job Titles")
+    profile = profile_service.load_profile(root, default={}) or {}
+    prefs = profile.get("preferences")
+    prefs = prefs if isinstance(prefs, dict) else {}
+    return [str(t).strip() for t in (prefs.get("target_titles") or [])
+            if str(t).strip()]
+
+
+def _write_md_target_titles(root, titles) -> None:
+    path = profile_paths.user_preferences_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    bullets = [str(t).strip() for t in (titles or []) if str(t).strip()]
+    block = "\n".join(["## Target Job Titles"]
+                      + [f"- {t}" for t in bullets] + [""])
+    if not path.is_file():
+        path.write_text("# User Job Search Preferences\n\n" + block,
+                        encoding="utf-8")
+        return
+    text = path.read_text(encoding="utf-8")
+    pattern = re.compile(r"^## Target Job Titles\s*$.*?^(?=## |\Z)",
+                         re.MULTILINE | re.DOTALL)
+    if pattern.search(text):
+        new_text = pattern.sub(lambda _m: block + "\n", text, count=1)
+    else:
+        new_text = text.rstrip() + "\n\n" + block
+    path.write_text(new_text, encoding="utf-8")
+
+
+def _ensure_minimal_profile(root=None) -> bool:
+    """Create profile.json from the empty skeleton when missing."""
+    path = profile_paths.profile_json(root)
+    if path.is_file():
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    storage.write_json(path, profile_service.empty_profile())
+    return True
 
 
 def _employment_type_key(value) -> str:
@@ -171,10 +236,7 @@ def initialize_preferences(root=None) -> dict:
     """
     preferences_created = False
     if not profile_service.profile_exists(root):
-        init = profile_service.initialize_profile(root)
-        if not init.get("ok"):
-            return init
-        preferences_created = bool(init.get("profile_created"))
+        preferences_created = _ensure_minimal_profile(root)
     else:
         _, error = _load_profile_required(root)
         if error:
@@ -197,7 +259,12 @@ def initialize_preferences(root=None) -> dict:
 def load_preferences(root=None) -> dict:
     profile = profile_service.load_profile(root, default={}) or {}
     preferences = profile.get("preferences")
-    return dict(preferences) if isinstance(preferences, dict) else {}
+    result = dict(preferences) if isinstance(preferences, dict) else {}
+    # user_preferences.md is the single authoritative source for target
+    # titles once the onboarding preferences file exists.
+    if profile_paths.user_preferences_path(root).is_file():
+        result["target_titles"] = load_target_titles(root)
+    return result
 
 
 def validate_preferences(preferences=None, root=None) -> dict:
@@ -261,11 +328,10 @@ def save_preferences(preferences: dict, root=None) -> dict:
         return {"ok": False, "error": "invalid preferences",
                 "errors": validation["errors"], "warnings": validation["warnings"]}
     write_preferences = _normalized_write_preferences(preferences)
+    md_titles = write_preferences.pop("target_titles", None)
     path = profile_paths.profile_json(root)
     if not path.is_file():
-        init = profile_service.initialize_profile(root)
-        if not init.get("ok"):
-            return init
+        _ensure_minimal_profile(root)
     try:
         with storage.file_lock(path):
             raw = storage.read_json(path, default=None)
@@ -290,13 +356,21 @@ def save_preferences(preferences: dict, root=None) -> dict:
                 return invalidation_error
     except storage.LockTimeoutError as error:
         return {"ok": False, "code": "lock_timeout", "error": str(error)}
+    if md_titles is not None:
+        try:
+            _write_md_target_titles(root, md_titles)
+        except Exception:
+            pass
     try:
         from . import unified_answer_service
         unified_answer_service.reconcile_profile_fact_approvals(root=root)
     except Exception:
         pass
+    out_preferences = dict(write_preferences)
+    if md_titles is not None:
+        out_preferences["target_titles"] = md_titles
     return {"ok": True, "path": str(path), "status": validation["status"],
-            "preferences": dict(write_preferences), "warnings": validation["warnings"]}
+            "preferences": out_preferences, "warnings": validation["warnings"]}
 
 
 def update_preferences(patch: dict, root=None) -> dict:
@@ -304,9 +378,7 @@ def update_preferences(patch: dict, root=None) -> dict:
         return {"ok": False, "error": "preference patch must be an object"}
     path = profile_paths.profile_json(root)
     if not path.is_file():
-        init = profile_service.initialize_profile(root)
-        if not init.get("ok"):
-            return init
+        _ensure_minimal_profile(root)
     try:
         with storage.file_lock(path):
             raw = storage.read_json(path, default=None)
@@ -324,6 +396,7 @@ def update_preferences(patch: dict, root=None) -> dict:
                         "errors": validation["errors"], "warnings": validation["warnings"]}
             written = (dict(_normalized_write_preferences(merged, keys=set(patch)))
                        if "employment_type_preference" in patch else merged)
+            md_titles = written.pop("target_titles", None) if isinstance(written, dict) else None
             payload = copy.deepcopy(raw)
             payload["preferences"] = written
             profile_validation = profile_service.validate_profile(payload)
@@ -340,13 +413,21 @@ def update_preferences(patch: dict, root=None) -> dict:
                 return invalidation_error
     except storage.LockTimeoutError as error:
         return {"ok": False, "code": "lock_timeout", "error": str(error)}
+    if md_titles is not None:
+        try:
+            _write_md_target_titles(root, md_titles)
+        except Exception:
+            pass
     try:
         from . import unified_answer_service
         unified_answer_service.reconcile_profile_fact_approvals(root=root)
     except Exception:
         pass
+    out_preferences = dict(written)
+    if md_titles is not None:
+        out_preferences["target_titles"] = md_titles
     return {"ok": True, "path": str(path), "status": validation["status"],
-            "preferences": dict(written), "warnings": validation["warnings"]}
+            "preferences": out_preferences, "warnings": validation["warnings"]}
 
 
 def standing_authorization(root=None) -> dict:

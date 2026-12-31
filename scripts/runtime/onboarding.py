@@ -151,9 +151,23 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "init":
-        profile = profile_service.initialize_profile()
+        import profile_paths
+        resume_dir = profile_paths.resume_dir()
+        resume_dir.mkdir(parents=True, exist_ok=True)
+        prefs_path = profile_paths.user_preferences_path()
+        prefs_path.parent.mkdir(parents=True, exist_ok=True)
+        prefs_created = False
+        if not prefs_path.is_file():
+            prefs_path.write_text(
+                "# User Job Search Preferences\n\n## Resume\n\n## Target Job Titles\n",
+                encoding="utf-8")
+            prefs_created = True
         bank = answer_bank_service.initialize()
         preferences = preferences_service.initialize_preferences()
+        profile = {"ok": True, "path": str(profile_paths.profile_json()),
+                   "resume_dir": str(resume_dir),
+                   "user_preferences": str(prefs_path),
+                   "user_preferences_created": prefs_created}
         ok = all(result.get("ok") for result in (profile, bank, preferences))
         _emit({"ok": ok, "profile": profile, "answer_bank": bank, "preferences": preferences})
         return 0 if ok else 1
